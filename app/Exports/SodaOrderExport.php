@@ -61,6 +61,8 @@ class SodaOrderExport implements FromArray, WithColumnWidths, WithEvents, WithSt
             'I' => 16,
             'J' => 18,
             'K' => 18,
+            'L' => 16,
+            'M' => 22,
         ];
     }
 
@@ -69,7 +71,7 @@ class SodaOrderExport implements FromArray, WithColumnWidths, WithEvents, WithSt
         return [
             AfterSheet::class => function (AfterSheet $event) {
                 $sheet = $event->sheet->getDelegate();
-                $lastColumn = 'K';
+                $lastColumn = 'M';
 
                 $sheet->getStyle('A1:' . $lastColumn . max(1, count($this->rows)))
                     ->getAlignment()

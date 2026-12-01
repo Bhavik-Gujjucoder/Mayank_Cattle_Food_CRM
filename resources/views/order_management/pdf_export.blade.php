@@ -87,7 +87,7 @@
                         <table class="data dispatch">
                             <thead>
                                 <tr>
-                                    @foreach ($dispatchHeadings as $heading)
+                                    @foreach ($product['dispatch_headings'] as $heading)
                                         <th>{{ $heading }}</th>
                                     @endforeach
                                 </tr>
@@ -100,7 +100,7 @@
                                         @endforeach
                                     </tr>
                                 @empty
-                                    <tr><td colspan="{{ count($dispatchHeadings) }}">No dispatch</td></tr>
+                                    <tr><td colspan="{{ count($product['dispatch_headings']) }}">No dispatch</td></tr>
                                 @endforelse
                             </tbody>
                         </table>

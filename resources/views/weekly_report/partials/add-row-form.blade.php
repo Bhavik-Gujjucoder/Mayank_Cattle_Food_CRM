@@ -19,11 +19,11 @@
     @endif
     <div class="wr-soda-add">
     <div class="wr-section-label">
-        <i class="ti ti-square-rounded-plus"></i> Add order line
+        <i class="ti ti-square-rounded-plus"></i> Add soda trip
     </div>
-    <form class="wr-add-item-form"
+    <form class="wr-add-item-form wr-add-trip-form"
         method="POST"
-        action="{{ route('weekly-report.items.store', $report->id) }}"
+        action="{{ route('weekly-report.trips.store', $report->id) }}"
         data-block-id="{{ $blockId }}">
         @csrf
         <div class="row g-2 wr-add-form-grid">
@@ -31,7 +31,7 @@
                 <div class="col-12 col-md-6 col-lg-2">
                     <label class="col-form-label">Dealer <span class="text-danger">*</span></label>
                     <div class="wr-dealer-field">
-                        <select class="form-select form-select-sm wr-add-dealer" required>
+                        <select name="dealer_id" class="form-select form-select-sm wr-add-dealer" required>
                             <option value="">— Select dealer —</option>
                             @foreach ($dealers as $dealer)
                                 @php
@@ -54,21 +54,14 @@
                     <span class="text-danger small d-block dealer_id_error"></span>
                 </div>
             @endif
-            <div class="col-12 {{ $showDealerFilter ? 'col-md-6 col-lg-3' : 'col-lg-4' }}">
-                <label class="col-form-label">Pending order line <span class="text-danger">*</span></label>
-                <select name="order_item_id" class="form-select form-select-sm wr-add-order-item" required
-                    @if ($showDealerFilter) disabled @endif>
-                    <option value="">
-                        {{ $showDealerFilter ? '— Select dealer first —' : '— Select a pending order —' }}
-                    </option>
-                </select>
-                <small class="text-muted wr-add-pending-hint"></small>
-                <span class="text-danger small d-block order_item_id_error"></span>
-            </div>
-            <div class="col-6 col-md-4 col-lg-1 wr-add-qty-col">
-                <label class="col-form-label">Qty <span class="text-danger">*</span></label>
-                <input type="number" name="quantity" class="form-control form-control-sm wr-add-quantity" min="1" required>
-                <span class="text-danger small d-block quantity_error"></span>
+            <div class="col-12 col-md-6 col-lg-3 wr-orders-col">
+                <label class="col-form-label d-block">Orders <span class="text-danger">*</span></label>
+                <button type="button" class="btn btn-outline-primary btn-sm wr-open-order-picker">
+                    <i class="ti ti-list-check me-1"></i>Select orders
+                </button>
+                <div class="small text-muted wr-trip-summary">No orders selected.</div>
+                <div class="wr-trip-lines"></div>
+                <span class="text-danger small d-block lines_error"></span>
             </div>
             <div class="col-6 col-md-4 col-lg-2">
                 <label class="col-form-label">Less freight / qty</label>
@@ -85,16 +78,10 @@
             <div class="col-12 col-md-6 col-lg-3">
                 <label class="col-form-label">Late fee for dispatch</label>
                 <select name="late_fee_dispatch_id" class="form-select form-select-sm wr-add-late-fee-dispatch" disabled>
-                    <option value="">— Select an order line first —</option>
+                    <option value="">— Select orders first —</option>
                 </select>
-                <small class="text-muted">Same dealer, unpaid or partial. Used only on the first entry.</small>
+                <small class="text-muted">Same dealer, unpaid or partial. Charged once for this trip.</small>
                 <span class="text-danger small d-block late_fee_dispatch_id_error"></span>
-            </div>
-            <div class="col-6 col-md-4 col-lg-1 wr-add-entries-col">
-                <label class="col-form-label">No. of Entries <span class="text-danger">*</span></label>
-                <input type="number" name="no_of_entries" class="form-control form-control-sm wr-add-entries"
-                    min="1" max="100" value="1" required>
-                <span class="text-danger small d-block no_of_entries_error"></span>
             </div>
             <div class="col-6 col-md-4 col-lg-2">
                 @include('weekly_report.partials.transport-field', [
@@ -121,7 +108,7 @@
             </div>
             <div class="col-12 col-lg-2 d-flex align-items-end wr-add-submit-col">
                 <button type="submit" class="btn btn-primary btn-sm wr-add-submit-btn">
-                    <i class="ti ti-plus me-1"></i>Add to report
+                    <i class="ti ti-plus me-1"></i>Add to day
                 </button>
             </div>
         </div>

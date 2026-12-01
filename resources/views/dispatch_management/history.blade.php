@@ -429,51 +429,74 @@
                     <thead class="thead-light">
                         <tr>
                             <th class="dh-col-sr">Sr no</th>
+                            @unless ($order->isRetail())
+                                <th>Trip</th>
+                            @endunless
                             <th>Product</th>
                             <th class="dh-col-bags">{{ \App\Support\ProductUnit::genericLabel() }}</th>
                             <th class="text-end">Amount</th>
-                            <th class="text-end">Less freight</th>
                             <th class="text-end">Final amount</th>
                             <th class="dh-col-date">Dispatch date</th>
                             <th>Transport</th>
                             <th>Truck number</th>
                             <th>Driver contact</th>
                             <th class="dh-col-status">Status</th>
-                            <th class="text-end">Late Fee</th>
                             <th class="text-end">Balance Due</th>
                             <th class="text-center dh-col-action">Action</th>
                         </tr>
                     </thead>
                     <tbody>
-                        @php $hasRows = false; @endphp
+                        @php
+                            $hasRows = false;
+                            $tripDispatchCounts = $tripDispatchCounts ?? collect();
+                            $tripWeeklyCounts = $tripWeeklyCounts ?? collect();
+                        @endphp
                         @foreach ($order->items as $itemIndex => $item)
                             @foreach ($item->dispatches as $dispatch)
                                 @php
                                     $hasRows = true;
-                                    $recv = $receivableService->summarizeDispatch($dispatch);
+                                    $showTrip = $dispatch->trip && ! $order->isRetail();
+                                    $recv = $showTrip
+                                        ? ['gross_amount' => $receivableService->grossAmount($dispatch), 'base_amount' => $receivableService->grossAmount($dispatch)]
+                                        : $receivableService->summarizeDispatch($dispatch);
+                                    $tripCount = (int) ($tripDispatchCounts[$dispatch->dispatch_trip_id] ?? 0);
+                                    $tripWeeklyCount = (int) ($tripWeeklyCounts[$dispatch->dispatch_trip_id] ?? 0);
+                                    $tripStays = $tripCount > 1 || $tripWeeklyCount > 0 || (bool) $dispatch->weekly_report_item_id;
+                                    $dailyTrip = (bool) ($dispatch->trip?->weekly_report_id || $tripWeeklyCount > 0 || $dispatch->weekly_report_item_id);
                                 @endphp
                                 <tr>
                                     <td class="text-center">{{ $itemIndex + 1 }}</td>
+                                    @unless ($order->isRetail())
+                                        <td>
+                                            @if ($showTrip)
+                                                <a href="{{ route('dispatch.index', ['trip_id' => $dispatch->trip->id]) }}"
+                                                    class="badge bg-light text-dark text-decoration-none"
+                                                    title="Open this trip in Dispatch Management">{{ $dispatch->trip->label() }}</a>
+                                            @else
+                                                —
+                                            @endif
+                                        </td>
+                                    @endunless
                                     <td>{{ $item->product?->name ?? '—' }}</td>
                                     <td>{{ \App\Support\ProductUnit::formatWithUnit($dispatch->no_of_bags, $item->product?->unit) }}</td>
                                     <td class="text-end text-nowrap">{{ PaymentReceivableService::formatMoney($recv['gross_amount']) }}</td>
-                                    <td class="text-end text-nowrap">{{ $recv['less_freight'] > 0 ? PaymentReceivableService::formatMoney($recv['less_freight']) : '—' }}</td>
-                                    <td class="text-end text-nowrap fw-medium">{{ PaymentReceivableService::formatMoney($recv['base_amount']) }}</td>
+                                    <td class="text-end text-nowrap fw-medium">{{ $showTrip ? '—' : PaymentReceivableService::formatMoney($recv['base_amount']) }}</td>
                                     <td>{{ $dispatch->dispatch_date?->format('d M Y') ?? '—' }}</td>
                                     <td>{{ $dispatch->transporter?->name ?? '—' }}</td>
                                     <td>{{ $dispatch->truck_number }}</td>
                                     <td>{{ $dispatch->driver_contact }}</td>
                                     <td>
-                                        {!! $dispatch->statusBadge() !!}
-                                        @if ((int) $dispatch->status === \App\Models\DispatchManagement::STATUS_PARTIAL && $dispatch->partial_paid_amount !== null)
-                                            <small class="d-block text-muted mt-1">₹{{ number_format((float) $dispatch->partial_paid_amount, 2) }}</small>
+                                        @if ($showTrip)
+                                            {!! $dispatch->trip->statusBadge() !!}
+                                        @else
+                                            {!! $dispatch->statusBadge() !!}
+                                            @if ((int) $dispatch->status === \App\Models\DispatchManagement::STATUS_PARTIAL && $dispatch->partial_paid_amount !== null)
+                                                <small class="d-block text-muted mt-1">₹{{ number_format((float) $dispatch->partial_paid_amount, 2) }}</small>
+                                            @endif
                                         @endif
                                     </td>
-                                    <td class="text-end text-nowrap">
-                                        {!! PaymentReceivableService::formatLateFeeHtml($recv['accrued_late_fee'], $dispatch->late_fee_source, PaymentReceivableService::lateFeeBehalfLabel($dispatch->lateFeeDispatch)) !!}
-                                    </td>
                                     <td class="text-end text-nowrap fw-medium">
-                                        {{ $receivableService->formatBalanceDueDisplay($dispatch) }}
+                                        {{ $showTrip ? '—' : $receivableService->formatBalanceDueDisplay($dispatch) }}
                                     </td>
                                     <td class="text-center">
                                         <div class="dh-action-btns">
@@ -506,13 +529,19 @@
                                                     method="POST" class="delete-dispatch-form d-inline">
                                                     @csrf
                                                     @method('DELETE')
+                                                    <input type="hidden" name="delete_mode" value="line">
                                                     <button type="button"
                                                         class="btn btn-sm btn-outline-danger delete-dispatch-btn"
-                                                        title="Delete"
+                                                        title="{{ $showTrip ? 'Remove from trip' : 'Delete' }}"
+                                                        data-line-delete="1"
+                                                        data-trip-count="{{ $showTrip ? $tripCount : 0 }}"
+                                                        data-trip-stays="{{ $showTrip && $tripStays ? '1' : '0' }}"
+                                                        data-daily-trip="{{ $showTrip && $dailyTrip ? '1' : '0' }}"
                                                         data-product-name="{{ $item->product?->name ?? '' }}"
                                                         data-dispatch-date="{{ $dispatch->dispatch_date?->format('d M Y') ?? '' }}"
                                                         data-no-of-bags="{{ $dispatch->no_of_bags }}"
-                                                        data-product-unit="{{ $item->product?->unit ?? '' }}">
+                                                        data-product-unit="{{ $item->product?->unit ?? '' }}"
+                                                        data-trip-label="{{ $showTrip ? $dispatch->trip?->label() : '' }}">
                                                         <i class="ti ti-trash"></i>
                                                     </button>
                                                 </form>
@@ -526,7 +555,7 @@
 
                         @if (!$hasRows)
                             <tr>
-                                <td colspan="14" class="text-center text-muted py-4">
+                                <td colspan="{{ $order->isRetail() ? 12 : 13 }}" class="text-center text-muted py-4">
                                     No dispatch entries found for this order.
                                 </td>
                             </tr>
@@ -1865,9 +1894,14 @@
                 var dispatchDate = $btn.data('dispatch-date') || '';
                 var noOfBags = $btn.data('no-of-bags') || '';
                 var productUnit = $btn.data('product-unit') || '';
+                var tripLabel = $btn.data('trip-label') || '';
+                var tripCount = parseInt($btn.data('trip-count') || '0', 10);
                 var qtyLabel = productUnit ? (noOfBags + ' ' + productUnit) : noOfBags;
                 var detailParts = [productName];
 
+                if (tripLabel) {
+                    detailParts.unshift(tripLabel);
+                }
                 if (qtyLabel) {
                     detailParts.push(qtyLabel);
                 }
@@ -1875,11 +1909,21 @@
                     detailParts.push(dispatchDate);
                 }
 
+                var tripStays = String($btn.data('trip-stays')) === '1';
+                var dailyTrip = String($btn.data('daily-trip')) === '1';
+                var warning = 'Once deleted, it cannot be recovered.';
+                if (tripLabel && dailyTrip) {
+                    warning = tripLabel + ' will leave Dispatch Management and open again on Daily Dispatch.';
+                } else if (tripLabel && tripStays) {
+                    warning = 'This dispatch will be removed from ' + tripLabel + '. The other orders on this trip stay.';
+                } else if (tripLabel) {
+                    warning = 'This is the only dispatch on ' + tripLabel + ', so the trip will be deleted.';
+                }
                 Swal.fire({
                     title: 'Are you sure?',
                     html: 'You want to remove this dispatch entry?<br><strong>' +
                         $('<span>').text(detailParts.join(' · ')).html() +
-                        '</strong><br><span class="text-muted">Once deleted, it cannot be recovered.</span>',
+                        '</strong><br><span class="text-muted">' + $('<span>').text(warning).html() + '</span>',
                     icon: 'warning',
                     showCancelButton: true,
                     confirmButtonText: 'Yes, delete it!',

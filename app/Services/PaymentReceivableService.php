@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\DispatchLateFeeLog;
 use App\Models\DispatchManagement;
+use App\Models\DispatchTrip;
 use App\Models\OrderManagement;
 use App\Support\LessFreight;
 use App\Support\DispatchEmailDelivery;
@@ -136,6 +137,16 @@ class PaymentReceivableService
     {
         $query = DispatchManagement::query()
             ->forUser()
+            ->where(function ($rows) {
+                $rows->whereNull('dispatch_trip_id')
+                    ->orWhereIn('id', function ($lead) {
+                        $lead->selectRaw('MIN(id)')
+                            ->from('dispatch_management')
+                            ->whereNull('deleted_at')
+                            ->whereNotNull('dispatch_trip_id')
+                            ->groupBy('dispatch_trip_id');
+                    });
+            })
             ->whereIn('status', DispatchManagement::pendingPaymentStatuses())
             ->whereNotNull('dispatch_date')
             ->whereHas('order', fn ($q) => $q->where('dealer_id', $dealerId)->whereNull('deleted_at'))
@@ -506,6 +517,74 @@ class PaymentReceivableService
     }
 
     /**
+     * One bill for the truck. Freight and the late fee are added once, not on each order.
+     *
+     * @return array{
+     *     gross_amount: float,
+     *     less_freight: float,
+     *     base_amount: float,
+     *     accrued_late_fee: float,
+     *     total_receivable: float,
+     *     amount_paid: float,
+     *     balance_due: float,
+     *     quantity: int,
+     *     overdue_days: int,
+     *     days_since_dispatch: int
+     * }
+     */
+    public function summarizeTrip(DispatchTrip $trip, ?Carbon $asOf = null): array
+    {
+        $trip->loadMissing([
+            'dispatches.orderItem:id,unit_price',
+            'weeklyItems.orderItem:id,unit_price',
+        ]);
+
+        $lines = $trip->dispatches->isNotEmpty() ? $trip->dispatches : $trip->weeklyItems;
+        $gross = 0.0;
+        $quantity = 0;
+
+        foreach ($lines as $line) {
+            $qty = $line instanceof DispatchManagement
+                ? (int) $line->no_of_bags
+                : (int) $line->quantity;
+            $price = (float) ($line->orderItem?->unit_price ?? 0);
+            $quantity += $qty;
+            $gross += LessFreight::gross($qty, $price);
+        }
+
+        $gross = round($gross, 2);
+        $freight = LessFreight::deduction($quantity, $trip->less_freight_per_qty);
+        $base = round(max(0, $gross - $freight), 2);
+        $lateFee = round((float) ($trip->accrued_late_fee ?? 0), 2);
+        $total = round($base + $lateFee, 2);
+        $status = (int) ($trip->status ?? DispatchManagement::STATUS_UNPAID);
+        $paid = match ($status) {
+            DispatchManagement::STATUS_PAID => $total,
+            DispatchManagement::STATUS_PARTIAL => round((float) ($trip->partial_paid_amount ?? 0), 2),
+            default => 0.0,
+        };
+        $asOf = ($asOf ?? now())->copy()->startOfDay();
+        $dispatchDay = $trip->dispatch_date?->copy()->startOfDay();
+        $days = ($dispatchDay && ! $asOf->lt($dispatchDay))
+            ? (int) $dispatchDay->diffInDays($asOf) + 1
+            : 0;
+        $dueDays = $this->paymentDueDays(null);
+
+        return [
+            'gross_amount' => $gross,
+            'less_freight' => $freight,
+            'base_amount' => $base,
+            'accrued_late_fee' => $lateFee,
+            'total_receivable' => $total,
+            'amount_paid' => $paid,
+            'balance_due' => $status === DispatchManagement::STATUS_PAID ? 0.0 : max(0, round($total - $paid, 2)),
+            'quantity' => $quantity,
+            'overdue_days' => max(0, $days - $dueDays),
+            'days_since_dispatch' => $days,
+        ];
+    }
+
+    /**
      * @return 'low'|'mid'|'high'
      */
     public function dayAgingLevel(
@@ -766,17 +845,36 @@ class PaymentReceivableService
     {
         $order->loadMissing(['items.dispatches']);
 
-        $dispatches = $order->dispatches()->get();
+        $dispatches = $order->dispatches()->with('trip:id,status,partial_paid_amount')->get();
 
         if ($dispatches->isEmpty()) {
             return;
         }
 
-        $allPaid = $dispatches->every(
-            fn (DispatchManagement $dispatch) => (int) $dispatch->status === DispatchManagement::STATUS_PAID
+        $states = [];
+        $paidAmount = 0.0;
+        $seenTrips = [];
+
+        foreach ($dispatches as $dispatch) {
+            if ($dispatch->dispatch_trip_id) {
+                if (isset($seenTrips[$dispatch->dispatch_trip_id])) {
+                    continue;
+                }
+                $seenTrips[$dispatch->dispatch_trip_id] = true;
+                $states[] = (int) ($dispatch->trip?->status ?? DispatchManagement::STATUS_UNPAID);
+
+                continue;
+            }
+
+            $states[] = (int) $dispatch->status;
+            $paidAmount += $this->amountPaid($dispatch);
+        }
+
+        $allPaid = $states !== [] && collect($states)->every(
+            fn (int $status) => $status === DispatchManagement::STATUS_PAID
         );
-        $allUnpaid = $dispatches->every(
-            fn (DispatchManagement $dispatch) => (int) $dispatch->status === DispatchManagement::STATUS_UNPAID
+        $allUnpaid = $states !== [] && collect($states)->every(
+            fn (int $status) => $status === DispatchManagement::STATUS_UNPAID
         );
 
         if ($allPaid && $order->isFullyDispatched()) {
@@ -787,7 +885,7 @@ class PaymentReceivableService
             $newPartial = null;
         } else {
             $newStatus = 'partial';
-            $newPartial = round($dispatches->sum(fn (DispatchManagement $d) => $this->amountPaid($d)), 2);
+            $newPartial = round($paidAmount, 2);
         }
 
         $currentPartial = $order->partial_paid_amount !== null

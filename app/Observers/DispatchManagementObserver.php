@@ -9,12 +9,16 @@ class DispatchManagementObserver
 {
     public function created(DispatchManagement $dispatch): void
     {
+        if ($dispatch->dispatch_trip_id) {
+            return;
+        }
+
         DispatchEmailDelivery::queueCreated($dispatch);
     }
 
     public function updated(DispatchManagement $dispatch): void
     {
-        if ($dispatch->wasRecentlyCreated) {
+        if ($dispatch->dispatch_trip_id || $dispatch->wasRecentlyCreated) {
             return;
         }
 

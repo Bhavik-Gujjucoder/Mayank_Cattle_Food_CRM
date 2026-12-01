@@ -4,11 +4,13 @@ namespace App\Http\Controllers;
 
 use App\Models\DealerManagement;
 use App\Models\DispatchManagement;
+use App\Models\DispatchTrip;
 use App\Models\OrderItem;
 use App\Models\OrderManagement;
 use App\Models\Product;
 use App\Models\Truck;
 use App\Models\User;
+use App\Models\WeeklyReportItem;
 use App\Support\FinancialYear;
 use App\Support\LessFreight;
 use App\Support\ProductUnit;
@@ -29,7 +31,7 @@ class DispatchManagementController extends Controller
         protected SequentialDispatchService $sequentialDispatch,
         protected WeeklyReportService $weeklyReports,
     ) {
-        $this->middleware('permission:view-dispatch')->only(['index', 'show']);
+        $this->middleware('permission:view-dispatch')->only(['index', 'show', 'tripLines']);
         $this->middleware('permission:add-dispatch')->only(['create']);
         $this->middleware('permission:edit-dispatch')->only(['edit']);
     }
@@ -56,7 +58,21 @@ class DispatchManagementController extends Controller
             ->orderBy('name')
             ->get(['id', 'name']);
 
+        $tripIds = SalesScope::scopeDispatches(DispatchManagement::query())
+            ->whereNotNull('dispatch_trip_id')
+            ->whereHas('order', fn ($order) => $order->where('order_type', OrderManagement::TYPE_SODA))
+            ->distinct()
+            ->pluck('dispatch_trip_id');
+        $data['trips'] = DispatchTrip::query()
+            ->whereIn('id', $tripIds)
+            ->orderByDesc('id')
+            ->get(['id']);
+
         $data['dealers'] = SalesScope::filterableDealers();
+        $data['transporters'] = User::whereHas('roles', fn ($q) => $q->where('name', 'transporter'))
+            ->where('status', 1)
+            ->orderBy('name')
+            ->get(['id', 'name', 'phone_no']);
 
         if ($request->ajax()) {
             $canViewDispatch = auth()->user()->can('view-dispatch');
@@ -67,16 +83,42 @@ class DispatchManagementController extends Controller
                     'orderItem.product',
                     'orderItem.order.dealer.user',
                     'transporter',
+                    'trip.lateFeeDispatch.order:id,unique_order_id',
+                    'trip.dispatches.order:id,unique_order_id',
+                    'trip.dispatches.orderItem.product:id,name,unit',
                     'lateFeeDispatch.order:id,unique_order_id',
                 ])
             )->latest();
 
             $query = $this->applyDispatchIndexFilters($query, $request);
+            $query = $this->groupDispatchIndexByTrip($query);
 
             $receivableService = app(PaymentReceivableService::class);
+            $tripSummaries = [];
+            $summaryFor = function ($row) use (&$tripSummaries, $receivableService) {
+                if (! $row->dispatch_trip_id || ! $row->trip || $row->order?->isRetail()) {
+                    return null;
+                }
+                $id = (int) $row->dispatch_trip_id;
+                if (! array_key_exists($id, $tripSummaries)) {
+                    $tripSummaries[$id] = $receivableService->summarizeTrip($row->trip);
+                }
+
+                return $tripSummaries[$id];
+            };
 
             return DataTables::of($query)
                 ->addIndexColumn()
+                ->addColumn('expand_control', function ($row) {
+                    if (! $row->dispatch_trip_id || $row->order?->isRetail()) {
+                        return '';
+                    }
+
+                    return '<button type="button" class="btn btn-sm btn-light border-0 dispatch-expand-btn" '
+                        . 'data-trip-id="' . (int) $row->dispatch_trip_id . '" '
+                        . 'title="Show trip orders" aria-expanded="false">'
+                        . '<i class="ti ti-chevron-down"></i></button>';
+                })
 
                 /*
                  * unique_order_id is a relationship value, not a real column on
@@ -86,7 +128,13 @@ class DispatchManagementController extends Controller
                 ->orderColumn('unique_order_id', 'order_id $1')
 
                 /* Order ID — clickable link to the history page */
-                ->addColumn('unique_order_id', function ($row) {
+                ->addColumn('unique_order_id', function ($row) use ($summaryFor) {
+                    if ($summary = $summaryFor($row)) {
+                        $count = $row->trip->dispatches->count();
+
+                        return '<span class="fw-semibold">' . e($row->trip->label()) . '</span>'
+                            . '<div class="small text-muted">' . $count . ' order' . ($count === 1 ? '' : 's') . '</div>';
+                    }
                     $url = route('dispatch.orderHistory', $row->order_id);
                     $id  = $row->order?->unique_order_id ?? '—';
 
@@ -101,33 +149,68 @@ class DispatchManagementController extends Controller
                         ? ' <span class="dispatch-complete-chip"><i class="ti ti-circle-check"></i> Complete</span>'
                         : '';
 
-                    return '<a href="' . $url . '" class="fw-semibold text-primary">' . e($id) . '</a>' . $chip;
+                    $trip = ($row->dispatch_trip_id && ! $row->order?->isRetail())
+                        ? ' <span class="badge bg-light text-dark">'.e($row->trip?->label() ?? ('DD-'.$row->dispatch_trip_id)).'</span>'
+                        : '';
+
+                    return '<a href="' . $url . '" class="fw-semibold text-primary">' . e($id) . '</a>' . $chip . $trip;
                 })
 
                 ->addColumn('order_type', fn ($row) => $row->order?->orderTypeBadge()
                     ?? '<span class="order-type-badge order-type-badge--soda">Soda</span>')
 
-                ->addColumn('product_name',    fn($row) => $row->orderItem?->product?->name ?? '—')
-                ->editColumn('no_of_bags', function ($row) {
+                ->addColumn('product_name', function ($row) use ($summaryFor) {
+                    if ($summaryFor($row)) {
+                        $names = $row->trip->dispatches
+                            ->map(fn ($line) => $line->orderItem?->product?->name)
+                            ->filter()
+                            ->unique()
+                            ->values();
+
+                        return $names->isEmpty() ? '—' : $names->implode(', ');
+                    }
+
+                    return $row->orderItem?->product?->name ?? '—';
+                })
+                ->editColumn('no_of_bags', function ($row) use ($summaryFor) {
+                    if ($summary = $summaryFor($row)) {
+                        $unit = $row->trip->dispatches->first()?->orderItem?->product?->unit;
+
+                        return ProductUnit::formatWithUnit((int) $summary['quantity'], $unit);
+                    }
                     $unit = $row->orderItem?->product?->unit;
 
                     return ProductUnit::formatWithUnit((int) $row->no_of_bags, $unit);
                 })
-                ->addColumn('dispatch_amount', function ($row) use ($receivableService) {
+                ->addColumn('dispatch_amount', function ($row) use ($receivableService, $summaryFor) {
+                    if ($summary = $summaryFor($row)) {
+                        return PaymentReceivableService::formatMoney($summary['gross_amount']);
+                    }
+
                     return PaymentReceivableService::formatMoney($receivableService->grossAmount($row));
                 })
                 ->addColumn('less_freight', function ($row) use ($receivableService) {
+                    if ($row->dispatch_trip_id && ! $row->order?->isRetail()) {
+                        return '—';
+                    }
                     $less = $receivableService->lessFreightTotal($row);
 
                     return $less > 0 ? PaymentReceivableService::formatMoney($less) : '—';
                 })
-                ->addColumn('final_amount', function ($row) use ($receivableService) {
+                ->addColumn('final_amount', function ($row) use ($receivableService, $summaryFor) {
+                    if ($summary = $summaryFor($row)) {
+                        return PaymentReceivableService::formatMoney($summary['total_receivable']);
+                    }
+
                     return PaymentReceivableService::formatMoney($receivableService->baseAmount($row));
                 })
                 ->addColumn('transporter_name',fn($row) => $row->transporter?->name ?? '—')
                 ->editColumn('dispatch_date',  fn($row) => $row->dispatch_date?->format('d M Y') ?? '—')
                 ->addColumn('dealer_name',    fn ($row) => $row->order?->partyLabel() ?? $row->orderItem?->order?->partyLabel() ?? '—')
                 ->addColumn('late_fee', function ($row) use ($receivableService) {
+                    if ($row->dispatch_trip_id && ! $row->order?->isRetail()) {
+                        return '—';
+                    }
                     $summary = $receivableService->summarizeDispatch($row);
 
                     return PaymentReceivableService::formatLateFeeHtml(
@@ -136,10 +219,19 @@ class DispatchManagementController extends Controller
                         PaymentReceivableService::lateFeeBehalfLabel($row->lateFeeDispatch)
                     );
                 })
-                ->addColumn('balance_due', function ($row) use ($receivableService) {
+                ->addColumn('balance_due', function ($row) use ($receivableService, $summaryFor) {
+                    if ($summary = $summaryFor($row)) {
+                        if ((int) $row->trip->status === DispatchManagement::STATUS_PAID || $summary['balance_due'] <= 0) {
+                            return '—';
+                        }
+
+                        return PaymentReceivableService::formatMoney($summary['balance_due']);
+                    }
+
                     return $receivableService->formatBalanceDueDisplay($row);
                 })
-                ->addColumn('status',         fn($row) => $row->statusBadge())
+                ->addColumn('status', fn ($row) => ($row->trip && ! $row->order?->isRetail()) ? $row->trip->statusBadge(true) : $row->statusBadge())
+                ->addColumn('soda_trip', fn ($row) => ($row->dispatch_trip_id && ! $row->order?->isRetail()) ? 1 : 0)
 
                 /* 1/0 flag — used by DataTables createdRow to highlight complete rows */
                 ->addColumn('is_complete', function ($row) {
@@ -152,8 +244,10 @@ class DispatchManagementController extends Controller
                 /* Action dropdown */
                 ->addColumn('action', function ($row) use ($canViewDispatch) {
                     $canDelete = auth()->user()->can('delete-dispatch');
+                    $canEdit = auth()->user()->can('edit-dispatch');
+                    $tripLead = true;
 
-                    if (! $canViewDispatch && ! $canDelete) {
+                    if (! $canViewDispatch && ! $canDelete && ! $canEdit) {
                         return '—';
                     }
 
@@ -175,13 +269,23 @@ class DispatchManagementController extends Controller
                                  </a>';
                     }
 
-                    if ($canDelete) {
+                    if ($canEdit && $row->dispatch_trip_id && $row->trip && ! $row->order?->isRetail()) {
+                        $btn .= '<a href="javascript:void(0)" class="dropdown-item dispatch-trip-payment-btn"
+                                     data-trip-id="' . (int) $row->dispatch_trip_id . '"
+                                     data-trip-label="' . e($row->trip->label()) . '">
+                                     <i class="ti ti-cash text-success me-1"></i> Payment status
+                                 </a>';
+                    }
+
+                    if ($canDelete && $tripLead) {
+                        $deleteLabel = ($row->dispatch_trip_id && ! $row->order?->isRetail()) ? 'Delete trip' : 'Delete';
                         $btn .= '<a href="javascript:void(0)" class="dropdown-item delete-dispatch-index-btn"
                                      data-id="' . $row->id . '"
                                      data-product-name="' . e($productName) . '"
                                      data-qty-label="' . e($qtyLabel) . '"
-                                     data-dispatch-date="' . e($dispatchDate) . '">
-                                     <i class="ti ti-trash text-danger me-1"></i> Delete
+                                     data-dispatch-date="' . e($dispatchDate) . '"
+                                     data-trip-label="' . e($row->trip?->label() ?? '') . '">
+                                     <i class="ti ti-trash text-danger me-1"></i> ' . $deleteLabel . '
                                  </a>';
                         $btn .= '<form action="' . route('dispatch.destroy', $row->id) . '" method="POST"
                                       id="delete-dispatch-form-' . $row->id . '" class="d-none">'
@@ -194,7 +298,7 @@ class DispatchManagementController extends Controller
                     return $btn;
                 })
 
-                ->rawColumns(['unique_order_id', 'order_type', 'action', 'is_complete', 'status', 'late_fee'])
+                ->rawColumns(['expand_control', 'unique_order_id', 'order_type', 'action', 'is_complete', 'status', 'late_fee'])
                 ->make(true);
         }
 
@@ -217,8 +321,28 @@ class DispatchManagementController extends Controller
             'items.dispatches.orderItem',
             'items.dispatches.product',
             'items.dispatches.transporter',
+            'items.dispatches.trip',
             'items.dispatches.lateFeeDispatch.order:id,unique_order_id',
         ]);
+        $tripIds = $data['order']->items
+            ->flatMap(fn ($item) => $item->dispatches->pluck('dispatch_trip_id'))
+            ->filter()
+            ->unique()
+            ->values();
+        $data['tripDispatchCounts'] = $tripIds->isEmpty()
+            ? collect()
+            : DispatchManagement::query()
+                ->whereIn('dispatch_trip_id', $tripIds)
+                ->selectRaw('dispatch_trip_id, COUNT(*) as aggregate')
+                ->groupBy('dispatch_trip_id')
+                ->pluck('aggregate', 'dispatch_trip_id');
+        $data['tripWeeklyCounts'] = $tripIds->isEmpty()
+            ? collect()
+            : WeeklyReportItem::query()
+                ->whereIn('dispatch_trip_id', $tripIds)
+                ->selectRaw('dispatch_trip_id, COUNT(*) as aggregate')
+                ->groupBy('dispatch_trip_id')
+                ->pluck('aggregate', 'dispatch_trip_id');
         $data['transporters'] = User::whereHas('roles', fn($q) => $q->where('name', 'transporter'))
                                     ->orderBy('name')
                                     ->get();
@@ -405,6 +529,21 @@ class DispatchManagementController extends Controller
             }
         }
 
+        $trip = DispatchTrip::create([
+            'dealer_id' => $parentOrder->dealer_id,
+            'dispatch_date' => $validated['dispatch_date'],
+            'transport_id' => $validated['transport_id'] ?? null,
+            'truck_number' => $validated['truck_number'] ?? null,
+            'driver_contact' => $validated['driver_contact'] ?? null,
+            'less_freight_per_qty' => $validated['less_freight_per_qty'] ?? null,
+            'accrued_late_fee' => $validated['accrued_late_fee'] ?? 0,
+            'late_fee_dispatch_id' => $validated['late_fee_dispatch_id'] ?? null,
+            'late_fee_source' => $validated['late_fee_source'] ?? null,
+            'status' => (int) $validated['status'],
+            'partial_paid_amount' => $validated['partial_paid_amount'] ?? null,
+        ]);
+        $validated['dispatch_trip_id'] = $trip->id;
+
         $dispatch = DispatchManagement::create($validated);
 
         $dispatch->refresh();
@@ -426,25 +565,250 @@ class DispatchManagementController extends Controller
             ->with('success', $message);
     }
 
+    public function storeTrip(Request $request)
+    {
+        $dealerRule = SalesScope::showDealerFilter()
+            ? ['required', 'integer', 'exists:dealer_management,id']
+            : ['nullable', 'integer', 'exists:dealer_management,id'];
+
+        $validated = $request->validate([
+            'dealer_id' => $dealerRule,
+            'dispatch_date' => 'required|date',
+            'less_freight_per_qty' => 'nullable|numeric|min:0',
+            'accrued_late_fee' => 'nullable|numeric|min:0',
+            'late_fee_dispatch_id' => 'nullable|integer|exists:dispatch_management,id',
+            'transport_id' => 'required|exists:users,id',
+            'truck_number' => 'required|string|max:100',
+            'driver_contact' => 'required|string|max:20',
+            'note' => 'nullable|string|max:2000',
+            'mark_paid' => 'nullable|boolean',
+            'status' => 'nullable|in:0,1,2',
+            'partial_paid_amount' => 'nullable|numeric|min:0|required_if:status,2',
+            'lines' => 'required|array|min:1',
+            'lines.*.order_item_id' => ['required', Rule::exists('order_items', 'id')->whereNull('deleted_at')],
+            'lines.*.quantity' => 'required|integer|min:1',
+        ], [
+            'dealer_id.required' => 'Please select a dealer.',
+            'lines.required' => 'Select at least one order and enter a quantity.',
+            'transport_id.required' => 'Please select a transporter.',
+            'truck_number.required' => 'Truck number is required.',
+            'driver_contact.required' => 'Driver contact is required.',
+            'status.required' => 'Choose a payment status for this trip.',
+            'partial_paid_amount.required_if' => 'Please enter the paid amount.',
+        ]);
+
+        if (! empty($validated['dealer_id']) && ! SalesScope::userCanFilterByDealer((int) $validated['dealer_id'])) {
+            abort(403);
+        }
+
+        $validated['mark_paid'] = $request->boolean('mark_paid');
+
+        try {
+            $trip = $this->weeklyReports->dispatchSodaTrip($validated);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => 'The given data was invalid.',
+                    'errors' => $e->errors(),
+                ], 422);
+            }
+            throw $e;
+        }
+
+        $message = 'Trip '.$trip->label().' dispatched.';
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => $message,
+                'trip_id' => $trip->id,
+            ]);
+        }
+
+        return redirect()->route('dispatch.index')->with('success', $message);
+    }
+
+    public function markTripPaid(DispatchTrip $dispatchTrip)
+    {
+        try {
+            $this->weeklyReports->markTripPaid($dispatchTrip);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            if (request()->expectsJson()) {
+                return response()->json([
+                    'message' => collect($e->errors())->flatten()->first(),
+                    'errors' => $e->errors(),
+                ], 422);
+            }
+
+            return back()->with('error', collect($e->errors())->flatten()->first());
+        }
+
+        $message = 'Every order on trip '.$dispatchTrip->label().' is marked paid.';
+
+        if (request()->expectsJson()) {
+            return response()->json(['success' => true, 'message' => $message]);
+        }
+
+        return back()->with('success', $message);
+    }
+
+    public function tripPaymentPopupData(DispatchTrip $dispatchTrip, PaymentReceivableService $receivableService)
+    {
+        $dispatchTrip->loadMissing([
+            'dealer.user:id,name',
+            'dispatches.order:id,unique_order_id,brand_id,dealer_id,payment_type',
+            'dispatches.order.brand:id,name',
+            'dispatches.order.dealer.user:id,name',
+            'lateFeeDispatch.order:id,unique_order_id',
+        ]);
+
+        $dispatch = $dispatchTrip->dispatches->first();
+        if (! $dispatch) {
+            abort(404);
+        }
+        SalesScope::authorizeDispatchAccess($dispatch);
+
+        $summary = $receivableService->summarizeTrip($dispatchTrip);
+        $order = $dispatch->order;
+
+        return response()->json([
+            'success' => true,
+            'dispatch' => [
+                'id' => (int) $dispatchTrip->id,
+                'no_of_bags' => $summary['quantity'],
+                'dispatch_date' => $dispatchTrip->dispatch_date?->format('d M Y') ?? '—',
+                'truck_number' => $dispatchTrip->truck_number ?? '—',
+                'status' => (int) $dispatchTrip->status,
+                'partial_paid_amount' => (string) ($dispatchTrip->partial_paid_amount ?? ''),
+            ],
+            'receivable' => [
+                'gross_amount' => $summary['gross_amount'],
+                'less_freight' => $summary['less_freight'],
+                'base_amount' => $summary['base_amount'],
+                'accrued_late_fee' => $summary['accrued_late_fee'],
+                'late_fee_source_label' => trim(implode(' · ', array_filter([
+                    PaymentReceivableService::lateFeeSourceLabel($dispatchTrip->late_fee_source),
+                    ($behalf = PaymentReceivableService::lateFeeBehalfLabel($dispatchTrip->lateFeeDispatch)) !== ''
+                        ? 'for '.$behalf
+                        : '',
+                ]))),
+                'total_receivable' => $summary['total_receivable'],
+                'amount_paid' => $summary['amount_paid'],
+                'balance_due' => $summary['balance_due'],
+                'overdue_days' => $summary['overdue_days'],
+                'payment_due_days' => $receivableService->paymentDueDays($order),
+                'payment_type' => $summary['payment_type'] ?? $receivableService->paymentTypeFor($order),
+            ],
+            'order' => [
+                'id' => (int) ($order?->id ?? 0),
+                'unique_order_id' => $dispatchTrip->label(),
+                'brand_name' => $order?->brand?->name ?? '—',
+                'dealer_name' => $order?->dealer?->user?->name ?? $dispatchTrip->dealer?->user?->name ?? $dispatchTrip->dealer?->firm_shop_name ?? '—',
+                'payment_type' => $receivableService->paymentTypeFor($order),
+            ],
+            'product' => [
+                'name' => 'Trip '.$dispatchTrip->label(),
+                'unit' => '',
+            ],
+        ]);
+    }
+
+    public function updateTripPayment(Request $request, DispatchTrip $dispatchTrip, PaymentReceivableService $receivableService)
+    {
+        $validated = $request->validate([
+            'status' => 'required|in:0,1,2',
+            'partial_paid_amount' => 'nullable|numeric|min:0|required_if:status,2',
+        ], [
+            'status.required' => 'Please select a payment status.',
+            'partial_paid_amount.required_if' => 'Please enter the paid amount.',
+            'partial_paid_amount.numeric' => 'Please enter a valid paid amount.',
+            'partial_paid_amount.min' => 'Paid amount cannot be negative.',
+        ]);
+
+        try {
+            $this->weeklyReports->updateTripPayment($dispatchTrip, $validated);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'message' => 'The given data was invalid.',
+                'errors' => $e->errors(),
+            ], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Trip payment updated.',
+        ]);
+    }
+
     /* ------------------------------------------------------------------ */
     /*  DESTROY                                                           */
     /* ------------------------------------------------------------------ */
-    public function destroy(DispatchManagement $dispatch)
+    public function destroy(Request $request, DispatchManagement $dispatch)
     {
         SalesScope::authorizeDispatchAccess($dispatch);
 
         $orderId = $dispatch->order_id;
-        $restoredDailyDispatch = (bool) $dispatch->weekly_report_item_id;
+        $trip = $dispatch->dispatch_trip_id
+            ? $dispatch->trip()->first()
+            : null;
+        $removeLineOnly = $request->input('delete_mode') === 'line';
+        $reopenDailyTrip = $removeLineOnly && $trip && $this->weeklyReports->tripLinkedToDailyDispatch($trip);
 
-        DB::transaction(function () use ($dispatch) {
-            $this->weeklyReports->recreatePendingFromDeletedDispatch($dispatch);
-            $dispatch->delete();
-            $this->syncOrderPaymentFromDispatches($dispatch);
+        if ($reopenDailyTrip) {
+            $trip->load('dispatches');
+            foreach ($trip->dispatches as $row) {
+                SalesScope::authorizeDispatchAccess($row);
+            }
+            $orderIds = $trip->dispatches->pluck('order_id')->unique();
+
+            DB::transaction(function () use ($trip, $orderIds) {
+                $this->weeklyReports->reopenConfirmedTrip($trip);
+                foreach ($orderIds as $syncedOrderId) {
+                    $this->syncOrderPaymentFromDispatches(new DispatchManagement([
+                        'order_id' => $syncedOrderId,
+                    ]));
+                }
+            });
+
+            return redirect()
+                ->route('dispatch.orderHistory', $orderId)
+                ->with('success', 'Trip '.$trip->label().' was removed from Dispatch Management and opened again on Daily Dispatch.');
+        }
+
+        $targets = ($trip && ! $removeLineOnly)
+            ? $trip->dispatches()->get()
+            : collect([$dispatch]);
+        $restoredDailyDispatch = $targets->contains(fn ($row) => (bool) $row->weekly_report_item_id);
+        $tripDeleted = false;
+
+        DB::transaction(function () use ($targets, $trip, &$tripDeleted) {
+            $orderIds = [];
+            foreach ($targets as $row) {
+                SalesScope::authorizeDispatchAccess($row);
+                $this->weeklyReports->recreatePendingFromDeletedDispatch($row, true);
+                $orderIds[(int) $row->order_id] = $row;
+                $row->delete();
+            }
+            foreach ($orderIds as $row) {
+                $this->syncOrderPaymentFromDispatches($row);
+            }
+            if ($trip && ! $trip->dispatches()->exists() && ! $trip->weeklyItems()->exists()) {
+                $trip->delete();
+                $tripDeleted = true;
+            }
         });
 
-        $message = $restoredDailyDispatch
-            ? 'Dispatch entry deleted. The same row was added back to Daily Dispatch as pending.'
-            : 'Dispatch entry deleted successfully.';
+        $message = $removeLineOnly && $trip
+            ? ($tripDeleted
+                ? 'Dispatch removed. Trip '.$trip->label().' was deleted because it had no orders left.'
+                : 'Dispatch removed from trip '.$trip->label().'. Daily Dispatch orders on this trip keep the same trip.')
+            : ($trip
+                ? ($restoredDailyDispatch
+                    ? 'Trip '.$trip->label().' deleted. Its orders were added back to Daily Dispatch as pending.'
+                    : 'Trip '.$trip->label().' deleted.')
+                : ($restoredDailyDispatch
+                    ? 'Dispatch entry deleted. The same row was added back to Daily Dispatch as pending.'
+                    : 'Dispatch entry deleted successfully.'));
 
         return redirect()
             ->route('dispatch.orderHistory', $orderId)
@@ -635,7 +999,23 @@ class DispatchManagementController extends Controller
             $validated['truck_number'] = null;
         }
 
-        if ($dispatch->order?->isRetail() && ($dispatch->order->payment_type ?? 'cash') !== PaymentReceivableService::PAYMENT_TYPE_CREDIT) {
+        $isTripLine = (bool) $dispatch->dispatch_trip_id;
+        $soloTrip = $isTripLine
+            && DispatchManagement::query()->where('dispatch_trip_id', $dispatch->dispatch_trip_id)->count() <= 1;
+        if ($isTripLine && ! $soloTrip) {
+            $dispatch->loadMissing('trip');
+            $validated['less_freight_per_qty'] = null;
+            $validated['accrued_late_fee'] = 0;
+            $validated['late_fee_source'] = null;
+            $validated['late_fee_dispatch_id'] = null;
+            $validated['partial_paid_amount'] = null;
+            $validated['status'] = (int) ($dispatch->trip->status ?? DispatchManagement::STATUS_UNPAID);
+        }
+
+        $lateFeeError = null;
+        if ($isTripLine && ! $soloTrip) {
+            // Freight, late fee, and payment live on the shared trip.
+        } elseif ($dispatch->order?->isRetail() && ($dispatch->order->payment_type ?? 'cash') !== PaymentReceivableService::PAYMENT_TYPE_CREDIT) {
             $validated['accrued_late_fee'] = 0;
             $validated['late_fee_dispatch_id'] = null;
             $lateFeeError = null;
@@ -665,19 +1045,22 @@ class DispatchManagementController extends Controller
         $validated['late_fee_dispatch_id'] = ((float) $validated['accrued_late_fee'] > 0 && ! empty($linkedLateFeeDispatch))
             ? (int) $linkedLateFeeDispatch
             : null;
-        $orderItem = $dispatch->orderItem;
-        $freightError = LessFreight::validationMessage(
-            $validated['less_freight_per_qty'] ?? null,
-            (float) ($orderItem?->unit_price ?? 0)
-        );
-        if ($freightError) {
-            return redirect()
-                ->route('dispatch.orderHistory', $dispatch->order_id)
-                ->withInput()
-                ->withErrors(['less_freight_per_qty' => $freightError])
-                ->with('edit_dispatch_id', $dispatch->id);
+        $orderItem = null;
+        if (! $isTripLine || $soloTrip) {
+            $orderItem = $dispatch->orderItem;
+            $freightError = LessFreight::validationMessage(
+                $validated['less_freight_per_qty'] ?? null,
+                (float) ($orderItem?->unit_price ?? 0)
+            );
+            if ($freightError) {
+                return redirect()
+                    ->route('dispatch.orderHistory', $dispatch->order_id)
+                    ->withInput()
+                    ->withErrors(['less_freight_per_qty' => $freightError])
+                    ->with('edit_dispatch_id', $dispatch->id);
+            }
+            $validated['less_freight_per_qty'] = LessFreight::normalize($validated['less_freight_per_qty'] ?? null);
         }
-        $validated['less_freight_per_qty'] = LessFreight::normalize($validated['less_freight_per_qty'] ?? null);
 
         if ((int) $validated['status'] === DispatchManagement::STATUS_PARTIAL) {
             $preview = clone $dispatch;
@@ -703,6 +1086,7 @@ class DispatchManagementController extends Controller
          * Over-dispatch guard — only when bag count is being changed.
          * Payment-only updates (same bag qty) must not be blocked.
          */
+        $orderItem = $orderItem ?? $dispatch->orderItem;
         $maxAllowedBags = $orderItem->maxBagsWhenEditing($dispatch);
 
         if ((int) $validated['no_of_bags'] !== (int) $dispatch->no_of_bags
@@ -731,6 +1115,20 @@ class DispatchManagementController extends Controller
         ]);
 
         $dispatch->refresh();
+        if ($soloTrip && $dispatch->trip) {
+            $dispatch->trip->update([
+                'dispatch_date' => $dispatch->dispatch_date,
+                'transport_id' => $dispatch->transport_id,
+                'truck_number' => $dispatch->truck_number,
+                'driver_contact' => $dispatch->driver_contact,
+                'less_freight_per_qty' => $dispatch->less_freight_per_qty,
+                'accrued_late_fee' => $dispatch->accrued_late_fee,
+                'late_fee_dispatch_id' => $dispatch->late_fee_dispatch_id,
+                'late_fee_source' => $dispatch->late_fee_source,
+                'status' => $dispatch->status,
+                'partial_paid_amount' => $dispatch->partial_paid_amount,
+            ]);
+        }
         $this->weeklyReports->syncLessFreightFromDispatch($dispatch);
         $this->syncOrderPaymentFromDispatches($dispatch);
 
@@ -919,11 +1317,54 @@ class DispatchManagementController extends Controller
      * @param  Builder<DispatchManagement>  $query
      * @return Builder<DispatchManagement>
      */
+    public function tripLines(DispatchTrip $dispatchTrip)
+    {
+        $lines = SalesScope::scopeDispatches(
+            DispatchManagement::query()->where('dispatch_trip_id', $dispatchTrip->id)
+        )->with([
+            'order:id,unique_order_id,order_type',
+            'orderItem.product:id,name,unit',
+            'transporter:id,name',
+        ])->orderBy('id')->get();
+
+        return response()->json([
+            'html' => view('dispatch_management.partials.trip-lines', [
+                'trip' => $dispatchTrip,
+                'lines' => $lines,
+            ])->render(),
+        ]);
+    }
+
+    /**
+     * One listing row per trip. Standalone dispatches stay as their own rows.
+     * A trip stays in the list when any of its lines matches the current filters.
+     */
+    private function groupDispatchIndexByTrip(Builder $query): Builder
+    {
+        $leadIds = (clone $query)
+            ->setEagerLoads([])
+            ->whereNotNull('dispatch_management.dispatch_trip_id')
+            ->whereHas('order', fn (Builder $order) => $order->where('order_type', OrderManagement::TYPE_SODA))
+            ->reorder()
+            ->select(DB::raw('MIN(dispatch_management.id) as lead_id'))
+            ->groupBy('dispatch_management.dispatch_trip_id')
+            ->pluck('lead_id');
+
+        return $query->where(function (Builder $rows) use ($leadIds) {
+            $rows->whereNull('dispatch_management.dispatch_trip_id')
+                ->orWhereHas('order', fn (Builder $order) => $order->where('order_type', OrderManagement::TYPE_RETAIL));
+            if ($leadIds->isNotEmpty()) {
+                $rows->orWhereIn('dispatch_management.id', $leadIds->all());
+            }
+        });
+    }
+
     private function applyDispatchIndexFilters(Builder $query, Request $request): Builder
     {
         $hasDateFilter = $request->filled('date_from') || $request->filled('date_to');
+        $hasTripFilter = $request->filled('trip_id') && $request->trip_id !== 'all';
 
-        if (! $hasDateFilter) {
+        if (! $hasDateFilter && ! $hasTripFilter) {
             $query = FinancialYear::applyDefaultListingFilter(
                 $query,
                 DispatchManagement::pendingPaymentStatuses(),
@@ -955,6 +1396,10 @@ class DispatchManagementController extends Controller
 
         if ($request->filled('product_id') && $request->product_id !== 'all') {
             $query->where('product_id', $request->product_id);
+        }
+
+        if ($hasTripFilter) {
+            $query->where('dispatch_management.dispatch_trip_id', (int) $request->trip_id);
         }
 
         return $query;

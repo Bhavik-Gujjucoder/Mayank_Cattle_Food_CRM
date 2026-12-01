@@ -186,7 +186,7 @@ class OrderManagementController extends Controller
 
     public function listItemsDetail(OrderManagement $order)
     {
-        $query = OrderManagement::with(['items.product', 'items.dispatches'])
+        $query = OrderManagement::with(['items.product', 'items.dispatches.trip'])
             ->whereKey($order->id);
         SalesScope::scopeOrders($query);
         $order = $query->firstOrFail();
@@ -206,7 +206,7 @@ class OrderManagementController extends Controller
         $data['page_title'] = 'View - Soda/Order';
         $data['order']      = $order->load([
             'items.product',
-            'items.dispatches',
+            'items.dispatches.trip',
             'broker',
             'brand',
             'dealer.user',
@@ -969,6 +969,7 @@ class OrderManagementController extends Controller
                 'dispatches.orderItem.product',
                 'dispatches.product',
                 'dispatches.transporter',
+                'dispatches.trip',
             ])
             ->orderByDesc('order_management.id')
             ->get();

@@ -52,7 +52,7 @@ class SodaOrderExportRows
         $kinds = [];
 
         $push = function (array $row, string $kind) use (&$rows, &$kinds) {
-            $rows[] = array_pad($row, 11, '');
+            $rows[] = array_pad($row, 13, '');
             $kinds[] = $kind;
         };
 
@@ -81,7 +81,7 @@ class SodaOrderExportRows
             foreach ($group['products'] as $product) {
                 $push(self::lineHeadings(), 'product-head');
                 $push($product['line'], 'product');
-                $push(self::dispatchHeadings(), 'dispatch-head');
+                $push($product['dispatch_headings'], 'dispatch-head');
 
                 if ($product['dispatches'] === []) {
                     $push(['No dispatch'], 'empty');
@@ -112,9 +112,9 @@ class SodaOrderExportRows
     }
 
     /** @return list<string> */
-    public static function dispatchHeadings(): array
+    public static function dispatchHeadings(bool $withTrip = true): array
     {
-        return [
+        $headings = [
             'Dispatch Date',
             'Bags',
             'Dispatch Amount',
@@ -127,6 +127,12 @@ class SodaOrderExportRows
             'Balance Due',
             'Payment Status',
         ];
+
+        if ($withTrip) {
+            array_unshift($headings, 'Trip');
+        }
+
+        return $headings;
     }
 
     /**
@@ -158,7 +164,12 @@ class SodaOrderExportRows
             ['label' => 'Net Amount', 'value' => number_format($order->netAmount(), 2, '.', '')],
             ['label' => 'Due Charges', 'value' => number_format($due['total_balance_due'], 2, '.', '')],
         ]);
+        if (! $order->isRetail()) {
+            $meta[] = ['label' => 'Trips', 'value' => self::tripLabels($order)];
+        }
 
+        $withTrip = ! $order->isRetail();
+        $dispatchHeadings = self::dispatchHeadings($withTrip);
         $dispatchesByItem = $order->dispatches->groupBy(
             fn (DispatchManagement $dispatch) => (int) $dispatch->order_item_id
         );
@@ -177,7 +188,8 @@ class SodaOrderExportRows
                     max(0, $ordered - $dispatched),
                     number_format((float) $item->total_price, 2, '.', ''),
                 ],
-                'dispatches' => self::dispatchRows($itemDispatches, $receivable),
+                'dispatch_headings' => $dispatchHeadings,
+                'dispatches' => self::dispatchRows($itemDispatches, $receivable, $withTrip),
             ];
         }
 
@@ -188,7 +200,8 @@ class SodaOrderExportRows
         if ($orphans->isNotEmpty()) {
             $products[] = [
                 'line' => ['Other', '—', 0, (int) $orphans->sum('no_of_bags'), 0, '—'],
-                'dispatches' => self::dispatchRows($orphans, $receivable),
+                'dispatch_headings' => $dispatchHeadings,
+                'dispatches' => self::dispatchRows($orphans, $receivable, $withTrip),
             ];
         }
 
@@ -202,26 +215,48 @@ class SodaOrderExportRows
      * @param  Collection<int, DispatchManagement>  $dispatches
      * @return list<list<int|string>>
      */
-    private static function dispatchRows(Collection $dispatches, PaymentReceivableService $receivable): array
+    private static function dispatchRows(Collection $dispatches, PaymentReceivableService $receivable, bool $withTrip): array
     {
-        return $dispatches->map(function (DispatchManagement $dispatch) use ($receivable) {
+        return $dispatches->map(function (DispatchManagement $dispatch) use ($receivable, $withTrip) {
             $bags = (int) $dispatch->no_of_bags;
             $unitPrice = (float) ($dispatch->orderItem?->unit_price ?? 0);
+            $onTrip = $withTrip && $dispatch->dispatch_trip_id !== null;
 
-            return [
+            $row = [
                 $dispatch->dispatch_date?->format('d-m-Y') ?? '—',
                 $bags,
                 number_format(LessFreight::gross($bags, $unitPrice), 2, '.', ''),
-                number_format(LessFreight::deduction($bags, $dispatch->less_freight_per_qty), 2, '.', ''),
-                number_format(LessFreight::finalAmount($bags, $unitPrice, $dispatch->less_freight_per_qty), 2, '.', ''),
+                $onTrip ? '—' : number_format(LessFreight::deduction($bags, $dispatch->less_freight_per_qty), 2, '.', ''),
+                number_format(LessFreight::finalAmount($bags, $unitPrice, $onTrip ? null : $dispatch->less_freight_per_qty), 2, '.', ''),
                 $dispatch->transporter?->name ?? '—',
                 $dispatch->truck_number ?: '—',
                 $dispatch->driver_contact ?: '—',
-                number_format($receivable->accruedLateFee($dispatch), 2, '.', ''),
-                number_format($receivable->balanceDue($dispatch), 2, '.', ''),
-                self::dispatchPaymentLabel((int) $dispatch->status),
+                $onTrip ? '—' : number_format($receivable->accruedLateFee($dispatch), 2, '.', ''),
+                $onTrip ? '—' : number_format($receivable->balanceDue($dispatch), 2, '.', ''),
+                $onTrip ? '—' : self::dispatchPaymentLabel((int) $dispatch->status),
             ];
+
+            if ($withTrip) {
+                array_unshift($row, $dispatch->trip?->label() ?? '—');
+            }
+
+            return $row;
         })->values()->all();
+    }
+
+    private static function tripLabels(OrderManagement $order): string
+    {
+        if ($order->isRetail()) {
+            return '—';
+        }
+
+        $labels = $order->dispatches
+            ->map(fn (DispatchManagement $dispatch) => $dispatch->trip?->label())
+            ->filter()
+            ->unique()
+            ->values();
+
+        return $labels->isEmpty() ? '—' : $labels->implode(', ');
     }
 
     private static function orderPaymentLabel(?string $status): string

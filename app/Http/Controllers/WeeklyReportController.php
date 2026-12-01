@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Exports\WeeklyReportExport;
 use App\Models\BrandManagement;
+use App\Models\DispatchTrip;
 use App\Models\OrderManagement;
 use App\Models\Product;
 use App\Models\User;
@@ -34,10 +35,10 @@ class WeeklyReportController extends Controller
             'create', 'store',
         ]);
         $this->middleware('permission:edit-weekly-report')->only([
-            'updateAlreadyProduced', 'storeItem', 'storeRetailItem', 'updateItem', 'reorderItems', 'confirmItem',
+            'updateAlreadyProduced', 'storeItem', 'storeRetailItem', 'storeTrip', 'updateTrip', 'saveTrip', 'addTripLines', 'updateItem', 'reorderItems', 'confirmItem', 'confirmTrip', 'markTripPaid',
         ]);
         $this->middleware('permission:delete-weekly-report')->only([
-            'destroy', 'destroyItem',
+            'destroy', 'destroyItem', 'destroyTrip',
         ]);
     }
 
@@ -387,6 +388,263 @@ class WeeklyReportController extends Controller
             ->with('success', $count === 1 ? 'Row added to report.' : $count . ' rows added to report.');
     }
 
+    public function storeTrip(Request $request, WeeklyReport $weeklyReport)
+    {
+        $dealerRule = SalesScope::showDealerFilter()
+            ? ['required', 'integer', 'exists:dealer_management,id']
+            : ['nullable', 'integer', 'exists:dealer_management,id'];
+
+        $validated = $request->validate([
+            'dealer_id' => $dealerRule,
+            'less_freight_per_qty' => 'nullable|numeric|min:0',
+            'accrued_late_fee' => 'nullable|numeric|min:0',
+            'late_fee_dispatch_id' => 'nullable|integer|exists:dispatch_management,id',
+            'transport_id' => 'nullable|exists:users,id',
+            'truck_number' => 'nullable|string|max:100',
+            'driver_contact' => 'nullable|string|max:20',
+            'note' => 'nullable|string|max:2000',
+            'lines' => 'required|array|min:1',
+            'lines.*.order_item_id' => ['required', Rule::exists('order_items', 'id')->whereNull('deleted_at')],
+            'lines.*.quantity' => 'required|integer|min:1',
+        ], [
+            'dealer_id.required' => 'Please select a dealer.',
+            'lines.required' => 'Select at least one order and enter a quantity.',
+            'lines.min' => 'Select at least one order and enter a quantity.',
+            'less_freight_per_qty.numeric' => 'Please enter a valid less freight amount.',
+            'less_freight_per_qty.min' => 'Less freight cannot be negative.',
+        ]);
+
+        if (! empty($validated['dealer_id']) && ! SalesScope::userCanFilterByDealer((int) $validated['dealer_id'])) {
+            abort(403);
+        }
+
+        try {
+            $trip = $this->weeklyReports->addSodaTrip($weeklyReport, $validated);
+        } catch (ValidationException $e) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => 'The given data was invalid.',
+                    'errors' => $e->errors(),
+                ], 422);
+            }
+            throw $e;
+        }
+
+        $message = 'Trip '.$trip->label().' added.';
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => $message,
+                'trip_id' => $trip->id,
+            ]);
+        }
+
+        return redirect()
+            ->route('weekly-report.index', ['date' => $weeklyReport->report_date->toDateString()])
+            ->with('success', $message);
+    }
+
+    public function confirmTrip(Request $request, WeeklyReport $weeklyReport, DispatchTrip $dispatchTrip)
+    {
+        $this->assertTripBelongsToReport($weeklyReport, $dispatchTrip);
+
+        if (! auth()->user()->can('add-dispatch')) {
+            abort(403, 'You need add-dispatch permission to confirm a trip.');
+        }
+
+        $markPaid = $request->boolean('mark_paid');
+        $validated = $request->validate([
+            'mark_paid' => 'nullable|boolean',
+            'status' => [$markPaid ? 'nullable' : 'required', 'in:0,1,2'],
+            'partial_paid_amount' => 'nullable|numeric|min:0|required_if:status,2',
+        ], [
+            'status.required' => 'Choose a payment status for this trip.',
+            'partial_paid_amount.required_if' => 'Please enter the paid amount.',
+        ]);
+
+        try {
+            $this->weeklyReports->confirmTrip($dispatchTrip, $validated, $markPaid);
+        } catch (ValidationException $e) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => 'The given data was invalid.',
+                    'errors' => $e->errors(),
+                ], 422);
+            }
+
+            return redirect()
+                ->route('weekly-report.index', ['date' => $weeklyReport->report_date->toDateString()])
+                ->with('error', collect($e->errors())->flatten()->first());
+        }
+
+        $message = 'Trip '.$dispatchTrip->label().' confirmed.';
+
+        if ($request->expectsJson()) {
+            return response()->json(['success' => true, 'message' => $message]);
+        }
+
+        return redirect()
+            ->route('weekly-report.index', ['date' => $weeklyReport->report_date->toDateString()])
+            ->with('success', $message);
+    }
+
+    public function addTripLines(Request $request, WeeklyReport $weeklyReport, DispatchTrip $dispatchTrip)
+    {
+        $this->assertTripBelongsToReport($weeklyReport, $dispatchTrip);
+
+        $validated = $request->validate([
+            'lines' => 'required|array|min:1',
+            'lines.*.order_item_id' => ['required', Rule::exists('order_items', 'id')->whereNull('deleted_at')],
+            'lines.*.quantity' => 'required|integer|min:1',
+        ], [
+            'lines.required' => 'Select at least one order and enter a quantity.',
+            'lines.min' => 'Select at least one order and enter a quantity.',
+        ]);
+
+        try {
+            $this->weeklyReports->addTripLines($dispatchTrip, $validated['lines']);
+        } catch (ValidationException $e) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => 'The given data was invalid.',
+                    'errors' => $e->errors(),
+                ], 422);
+            }
+            throw $e;
+        }
+
+        $message = 'Orders added to trip '.$dispatchTrip->label().'.';
+
+        if ($request->expectsJson()) {
+            return response()->json(['success' => true, 'message' => $message]);
+        }
+
+        return redirect()
+            ->route('weekly-report.index', ['date' => $weeklyReport->report_date->toDateString()])
+            ->with('success', $message);
+    }
+
+    public function saveTrip(Request $request, WeeklyReport $weeklyReport, DispatchTrip $dispatchTrip)
+    {
+        $this->assertTripBelongsToReport($weeklyReport, $dispatchTrip);
+
+        $validated = $request->validate([
+            'lines' => 'required|array|min:1',
+            'lines.*.id' => 'required|integer',
+            'lines.*.quantity' => 'required|integer|min:1',
+            'lines.*.transport_id' => 'nullable|exists:users,id',
+            'lines.*.truck_number' => 'nullable|string|max:100',
+            'lines.*.driver_contact' => 'nullable|string|max:20',
+            'lines.*.note' => 'nullable|string|max:2000',
+            'lines.*.sort_order' => 'nullable|integer|min:0',
+            'less_freight_per_qty' => 'nullable|numeric|min:0',
+            'accrued_late_fee' => 'nullable|numeric|min:0',
+            'late_fee_dispatch_id' => 'nullable|integer|exists:dispatch_management,id',
+            'transport_id' => 'nullable|exists:users,id',
+            'truck_number' => 'nullable|string|max:100',
+            'driver_contact' => 'nullable|string|max:20',
+        ]);
+
+        try {
+            $this->weeklyReports->saveTrip($dispatchTrip, $validated['lines'], $validated);
+        } catch (ValidationException $e) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => 'The given data was invalid.',
+                    'errors' => $e->errors(),
+                ], 422);
+            }
+            throw $e;
+        }
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Trip saved.',
+            ]);
+        }
+
+        return redirect()
+            ->route('weekly-report.index', ['date' => $weeklyReport->report_date->toDateString()])
+            ->with('success', 'Trip saved.');
+    }
+
+    public function destroyTrip(WeeklyReport $weeklyReport, DispatchTrip $dispatchTrip)
+    {
+        $this->assertTripBelongsToReport($weeklyReport, $dispatchTrip);
+
+        try {
+            $this->weeklyReports->deleteTrip($dispatchTrip);
+        } catch (ValidationException $e) {
+            return redirect()
+                ->route('weekly-report.index', ['date' => $weeklyReport->report_date->toDateString()])
+                ->with('error', collect($e->errors())->flatten()->first());
+        }
+
+        return redirect()
+            ->route('weekly-report.index', ['date' => $weeklyReport->report_date->toDateString()])
+            ->with('success', 'Trip removed.');
+    }
+
+    public function updateTrip(Request $request, WeeklyReport $weeklyReport, DispatchTrip $dispatchTrip)
+    {
+        $this->assertTripBelongsToReport($weeklyReport, $dispatchTrip);
+
+        $validated = $request->validate([
+            'less_freight_per_qty' => 'nullable|numeric|min:0',
+            'accrued_late_fee' => 'nullable|numeric|min:0',
+            'late_fee_dispatch_id' => 'nullable|integer|exists:dispatch_management,id',
+        ]);
+
+        try {
+            $trip = $this->weeklyReports->updateTripCharges($dispatchTrip, $validated);
+        } catch (ValidationException $e) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => 'The given data was invalid.',
+                    'errors' => $e->errors(),
+                ], 422);
+            }
+            throw $e;
+        }
+
+        $summary = app(\App\Services\PaymentReceivableService::class)->summarizeTrip($trip);
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Trip updated.',
+                'total_receivable' => $summary['total_receivable'],
+            ]);
+        }
+
+        return redirect()
+            ->route('weekly-report.index', ['date' => $weeklyReport->report_date->toDateString()])
+            ->with('success', 'Trip updated.');
+    }
+
+    public function markTripPaid(WeeklyReport $weeklyReport, DispatchTrip $dispatchTrip)
+    {
+        $this->assertTripBelongsToReport($weeklyReport, $dispatchTrip);
+
+        if (! auth()->user()->can('edit-dispatch')) {
+            abort(403, 'You need edit-dispatch permission to mark a trip paid.');
+        }
+
+        try {
+            $this->weeklyReports->markTripPaid($dispatchTrip);
+        } catch (ValidationException $e) {
+            return redirect()
+                ->route('weekly-report.index', ['date' => $weeklyReport->report_date->toDateString()])
+                ->with('error', collect($e->errors())->flatten()->first());
+        }
+
+        return redirect()
+            ->route('weekly-report.index', ['date' => $weeklyReport->report_date->toDateString()])
+            ->with('success', 'Every order on trip '.$dispatchTrip->label().' is marked paid.');
+    }
+
     public function storeRetailItem(Request $request, WeeklyReport $weeklyReport)
     {
         if (! SalesScope::hasGlobalAccess()) {
@@ -531,6 +789,7 @@ class WeeklyReportController extends Controller
     public function destroyItem(WeeklyReport $weeklyReport, WeeklyReportItem $weeklyReportItem)
     {
         $this->assertItemBelongsToReport($weeklyReport, $weeklyReportItem);
+        $onTrip = (bool) $weeklyReportItem->dispatch_trip_id;
 
         try {
             $this->weeklyReports->deleteItem($weeklyReportItem);
@@ -542,7 +801,7 @@ class WeeklyReportController extends Controller
 
         return redirect()
             ->route('weekly-report.index', ['date' => $weeklyReport->report_date->toDateString()])
-            ->with('success', 'Row removed.');
+            ->with('success', $onTrip ? 'Order removed from the trip.' : 'Row removed.');
     }
 
     public function confirmItem(Request $request, WeeklyReport $weeklyReport, WeeklyReportItem $weeklyReportItem)
@@ -604,6 +863,11 @@ class WeeklyReportController extends Controller
         return redirect()
             ->route('weekly-report.index', ['date' => $weeklyReport->report_date->toDateString()])
             ->with('success', 'Dispatch entry created. Row is now locked.');
+    }
+
+    private function assertTripBelongsToReport(WeeklyReport $report, DispatchTrip $trip): void
+    {
+        abort_unless((int) $trip->weekly_report_id === (int) $report->id, 404);
     }
 
     private function assertItemBelongsToReport(WeeklyReport $report, WeeklyReportItem $item): void

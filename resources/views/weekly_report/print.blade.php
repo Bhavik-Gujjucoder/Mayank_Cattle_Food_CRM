@@ -251,10 +251,7 @@
                                 <th>Dealer</th>
                                 <th>City</th>
                                 <th>Qty</th>
-                                <th>Less freight / qty</th>
                                 <th>Amount</th>
-                                <th>Less freight</th>
-                                <th>Late fee</th>
                                 <th>Final</th>
                                 <th>Transport</th>
                                 <th>Truck No</th>
@@ -271,7 +268,12 @@
                                 @endphp
                                 <tr class="{{ $confirmed ? 'wr-print-row-confirmed' : 'wr-print-row-pending' }}">
                                     <td>{{ $item->sort_order }}</td>
-                                    <td class="wr-print-order-id">{{ $item->order?->unique_order_id ?? '—' }}</td>
+                                    <td class="wr-print-order-id">
+                                        {{ $item->order?->unique_order_id ?? '—' }}
+                                        @if ($item->trip && ! $item->order?->isRetail())
+                                            <div>{{ $item->trip->label() }}</div>
+                                        @endif
+                                    </td>
                                     <td>{{ $item->product?->name ?? '—' }}</td>
                                     <td>{{ $dealer?->user?->name ?? $dealer?->firm_shop_name ?? '—' }}</td>
                                     <td>{{ $dealer?->city?->city_name ?? '—' }}</td>
@@ -279,15 +281,15 @@
                                     @php
                                         $printQty = (int) $item->quantity;
                                         $printPrice = (float) ($item->orderItem?->unit_price ?? 0);
-                                        $printLess = \App\Support\LessFreight::deduction($printQty, $item->less_freight_per_qty);
-                                        $printBase = \App\Support\LessFreight::finalAmount($printQty, $printPrice, $item->less_freight_per_qty);
+                                        $printOnTrip = $item->dispatch_trip_id && ! $item->order?->isRetail();
+                                        $printLess = $printOnTrip ? 0 : \App\Support\LessFreight::deduction($printQty, $item->less_freight_per_qty);
+                                        $printBase = $printOnTrip
+                                            ? \App\Support\LessFreight::gross($printQty, $printPrice)
+                                            : \App\Support\LessFreight::finalAmount($printQty, $printPrice, $item->less_freight_per_qty);
                                         $printFeeRow = $confirmed && $item->dispatch ? $item->dispatch : $item;
-                                        $printLate = round((float) ($printFeeRow->accrued_late_fee ?? 0), 2);
+                                        $printLate = $printOnTrip ? 0 : round((float) ($printFeeRow->accrued_late_fee ?? 0), 2);
                                     @endphp
-                                    <td>{{ $item->less_freight_per_qty !== null ? number_format((float) $item->less_freight_per_qty, 2) : '—' }}</td>
                                     <td>{{ number_format(\App\Support\LessFreight::gross($printQty, $printPrice), 2) }}</td>
-                                    <td>{{ $printLess > 0 ? number_format($printLess, 2) : '—' }}</td>
-                                    <td>{{ $printLate > 0 ? number_format($printLate, 2) : '—' }}</td>
                                     <td>{{ number_format($printBase + $printLate, 2) }}</td>
                                     <td>{{ $item->transporter?->name ?? '—' }}</td>
                                     <td>{{ $item->truck_number ?? '—' }}</td>

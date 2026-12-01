@@ -4,6 +4,81 @@
 @endsection
 @section('content')
 
+<style>
+    #dispatch_table tbody tr.dispatch-group-row > td {
+        background: #fff;
+        border-top: 2px solid #e4e7ec;
+        vertical-align: middle;
+    }
+    #dispatch_table tbody tr.dispatch-row-expanded > td {
+        background: #f8fafc;
+        border-top: 2px solid #3554d1;
+    }
+    #dispatch_table tbody tr.dispatch-detail-row > td {
+        background: #f8fafc;
+        border-bottom: 2px solid #e4e7ec;
+        padding: 0 12px 12px;
+    }
+    .dispatch-detail-panel {
+        background: #fff;
+        border: 1px solid #e4e7ec;
+        border-left: 3px solid #3554d1;
+        border-radius: 8px;
+        padding: 10px 12px;
+    }
+    .dispatch-detail-head {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 16px;
+        align-items: center;
+        font-weight: 600;
+        margin-bottom: 8px;
+    }
+    .dispatch-detail-tag {
+        display: inline-block;
+        margin-left: 6px;
+        padding: 1px 8px;
+        border-radius: 999px;
+        background: #eef2ff;
+        color: #3554d1;
+        font-size: 12px;
+    }
+    .dispatch-detail-table th {
+        background: #f4f6f8;
+        font-size: 12px;
+        white-space: nowrap;
+    }
+    .dispatch-expand-btn {
+        width: 32px;
+        height: 32px;
+    }
+    @media (max-width: 991.98px) {
+        .cls-cardhed-part .cls-form-left {
+            width: 100%;
+        }
+        .cls-cardhed-part .common-hed-form.cls-form-select-input {
+            flex: 1 1 180px;
+            min-width: 0;
+            max-width: 100%;
+        }
+        .cls-cardhed-part .common-hed-form .select2-container {
+            width: 100% !important;
+            max-width: 100%;
+        }
+    }
+    @media (max-width: 767.98px) {
+        .cls-cardhed-part .common-hed-form.cls-form-select-input {
+            flex: 1 1 100%;
+            width: 100%;
+        }
+    }
+    @media (max-width: 575.98px) {
+        .card-header .btn[data-bs-target="#sodaDispatchTripModal"] {
+            width: 100%;
+        }
+    }
+</style>
+
 <div class="card">
 
     <div class="card-header">
@@ -18,6 +93,13 @@
                         <div class="dispatch-index-title">Dispatch Management</div>
                     </div>
                 </div>
+            </div>
+            <div class="col-12 col-sm-auto">
+                @can('add-dispatch')
+                    <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#sodaDispatchTripModal">
+                        <i class="ti ti-plus me-1"></i>New soda dispatch
+                    </button>
+                @endcan
             </div>
         </div>
 
@@ -74,6 +156,15 @@
                     </select>
                 </div>
                 <div class="common-hed-form cls-form-select-input">
+                    <label class="col-form-label">Trip</label>
+                    <select class="form-select select search-dropdown" id="tripFilter" name="trip_id">
+                        <option value="all">All trips</option>
+                        @foreach ($trips as $trip)
+                            <option value="{{ $trip->id }}">{{ $trip->label() }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="common-hed-form cls-form-select-input">
                     <label class="col-form-label">Product</label>
                     <select class="form-select select search-dropdown" id="productFilter" name="product_id">
                         <option value="all">All Products</option>
@@ -98,19 +189,18 @@
                     <tr>
                         <th hidden>ID</th>
                         <th class="no-sort" style="width:60px;">Sr No</th>
-                        <th>Order ID</th>
+                        <th class="no-sort" style="width:42px;"></th>
+                        <th>Order / Trip</th>
                         <th>Type</th>
                         <th>Product</th>
                         <th style="width:130px;">Bag / Ton / KG</th>
                         <th class="text-end">Amount</th>
-                        <th class="text-end">Less freight</th>
                         <th class="text-end">Final amount</th>
                         <th>Dealer / Party</th>
                         <th style="width:130px;">Dispatch Date</th>
                         <th>Transport</th>
                         <th>Truck Number</th>
                         <th>Driver Contact</th>
-                        <th class="text-end" style="width:110px;">Late Fee</th>
                         <th class="text-end" style="width:120px;">Balance Due</th>
                         <th style="width:100px;">Status</th>
                         <th class="text-center no-sort" style="width:80px;">Action</th>
@@ -122,6 +212,65 @@
 
 </div>
 
+@can('edit-dispatch')
+    <div class="modal fade" id="dispatchTripPaymentModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <form id="dispatchTripPaymentForm">
+                    <div class="modal-header">
+                        <h5 class="modal-title">Trip payment</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p class="text-muted small mb-3">One payment status for the whole trip. A partial amount is against the trip total.</p>
+                        <input type="hidden" id="dm_trip_id" value="">
+                        <div class="row g-2 mb-2">
+                            <div class="col-6">
+                                <label class="col-form-label">Trip</label>
+                                <input type="text" class="form-control" id="dm_trip_label" readonly>
+                            </div>
+                            <div class="col-6">
+                                <label class="col-form-label">Party</label>
+                                <input type="text" class="form-control" id="dm_trip_party" readonly>
+                            </div>
+                            <div class="col-6">
+                                <label class="col-form-label">Quantity</label>
+                                <input type="text" class="form-control" id="dm_trip_qty" readonly>
+                            </div>
+                            <div class="col-6">
+                                <label class="col-form-label">Trip total</label>
+                                <input type="text" class="form-control" id="dm_trip_total" readonly>
+                            </div>
+                            <div class="col-12">
+                                <label class="col-form-label">Balance due</label>
+                                <input type="text" class="form-control fw-medium" id="dm_trip_due" readonly>
+                            </div>
+                        </div>
+                        <div class="row">
+                            @include('dispatch_management.partials.status-field', [
+                                'idPrefix' => 'dmTrip',
+                                'name' => 'status',
+                                'value' => 0,
+                                'errorId' => 'dm_trip_status',
+                            ])
+                        </div>
+                        <div class="text-danger small" id="dm_trip_payment_error" hidden></div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-primary" id="dmTripPaymentSave">Update payment</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+@endcan
+
+@can('add-dispatch')
+    @include('dispatch_management.partials.soda-trip-modal')
+    @include('weekly_report.partials.order-picker-modal')
+@endcan
+
 @endsection
 
 @push('datatable-scripts')
@@ -129,6 +278,10 @@
 @endpush
 
 @section('script')
+@can('add-dispatch')
+    @include('dispatch_management.partials.late-fee-dispatch-script')
+    @include('weekly_report.partials.order-picker-script')
+@endcan
 <script>
 withDataTable(function () {
 
@@ -141,12 +294,13 @@ withDataTable(function () {
         order_type: '#orderTypeFilter',
         order_id:   '#orderFilter',
         product_id: '#productFilter',
+        trip_id:    '#tripFilter',
     };
 
     const urlParams = new URLSearchParams(window.location.search);
     Object.entries(filterParams).forEach(function ([key, selector]) {
         if ($(selector).length && urlParams.has(key)) {
-            $(selector).val(urlParams.get(key));
+            $(selector).val(urlParams.get(key)).trigger('change.select2');
         }
     });
 
@@ -208,6 +362,63 @@ withDataTable(function () {
     filterOrderOptions();
     syncFilterUrl();
 
+    var expandedDispatchTrips = new Set();
+    var dispatchDetailCache = new Map();
+    var dispatchTripLinesUrl = @json(route('dispatch.trips.lines', ['dispatchTrip' => '__TRIP__']));
+
+    function applyDispatchExpanded(row) {
+        var tr = $(row.node());
+        tr.addClass('dispatch-row-expanded');
+        tr.next('tr.child').addClass('dispatch-detail-row');
+        tr.find('.dispatch-expand-btn')
+            .attr('title', 'Hide trip orders')
+            .attr('aria-expanded', 'true')
+            .find('i').removeClass('ti-chevron-down').addClass('ti-chevron-up');
+    }
+
+    function showDispatchDetails(row) {
+        var id = row.data().soda_trip ? row.data().dispatch_trip_id : null;
+        if (!id) {
+            return;
+        }
+        expandedDispatchTrips.add(id);
+        if (dispatchDetailCache.has(id)) {
+            row.child(dispatchDetailCache.get(id)).show();
+            applyDispatchExpanded(row);
+            return;
+        }
+        $.getJSON(dispatchTripLinesUrl.replace('__TRIP__', id))
+            .done(function (res) {
+                if (!res.html || !expandedDispatchTrips.has(id)) {
+                    return;
+                }
+                dispatchDetailCache.set(id, res.html);
+                row.child(res.html).show();
+                applyDispatchExpanded(row);
+            })
+            .fail(function () {
+                expandedDispatchTrips.delete(id);
+                if (typeof show_error === 'function') {
+                    show_error('Could not load trip orders. Please try again.');
+                }
+            });
+    }
+
+    function hideDispatchDetails(row) {
+        var id = row.data().dispatch_trip_id;
+        expandedDispatchTrips.delete(id);
+        if (!row.child.isShown()) {
+            return;
+        }
+        row.child.hide();
+        var tr = $(row.node());
+        tr.removeClass('dispatch-row-expanded');
+        tr.find('.dispatch-expand-btn')
+            .attr('title', 'Show trip orders')
+            .attr('aria-expanded', 'false')
+            .find('i').removeClass('ti-chevron-up').addClass('ti-chevron-down');
+    }
+
     var dispatchAjax = buildDataTableAjax("{{ route('dispatch.index') }}", {
         data: function (d) {
             d.date_from  = $('#dateFrom').val() || '';
@@ -217,6 +428,7 @@ withDataTable(function () {
             d.dealer_id  = orderType === 'retail' ? 'all' : ($('#dealerFilter').val() || 'all');
             d.order_id   = orderType === 'retail' ? 'all' : ($('#orderFilter').val() || 'all');
             d.product_id = $('#productFilter').val() || 'all';
+            d.trip_id    = $('#tripFilter').val() || 'all';
         }
     });
     var dispatch_table = $('#dispatch_table').DataTable($.extend({}, dataTablePageMemory('#dispatch_table', [
@@ -225,7 +437,8 @@ withDataTable(function () {
         { selector: '#dealerFilter', key: 'dealer_id', select2: true },
         { selector: '#orderTypeFilter', key: 'order_type', select2: true },
         { selector: '#orderFilter', key: 'order_id', select2: true },
-        { selector: '#productFilter', key: 'product_id', select2: true }
+        { selector: '#productFilter', key: 'product_id', select2: true },
+        { selector: '#tripFilter', key: 'trip_id', select2: true }
     ]), {
         pageLength  : 10,
         deferRender : true,
@@ -240,19 +453,18 @@ withDataTable(function () {
         columns: [
             { data: 'id',              name: 'id',              visible: false,  orderable: false, searchable: false },
             { data: 'DT_RowIndex',     name: 'DT_RowIndex',                      orderable: false, searchable: false },
+            { data: 'expand_control',  name: 'expand_control',                   orderable: false, searchable: false },
             { data: 'unique_order_id', name: 'unique_order_id',                  orderable: false,  searchable: false },
             { data: 'order_type',      name: 'order_type',                       orderable: false, searchable: false },
             { data: 'product_name',    name: 'product_name',                     orderable: false, searchable: false },
             { data: 'no_of_bags',      name: 'no_of_bags',                       orderable: false,  searchable: false },
             { data: 'dispatch_amount', name: 'dispatch_amount', className: 'text-end', orderable: false, searchable: false },
-            { data: 'less_freight',    name: 'less_freight',    className: 'text-end', orderable: false, searchable: false },
             { data: 'final_amount',    name: 'final_amount',    className: 'text-end', orderable: false, searchable: false },
             { data: 'dealer_name',     name: 'dealer_name',                      orderable: false, searchable: false },
             { data: 'dispatch_date',   name: 'dispatch_date',                    orderable: false,  searchable: false },
             { data: 'transporter_name',name: 'transporter_name',                 orderable: false, searchable: false },
             { data: 'truck_number',    name: 'truck_number',                     orderable: false,  searchable: false },
             { data: 'driver_contact',  name: 'driver_contact',                   orderable: false,  searchable: false },
-            { data: 'late_fee',        name: 'late_fee',        className: 'text-end', orderable: false, searchable: false },
             { data: 'balance_due',     name: 'balance_due',     className: 'text-end', orderable: false, searchable: false },
             { data: 'status',          name: 'status',                           orderable: false,  searchable: false },
             { data: 'action',          name: 'action',          className: 'text-center',
@@ -260,9 +472,23 @@ withDataTable(function () {
         ],
 
         createdRow: function (row, data) {
+            if (data.soda_trip) {
+                $(row).addClass('dispatch-group-row');
+            }
             if (data.is_complete) {
                 $(row).addClass('dispatch-row-complete');
             }
+        },
+
+        drawCallback: function () {
+            var api = this.api();
+            api.rows({ page: 'current' }).every(function () {
+                var id = this.data().soda_trip ? this.data().dispatch_trip_id : null;
+                if (id && expandedDispatchTrips.has(id) && dispatchDetailCache.has(id) && !this.child.isShown()) {
+                    this.child(dispatchDetailCache.get(id)).show();
+                    applyDispatchExpanded(this);
+                }
+            });
         },
 
         language: {
@@ -273,9 +499,24 @@ withDataTable(function () {
     }));
     dispatchAjax._bindTable(dispatch_table);
     syncOrderTypeFilters();
+
+    $(document).on('click', '.dispatch-expand-btn', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        var tr = $(this).closest('tr');
+        var row = dispatch_table.row(tr);
+        if (!row.length || !row.data().dispatch_trip_id) {
+            return;
+        }
+        if (tr.hasClass('dispatch-row-expanded')) {
+            hideDispatchDetails(row);
+        } else {
+            showDispatchDetails(row);
+        }
+    });
     keepDataTablePage(dispatch_table);
 
-    $('#dealerFilter, #orderTypeFilter, #orderFilter, #productFilter').on('change', function () {
+    $('#dealerFilter, #orderTypeFilter, #orderFilter, #productFilter, #tripFilter').on('change', function () {
         if (this.id === 'orderTypeFilter') {
             syncOrderTypeFilters();
         }
@@ -315,7 +556,7 @@ withDataTable(function () {
         if ($('#dealerFilter').length) {
             $('#dealerFilter').val('all');
         }
-        $('#orderTypeFilter, #orderFilter, #productFilter').val('all');
+        $('#orderTypeFilter, #orderFilter, #productFilter, #tripFilter').val('all');
         $('.search-dropdown').trigger('change.select2');
 
         syncOrderTypeFilters();
@@ -324,20 +565,113 @@ withDataTable(function () {
         dispatch_table.draw();
     });
 
+    @can('edit-dispatch')
+    var tripPaymentModalEl = document.getElementById('dispatchTripPaymentModal');
+    var tripPaymentModal = tripPaymentModalEl ? new bootstrap.Modal(tripPaymentModalEl) : null;
+
+    function dmMoney(amount) {
+        var n = parseFloat(amount);
+        if (isNaN(n)) n = 0;
+        return '₹ ' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function dmSetTripStatus(status, partial) {
+        var value = String(status);
+        $('#dmTrip_status_unpaid, #dmTrip_status_paid, #dmTrip_status_partial').prop('checked', false);
+        if (value === '1') $('#dmTrip_status_paid').prop('checked', true);
+        else if (value === '2') $('#dmTrip_status_partial').prop('checked', true);
+        else $('#dmTrip_status_unpaid').prop('checked', true);
+        $('#dmTrip_partial_amount_wrap').toggle(value === '2');
+        $('#dmTrip_partial_paid_amount').val(value === '2' ? (partial || '') : '');
+    }
+
+    $(document).on('click', '.dispatch-trip-payment-btn', function (e) {
+        e.preventDefault();
+        var tripId = $(this).data('trip-id');
+        if (!tripId || !tripPaymentModal) return;
+        $('#dm_trip_payment_error').prop('hidden', true).text('');
+        $('#dm_trip_id').val(tripId);
+        $('#dm_trip_label, #dm_trip_party, #dm_trip_qty, #dm_trip_total, #dm_trip_due').val('Loading…');
+        dmSetTripStatus(0, '');
+        tripPaymentModal.show();
+        $.get(@json(route('dispatch.trips.paymentPopupData', ['dispatchTrip' => '__TRIP__'])).replace('__TRIP__', tripId))
+            .done(function (res) {
+                if (!res || !res.success) {
+                    $('#dm_trip_payment_error').prop('hidden', false).text('Could not load this trip.');
+                    return;
+                }
+                $('#dm_trip_label').val(res.order.unique_order_id || '—');
+                $('#dm_trip_party').val(res.order.dealer_name || '—');
+                $('#dm_trip_qty').val(res.dispatch.no_of_bags || '—');
+                $('#dm_trip_total').val(dmMoney(res.receivable.total_receivable));
+                $('#dm_trip_due').val(dmMoney(res.receivable.balance_due));
+                dmSetTripStatus(res.dispatch.status, res.dispatch.partial_paid_amount);
+            })
+            .fail(function () {
+                $('#dm_trip_payment_error').prop('hidden', false).text('Could not load this trip.');
+            });
+    });
+
+    $('#dispatchTripPaymentForm').on('change', 'input[name="status"]', function () {
+        dmSetTripStatus($(this).val(), $('#dmTrip_partial_paid_amount').val());
+    });
+
+    $('#dispatchTripPaymentForm').on('submit', function (e) {
+        e.preventDefault();
+        var tripId = $('#dm_trip_id').val();
+        var status = $('#dispatchTripPaymentForm input[name="status"]:checked').val();
+        var partial = $('#dmTrip_partial_paid_amount').val();
+        $('#dm_trip_payment_error').prop('hidden', true).text('');
+        $('#dmTrip_partial_paid_amount-error').text('');
+        if (String(status) === '2' && $.trim(partial) === '') {
+            $('#dmTrip_partial_paid_amount-error').text('Please enter the paid amount.');
+            return;
+        }
+        var $btn = $('#dmTripPaymentSave');
+        $btn.prop('disabled', true);
+        $.ajax({
+            url: @json(route('dispatch.trips.updatePaymentStatus', ['dispatchTrip' => '__TRIP__'])).replace('__TRIP__', tripId),
+            method: 'PATCH',
+            data: {
+                _token: $('meta[name="csrf-token"]').attr('content'),
+                status: status,
+                partial_paid_amount: partial
+            },
+            headers: { 'Accept': 'application/json' },
+            success: function () {
+                tripPaymentModal.hide();
+                dispatch_table.ajax.reload(null, false);
+            },
+            error: function (xhr) {
+                var errors = xhr.responseJSON && xhr.responseJSON.errors;
+                $('#dm_trip_payment_error').prop('hidden', false).text(errors ? Object.values(errors)[0][0] : 'Could not update this trip.');
+            },
+            complete: function () {
+                $btn.prop('disabled', false);
+            }
+        });
+    });
+    @endcan
+
     $(document).on('click', '.delete-dispatch-index-btn', function () {
         var $btn = $(this);
         var id = $btn.data('id');
+        var tripLabel = $btn.data('trip-label') || '';
         var detailParts = [
+            tripLabel,
             $btn.data('product-name') || 'this product',
             $btn.data('qty-label') || '',
             $btn.data('dispatch-date') || '',
         ].filter(Boolean);
+        var warning = tripLabel
+            ? 'Every order on ' + tripLabel + ' will be removed.'
+            : 'Once deleted, it cannot be recovered.';
 
         Swal.fire({
             title: 'Are you sure?',
-            html: 'You want to remove this dispatch entry?<br><strong>' +
+            html: 'You want to remove this ' + (tripLabel ? 'trip' : 'dispatch entry') + '?<br><strong>' +
                 $('<span>').text(detailParts.join(' · ')).html() +
-                '</strong><br><span class="text-muted">Once deleted, it cannot be recovered.</span>',
+                '</strong><br><span class="text-muted">' + $('<span>').text(warning).html() + '</span>',
             icon: 'warning',
             showCancelButton: true,
             confirmButtonText: 'Yes, delete it!',
@@ -358,4 +692,124 @@ withDataTable(function () {
 
 });
 </script>
+@can('add-dispatch')
+<script>
+$(function () {
+    var trucksUrl = @json(url('dispatch/transporter-trucks'));
+    var lines = [];
+
+    function renderLines() {
+        var html = '';
+        html = window.formatSodaTripLines ? window.formatSodaTripLines(lines, true) : '';
+        $('#sodaDispatchTripLines').html(html);
+        var total = lines.reduce(function (sum, line) { return sum + (parseInt(line.quantity, 10) || 0); }, 0);
+        $('#sodaDispatchTripSummary').text(lines.length ? (lines.length + ' orders · ' + total + ' qty') : 'No orders selected.');
+    }
+
+    $('#sodaDispatchPickOrders').on('click', function () {
+        var $dealer = $('.soda-trip-dealer');
+        $('#sodaDispatchTripForm .dealer_id_error').text('');
+        if ($dealer.length && !$dealer.val()) {
+            $('#sodaDispatchTripForm .dealer_id_error').text('Please select a dealer.');
+            return;
+        }
+        window.openSodaOrderPicker({
+            dealerId: $dealer.val() || '',
+            dealerName: $dealer.length ? $.trim($dealer.find('option:selected').text()) : '',
+            lines: lines,
+            onApply: function (selected) {
+                lines = selected;
+                renderLines();
+                if (window.loadLateFeeDispatches) {
+                    window.loadLateFeeDispatches($('.soda-trip-late-fee'), selected[0] ? selected[0].order_id : null);
+                }
+            }
+        });
+    });
+
+    $('.soda-trip-dealer').on('change', function () {
+        lines = [];
+        renderLines();
+        if (window.loadLateFeeDispatches) {
+            window.loadLateFeeDispatches($('.soda-trip-late-fee'), null);
+        }
+    });
+
+    $('.soda-trip-transport').on('change', function () {
+        var id = $(this).val();
+        var phone = $(this).find(':selected').data('phone') || '';
+        var $truck = $('.soda-trip-truck');
+        if (phone && !$('.soda-trip-contact').val()) {
+            $('.soda-trip-contact').val(phone);
+        }
+        $truck.prop('disabled', true).html('<option value="">Loading…</option>');
+        if (!id) {
+            $truck.html('<option value="">Select transporter first</option>');
+            return;
+        }
+        $.get(trucksUrl + '/' + id, function (res) {
+            var html = '<option value="">— Select —</option>';
+            (res.trucks || []).forEach(function (truck) {
+                html += '<option value="' + $('<div>').text(truck.truck_number).html() + '">' + $('<div>').text(truck.truck_number).html() + '</option>';
+            });
+            $truck.html(html).prop('disabled', false);
+        });
+    });
+
+    function toggleSodaTripPartial() {
+        var partial = $('#sodaDispatchTripForm input[name="status"]:checked').val() === '2';
+        $('#sodaTripPartialWrap').toggle(partial);
+        if (!partial) {
+            $('#soda_trip_partial_paid_amount').val('');
+        }
+    }
+
+    $('#sodaDispatchTripForm').on('change', 'input[name="status"]', function () {
+        $('#sodaDispatchTripForm [name="mark_paid"]').val('0');
+        $('#sodaDispatchMarkPaid').text('Mark as paid');
+        toggleSodaTripPartial();
+    });
+
+    $('#sodaDispatchMarkPaid').on('click', function () {
+        $('#soda_trip_status_paid').prop('checked', true);
+        $('#sodaDispatchTripForm [name="mark_paid"]').val('1');
+        $(this).text('Trip set to Paid');
+        toggleSodaTripPartial();
+    });
+
+    $('#sodaDispatchTripForm').on('submit', function (e) {
+        e.preventDefault();
+        var $form = $(this);
+        $form.find('.text-danger.small').text('');
+        if (!lines.length) {
+            $form.find('.lines_error').text('Select at least one order and enter a quantity.');
+            return;
+        }
+        $.ajax({
+            url: $form.attr('action'),
+            method: 'POST',
+            data: $form.serialize(),
+            headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') },
+            success: function () {
+                window.location.reload();
+            },
+            error: function (xhr) {
+                var errors = (xhr.responseJSON && xhr.responseJSON.errors) || {};
+                $.each(errors, function (key, msgs) {
+                    var field = String(key).replace(/\./g, '_');
+                    var $slot = $form.find('.' + field + '_error');
+                    if (!$slot.length) {
+                        $slot = $form.find('.lines_error');
+                    }
+                    $slot.first().text(msgs[0]);
+                });
+                if (!Object.keys(errors).length && typeof show_error === 'function') {
+                    show_error((xhr.responseJSON && xhr.responseJSON.message) || 'Could not save the dispatch.');
+                }
+            }
+        });
+    });
+});
+</script>
+@endcan
 @endsection

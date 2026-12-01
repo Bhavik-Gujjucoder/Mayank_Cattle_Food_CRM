@@ -26,7 +26,7 @@
             {{ $dayDate->format('d M Y') }} — {{ strtoupper($dayDate->format('l')) }}
         </h5>
         <p class="wr-day-hint">
-            Pick pending orders below, then confirm each row to create a dispatch.
+            For soda, select a dealer and the orders that leave on one truck. Retail stays one order at a time.
         </p>
     </div>
 

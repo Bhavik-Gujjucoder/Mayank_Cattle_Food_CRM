@@ -31,6 +31,11 @@ class WeeklyReportItem extends Model
         return $this->belongsTo(WeeklyReport::class, 'weekly_report_id');
     }
 
+    public function trip()
+    {
+        return $this->belongsTo(DispatchTrip::class, 'dispatch_trip_id');
+    }
+
     public function order()
     {
         return $this->belongsTo(OrderManagement::class, 'order_id');
