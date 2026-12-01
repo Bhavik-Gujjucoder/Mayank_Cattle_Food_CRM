@@ -13,6 +13,7 @@ use App\Support\ActiveDropdownValidation;
 use App\Support\SalesScope;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -139,6 +140,12 @@ class DealerManagementController extends Controller
                 ->when($request->end_date,   fn($q) => $q->whereDate('created_at', '<=', Carbon::parse($request->end_date)->format('Y-m-d')));
             return DataTables::of($query)
                 ->addIndexColumn()
+                ->addColumn('checkbox', function ($row) {
+                    return '<label class="checkboxs">
+                            <input type="checkbox" class="dealer_checkbox" data-id="' . $row->id . '">
+                            <span class="checkmarks"></span>
+                        </label>';
+                })
                 ->addColumn('action', function ($row) use ($canEdit, $canDelete) {
                     $edit_btn = '<a href="' . route('dealer.edit', $row->id) . '"class="dropdown-item"><i class="ti ti-edit text-warning"></i> Edit</a>';
                     $delete_btn = '<a href="javascript:void(0)"class="dropdown-item delete-dealer-btn"data-id="' . $row->id . '"><i class="ti ti-trash text-danger"></i> Delete</a><form action="' . route('dealer.destroy', $row->id) . '" method="POST" class="delete-form" id="delete-dealer-form-' . $row->id . '" style="display:none;">' . csrf_field() . '' . method_field('DELETE') . '</form>';
@@ -203,7 +210,7 @@ class DealerManagementController extends Controller
                         $q->where('phone_no', 'like', "%{$keyword}%");
                     });
                 })
-                ->rawColumns(['applicant_name', 'firm_shop_name', 'action'])
+                ->rawColumns(['applicant_name', 'firm_shop_name', 'action', 'checkbox'])
                 ->make(true);
         }
         return view('dealer.index', $data);
@@ -445,6 +452,37 @@ class DealerManagementController extends Controller
 
         $dealer->delete();
         return redirect()->route('dealer.index')->with('success', 'Dealer deleted successfully.');
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  BULK DESTROY                                                        */
+    /* ------------------------------------------------------------------ */
+    public function bulkDelete(Request $request)
+    {
+        $ids = array_values(array_filter(
+            (array) $request->input('ids', []),
+            fn ($id) => is_numeric($id)
+        ));
+
+        if ($ids === []) {
+            return response()->json(['message' => 'No records selected.'], 400);
+        }
+
+        $dealers = DealerManagement::with('user')->whereIn('id', $ids)->get();
+
+        DB::transaction(function () use ($dealers) {
+            foreach ($dealers as $dealer) {
+                if ($dealer->user) {
+                    if ($dealer->user->profile_picture) {
+                        Storage::disk('public')->delete('profile_pictures/' . $dealer->user->profile_picture);
+                    }
+                    $dealer->user->delete();
+                }
+                $dealer->delete();
+            }
+        });
+
+        return response()->json(['message' => 'Selected dealers deleted successfully.']);
     }
 
     /* ------------------------------------------------------------------ */

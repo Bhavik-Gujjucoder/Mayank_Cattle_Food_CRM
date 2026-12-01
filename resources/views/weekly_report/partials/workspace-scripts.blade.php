@@ -61,11 +61,42 @@
         }
     }
 
+    window.enableWrSearch = function ($select) {
+        if (!$select || !$select.length || typeof $.fn.select2 !== 'function') return;
+        $select.each(function () {
+            var $el = $(this);
+            if ($el.hasClass('select2-hidden-accessible')) {
+                try { $el.select2('destroy'); } catch (err) {}
+            }
+            $el.siblings('.select2-container').remove();
+            $el.select2({
+                width: '100%',
+                dropdownParent: $(document.body)
+            });
+            // The theme script later runs $(".select2").select2().
+            // Select2's own box also has class "select2", so that call wraps
+            // the real dropdown in an empty one ("No results found").
+            var $box = $el.next('.select2-container');
+            $box.removeClass('select2').addClass('wr-search-dropdown');
+            $el.off('select2:open.wrsearch').on('select2:open.wrsearch', function () {
+                window.setTimeout(function () {
+                    var fieldWidth = $box.outerWidth() || 180;
+                    var width = Math.max(fieldWidth, 220);
+                    var $open = $('body > .select2-container.select2-container--open');
+                    $open.addClass('wr-search-dropdown').css({ width: width, minWidth: 0 });
+                    $open.find('.select2-dropdown').css({ width: width, minWidth: 0 });
+                }, 0);
+            });
+        });
+    };
+
     function loadTrucks($select, transporterId, selectedTruck, $contactInput) {
         var $field = $select.closest('.wr-truck-field');
         $select.prop('disabled', true).html('<option value="">Loading…</option>');
+        window.enableWrSearch($select);
         if (!transporterId) {
             $select.html('<option value="">Select transporter first</option>');
+            window.enableWrSearch($select);
             if ($field.length) $field.find('.wr-truck-add-link').hide();
             return;
         }
@@ -77,11 +108,13 @@
                 html += '<option value="' + t.truck_number + '"' + sel + '>' + t.truck_number + '</option>';
             });
             $select.html(html).prop('disabled', false);
+            window.enableWrSearch($select);
             if ($contactInput && res.phone && !$contactInput.val()) {
                 $contactInput.val(res.phone);
             }
         }).fail(function () {
             $select.html('<option value="">Failed to load</option>').prop('disabled', false);
+            window.enableWrSearch($select);
         });
     }
 
@@ -124,6 +157,8 @@
         var itemUpdateBase = reportUrl(itemUpdateBaseTemplate, reportId);
         var reorderUrl = reportUrl(reorderUrlTemplate, reportId);
         var alreadyProducedUrl = reportUrl(alreadyProducedUrlTemplate, reportId);
+
+        window.enableWrSearch($block.find('.wr-transport-select, .wr-truck-select'));
 
         $block.find('.weekly-report-items-body tr[data-locked="0"]').each(function () {
             var $row = $(this);
@@ -212,7 +247,7 @@
 
         $block.on('change', '.wr-transport-select', function () {
             var $scope = $(this).closest('tr, .wr-add-item-form, .wr-add-retail-form');
-            var phone = $(this).find(':selected').data('phone') || '';
+            var phone = $(this).find(':selected').attr('data-phone') || '';
             $scope.find('.item-contact, .wr-add-contact').val(phone);
             loadTrucks(
                 $scope.find('.wr-truck-select'),
@@ -508,19 +543,26 @@
         @if (auth()->user()->can('edit-weekly-report') && auth()->user()->can('add-dispatch'))
         $block.on('click', '.confirm-item-btn', function () {
             var itemId = $(this).data('item-id');
+            var retail = String($(this).data('order-type')) === 'retail';
             var confirmUrl = itemUpdateBase + '/' + itemId + '/confirm';
             $('#confirmFormError').text('');
             $('#confirmItemForm').attr('action', confirmUrl);
+            $('#wrConfirm_status_partial').closest('.form-check').toggle(!retail);
             if (window.dispatchPaymentStatusHelpers) {
                 window.dispatchPaymentStatusHelpers.setFormStatus($('#confirmItemForm'), 0, '');
+            }
+            if (retail) {
+                $('#wrConfirm_partial_amount_wrap').hide();
             }
             window.wrConfirmModal.show();
         });
         @endif
     }
 
-    $('.weekly-report-day-block').each(function () {
-        initDayBlock($(this));
+    $(function () {
+        $('.weekly-report-day-block').each(function () {
+            initDayBlock($(this));
+        });
     });
 
     @if (auth()->user()->can('edit-weekly-report') && auth()->user()->can('add-dispatch'))

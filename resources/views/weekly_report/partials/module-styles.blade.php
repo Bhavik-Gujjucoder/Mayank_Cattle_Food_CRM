@@ -97,6 +97,73 @@
         padding: 0.25rem 0.5rem;
     }
 
+    .weekly-report-module .wr-transport-field,
+    .weekly-report-module .wr-truck-field {
+        position: relative;
+        max-width: 100%;
+    }
+
+    .weekly-report-module .wr-transport-field .select2-container,
+    .weekly-report-module .wr-truck-field .select2-container {
+        display: block !important;
+        min-width: 0 !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        box-sizing: border-box;
+    }
+
+    .weekly-report-module .wr-transport-field .select2-container--default .select2-selection--single,
+    .weekly-report-module .wr-truck-field .select2-container--default .select2-selection--single {
+        height: 32px !important;
+        min-height: 32px;
+        box-sizing: border-box;
+        display: flex;
+        align-items: center;
+    }
+
+    .weekly-report-module .wr-transport-field .select2-container--default .select2-selection--single .select2-selection__rendered,
+    .weekly-report-module .wr-truck-field .select2-container--default .select2-selection--single .select2-selection__rendered {
+        line-height: 30px !important;
+        height: 30px !important;
+        font-size: 12px;
+        padding-left: 0.5rem;
+        padding-right: 1.4rem;
+    }
+
+    .weekly-report-module .wr-transport-field .select2-container--default .select2-selection--single .select2-selection__arrow,
+    .weekly-report-module .wr-truck-field .select2-container--default .select2-selection--single .select2-selection__arrow {
+        height: 30px !important;
+    }
+
+    body > .select2-container.wr-search-dropdown {
+        min-width: 0 !important;
+        z-index: 9999;
+    }
+
+    body > .select2-container.wr-search-dropdown .select2-dropdown {
+        min-width: 220px;
+        z-index: 9999;
+    }
+
+    body > .select2-container.wr-search-dropdown .select2-results__options {
+        color: #6F6F6F;
+    }
+
+    body > .select2-container.wr-search-dropdown .select2-results__option {
+        white-space: normal;
+        word-break: break-word;
+    }
+
+    body > .select2-container.wr-search-dropdown.select2-container--default .select2-results__option--highlighted[aria-selected] {
+        background: #014e9c;
+        color: #fff;
+    }
+
+    body > .select2-container.wr-search-dropdown .select2-search__field {
+        height: 28px;
+        font-size: 12px;
+    }
+
     .weekly-report-module .wr-add-panel .wr-add-quantity,
     .weekly-report-module .wr-add-panel .wr-add-entries,
     .weekly-report-module .wr-add-panel .wr-add-contact {
