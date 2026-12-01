@@ -60,6 +60,11 @@
                 </div>
                 <div class="cls-form-right">
                     <div class="comm-header-right-btn">
+                        @can('delete-dealer')
+                            <button type="button" class="btn btn-danger" id="bulk_delete_button" style="display: none;">
+                                <i class="ti ti-trash me-1"></i>Delete Selected
+                            </button>
+                        @endcan
                         @can('export-dealer')
                             <button type="button" class="btn btn-primary" id="exportDealer">
                                 <i class="ti ti-file-export me-2"></i>Export Dealer
@@ -158,6 +163,12 @@
                     <thead class="thead-light">
                         <tr>
                             <th hidden>ID</th>
+                            <th class="no-sort">
+                                <label class="checkboxs">
+                                    <input type="checkbox" id="select-all">
+                                    <span class="checkmarks"></span>
+                                </label>
+                            </th>
                             <th class="no-sort">Sr No</th>
                             <th>Firm / Shop Name</th>
                             <th>Dealer Name</th>
@@ -195,6 +206,7 @@
         });
 
         const isShowAction = {{ auth()->user()->canAny(['edit-dealer', 'delete-dealer'])? 'true': 'false' }};
+        const isShowCheckbox = {{ auth()->user()->can('delete-dealer') ? 'true' : 'false' }};
 
         var dealerAjax = buildDataTableAjax("{{ route('dealer.index') }}", {
             data: function(d) {
@@ -220,11 +232,18 @@
                 [0, 'desc']
             ],
             ajax: dealerAjax,
-            columns: [{
+            columns: [                {
                     data: 'id',
                     name: 'id',
                     visible: false,
                     searchable: false
+                },
+                {
+                    data: 'checkbox',
+                    name: 'checkbox',
+                    orderable: false,
+                    searchable: false,
+                    visible: isShowCheckbox
                 },
                 {
                     data: 'DT_RowIndex',
@@ -466,6 +485,71 @@
         function stripHtml(html) {
             return $('<div>').html(html).text();
         }
+        dealerTable.on('draw', function() {
+            $('#select-all').prop('checked', false);
+            $('#bulk_delete_button').hide();
+        });
+
+        $('#select-all').on('change', function() {
+            $('.dealer_checkbox').prop('checked', this.checked);
+            $('#bulk_delete_button').toggle($('.dealer_checkbox:checked').length > 0);
+        });
+
+        $(document).on('change', '.dealer_checkbox', function() {
+            let total = $('.dealer_checkbox').length;
+            let count = $('.dealer_checkbox:checked').length;
+            $('#select-all').prop('checked', total > 0 && count === total);
+            $('#bulk_delete_button').toggle(count > 0);
+        });
+
+        $('#bulk_delete_button').on('click', function() {
+            let selectedIds = $('.dealer_checkbox:checked').map(function() {
+                return $(this).data('id');
+            }).get();
+
+            if (selectedIds.length === 0) {
+                return;
+            }
+
+            Swal.fire({
+                title: 'Are you sure?',
+                text: 'you want to delete the selected dealers? Once deleted, they cannot be recovered.',
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: 'Yes, delete it!',
+                cancelButtonText: 'Cancel',
+                customClass: {
+                    confirmButton: 'btn btn-primary',
+                    cancelButton: 'btn btn-secondary',
+                }
+            }).then((result) => {
+                if (!result.isConfirmed) {
+                    return;
+                }
+
+                $.ajax({
+                    url: "{{ route('dealer.bulkDelete') }}",
+                    method: 'POST',
+                    data: {
+                        ids: selectedIds,
+                        _token: '{{ csrf_token() }}'
+                    },
+                    success: function(response) {
+                        show_success(response.message);
+                        dealerTable.ajax.reload(null, false);
+                        $('#bulk_delete_button').hide();
+                        $('#select-all').prop('checked', false);
+                    },
+                    error: function(xhr) {
+                        let message = xhr.responseJSON && xhr.responseJSON.message
+                            ? xhr.responseJSON.message
+                            : 'An error occurred while deleting.';
+                        show_error(message);
+                    }
+                });
+            });
+        });
+
         /* Delete confirmation */
         $(document).on('click', '.delete-dealer-btn', function(e) {
             e.preventDefault();

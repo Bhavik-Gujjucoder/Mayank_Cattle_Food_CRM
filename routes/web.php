@@ -122,6 +122,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->name('dealer.update')->middleware('permission:edit-dealer');
     Route::delete('dealer/{dealer}', [DealerManagementController::class, 'destroy'])
         ->name('dealer.destroy')->middleware('permission:delete-dealer');
+    Route::post('dealer/bulk-delete', [DealerManagementController::class, 'bulkDelete'])
+        ->name('dealer.bulkDelete')->middleware('permission:delete-dealer');
     Route::post('/get-cities', [DealerManagementController::class, 'getCitiesByState'])->name('get.cities');
     Route::get('/get-dealers', [DealerManagementController::class, 'getDealersByBrokerBrand'])->name('get.dealers');
 

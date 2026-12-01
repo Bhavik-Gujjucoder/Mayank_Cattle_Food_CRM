@@ -14,6 +14,7 @@
                 if (phone) $opt.attr('data-phone', phone);
                 $select.append($opt);
             }
+            if (window.enableWrSearch) window.enableWrSearch($select);
         });
     }
 
@@ -23,6 +24,7 @@
             $truckSelect.append($('<option>', { value: truckNumber, text: truckNumber }));
         }
         $truckSelect.prop('disabled', false).val(truckNumber);
+        if (window.enableWrSearch) window.enableWrSearch($truckSelect);
         $truckSelect.closest('.wr-truck-field').find('.wr-truck-add-link').show();
     }
 

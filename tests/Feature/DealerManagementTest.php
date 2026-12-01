@@ -144,6 +144,10 @@ describe('access-control', function () {
         $this->put(route('dealer.update', $dealer))->assertRedirect(route('login'));
     });
 
+    it('redirects unauthenticated user from bulkDelete', function () {
+        $this->post(route('dealer.bulkDelete'))->assertRedirect(route('login'));
+    });
+
     it('redirects unauthenticated user from destroy', function () {
         $state  = makeDealerState();
         $city   = makeDealerCity($state->id);
@@ -184,6 +188,11 @@ describe('access-control', function () {
         $actor  = dealerActor();
 
         $this->actingAs($actor)->put(route('dealer.update', $dealer))->assertForbidden();
+    });
+
+    it('returns 403 when authenticated user lacks delete-dealer for bulkDelete', function () {
+        $actor = dealerActor();
+        $this->actingAs($actor)->post(route('dealer.bulkDelete'))->assertForbidden();
     });
 
     it('returns 403 when authenticated user lacks delete-dealer for destroy', function () {
@@ -373,6 +382,22 @@ describe('index', function () {
         // edit icon present, delete icon absent
         expect($html)->toContain('ti-edit')
             ->and($html)->not->toContain('delete-dealer-btn');
+    });
+
+    it('AJAX includes a row checkbox for users who can delete dealers', function () {
+        $state  = makeDealerState();
+        $city   = makeDealerCity($state->id);
+        $broker = makeBroker();
+        $brand  = makeDealerBrand();
+        $actor  = dealerActor(['delete-dealer']);
+        $dealer = makeDealer($broker->id, $brand->id, $state->id, $city->id);
+
+        $response = $this->actingAs($actor)
+            ->getJson(route('dealer.index'), ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertOk();
+
+        expect($response->json('data.0.checkbox'))->toContain('dealer_checkbox')
+            ->and($response->json('data.0.checkbox'))->toContain('data-id="' . $dealer->id . '"');
     });
 });
 
@@ -1332,6 +1357,55 @@ describe('destroy', function () {
         $this->actingAs($actor)
             ->delete(route('dealer.destroy', 99999))
             ->assertNotFound();
+    });
+});
+
+describe('bulkDelete', function () {
+    it('deletes the selected dealers and their users', function () {
+        $state  = makeDealerState();
+        $city   = makeDealerCity($state->id);
+        $broker = makeBroker();
+        $brand  = makeDealerBrand();
+        $actor  = dealerActor(['delete-dealer']);
+        $first  = makeDealer($broker->id, $brand->id, $state->id, $city->id);
+        $second = makeDealer($broker->id, $brand->id, $state->id, $city->id);
+        $kept   = makeDealer($broker->id, $brand->id, $state->id, $city->id);
+
+        $this->actingAs($actor)
+            ->postJson(route('dealer.bulkDelete'), ['ids' => [$first->id, $second->id]])
+            ->assertOk()
+            ->assertJson(['message' => 'Selected dealers deleted successfully.']);
+
+        $this->assertDatabaseMissing('dealer_management', ['id' => $first->id]);
+        $this->assertDatabaseMissing('dealer_management', ['id' => $second->id]);
+        $this->assertDatabaseMissing('users', ['id' => $first->user_id]);
+        $this->assertDatabaseMissing('users', ['id' => $second->user_id]);
+        $this->assertDatabaseHas('dealer_management', ['id' => $kept->id]);
+        $this->assertDatabaseHas('users', ['id' => $kept->user_id]);
+    });
+
+    it('returns 400 when no dealers are selected', function () {
+        $state  = makeDealerState();
+        $city   = makeDealerCity($state->id);
+        $broker = makeBroker();
+        $brand  = makeDealerBrand();
+        $actor  = dealerActor(['delete-dealer']);
+        $dealer = makeDealer($broker->id, $brand->id, $state->id, $city->id);
+
+        $this->actingAs($actor)
+            ->postJson(route('dealer.bulkDelete'), ['ids' => []])
+            ->assertStatus(400)
+            ->assertJson(['message' => 'No records selected.']);
+
+        $this->assertDatabaseHas('dealer_management', ['id' => $dealer->id]);
+    });
+
+    it('returns 403 when user lacks delete-dealer permission', function () {
+        $actor = dealerActor();
+
+        $this->actingAs($actor)
+            ->postJson(route('dealer.bulkDelete'), ['ids' => [1]])
+            ->assertForbidden();
     });
 });
 
