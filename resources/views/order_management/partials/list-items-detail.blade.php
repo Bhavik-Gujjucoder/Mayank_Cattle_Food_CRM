@@ -115,6 +115,7 @@
                                 <th>Date</th>
                                 <th>Truck</th>
                                 <th>Contact</th>
+                                <th>Bill to</th>
                                 <th class="text-center">Bags on this order</th>
                                 <th>Payment</th>
                             </tr>
@@ -134,6 +135,7 @@
                                     <td>{{ $trip->dispatch_date?->format('d M Y') ?? $lead->dispatch_date?->format('d M Y') ?? '—' }}</td>
                                     <td>{{ $trip->truck_number ?: ($lead->truck_number ?: '—') }}</td>
                                     <td>{{ $trip->driver_contact ?: ($lead->driver_contact ?: '—') }}</td>
+                                    <td>@if ($trip->billToText() !== '')<span class="bill-to-mark">{{ $trip->billToText() }}</span>@else — @endif</td>
                                     <td class="text-center">{{ (int) $group->sum('no_of_bags') }}</td>
                                     <td>
                                         {!! $trip->statusBadge() !!}

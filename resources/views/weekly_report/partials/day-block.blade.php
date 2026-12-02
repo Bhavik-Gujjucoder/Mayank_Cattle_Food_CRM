@@ -14,12 +14,29 @@
     $totalBags = $report ? $report->totalQuantityInBags() : 0;
     $difference = $report ? $report->differenceInBags() : 0;
     $hours = $report ? $report->productionHours() : 0;
+    $hiddenProductionBags = 0;
+    if ($report && $report->relationLoaded('items')) {
+        $visibleIds = $plannedItems->pluck('id')->all();
+        foreach ($report->items as $summaryItem) {
+            if (in_array($summaryItem->id, $visibleIds, true)) {
+                continue;
+            }
+            if (! $report->itemCountsTowardProduction($summaryItem)) {
+                continue;
+            }
+            $hiddenProductionBags += ProductUnit::toBags(
+                (float) $summaryItem->quantity,
+                $summaryItem->product?->unit
+            );
+        }
+    }
 @endphp
 
 <div class="wr-day-section weekly-report-day-block"
     id="{{ $blockId }}"
     data-report-id="{{ $report?->id }}"
-    data-report-date="{{ $dayDate->toDateString() }}">
+    data-report-date="{{ $dayDate->toDateString() }}"
+    data-hidden-production="{{ number_format($hiddenProductionBags, 2, '.', '') }}">
 
     <div class="wr-day-header">
         <h5 class="wr-day-date">

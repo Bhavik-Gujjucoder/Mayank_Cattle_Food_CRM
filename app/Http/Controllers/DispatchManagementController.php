@@ -31,7 +31,7 @@ class DispatchManagementController extends Controller
         protected SequentialDispatchService $sequentialDispatch,
         protected WeeklyReportService $weeklyReports,
     ) {
-        $this->middleware('permission:view-dispatch')->only(['index', 'show', 'tripLines']);
+        $this->middleware('permission:view-dispatch')->only(['index', 'show', 'tripLines', 'rowDetail']);
         $this->middleware('permission:add-dispatch')->only(['create']);
         $this->middleware('permission:edit-dispatch')->only(['edit']);
     }
@@ -206,7 +206,15 @@ class DispatchManagementController extends Controller
                 })
                 ->addColumn('transporter_name',fn($row) => $row->transporter?->name ?? '—')
                 ->editColumn('dispatch_date',  fn($row) => $row->dispatch_date?->format('d M Y') ?? '—')
-                ->addColumn('dealer_name',    fn ($row) => $row->order?->partyLabel() ?? $row->orderItem?->order?->partyLabel() ?? '—')
+                ->addColumn('dealer_name', function ($row) {
+                    $name = e($row->order?->partyLabel() ?? $row->orderItem?->order?->partyLabel() ?? '—');
+                    $billTo = ($row->dispatch_trip_id && ! $row->order?->isRetail()) ? $row->trip?->billToText() : '';
+                    if ($billTo) {
+                        return '<div class="dm-party-cell"><div class="dm-party-name">'.$name.'</div><div class="bill-to-mark">Bill to '.e($billTo).'</div></div>';
+                    }
+
+                    return $name;
+                })
                 ->addColumn('late_fee', function ($row) use ($receivableService) {
                     if ($row->dispatch_trip_id && ! $row->order?->isRetail()) {
                         return '—';
@@ -251,7 +259,6 @@ class DispatchManagementController extends Controller
                         return '—';
                     }
 
-                    $historyUrl  = route('dispatch.orderHistory', $row->order_id);
                     $productName   = $row->orderItem?->product?->name ?? '—';
                     $unit          = $row->orderItem?->product?->unit;
                     $qtyLabel      = ProductUnit::formatWithUnit((int) $row->no_of_bags, $unit);
@@ -264,7 +271,8 @@ class DispatchManagementController extends Controller
                                  <div class="dropdown-menu dropdown-menu-right">';
 
                     if ($canViewDispatch) {
-                        $btn .= '<a href="' . $historyUrl . '" class="dropdown-item">
+                        $btn .= '<a href="javascript:void(0)" class="dropdown-item dispatch-row-detail-btn"
+                                     data-detail-url="' . e(route('dispatch.rowDetail', $row->id)) . '">
                                      <i class="ti ti-history text-info me-1"></i> View History
                                  </a>';
                     }
@@ -298,7 +306,7 @@ class DispatchManagementController extends Controller
                     return $btn;
                 })
 
-                ->rawColumns(['expand_control', 'unique_order_id', 'order_type', 'action', 'is_complete', 'status', 'late_fee'])
+                ->rawColumns(['expand_control', 'unique_order_id', 'order_type', 'dealer_name', 'action', 'is_complete', 'status', 'late_fee'])
                 ->make(true);
         }
 
@@ -581,6 +589,9 @@ class DispatchManagementController extends Controller
             'truck_number' => 'required|string|max:100',
             'driver_contact' => 'required|string|max:20',
             'note' => 'nullable|string|max:2000',
+            'bill_to_name' => 'nullable|string|max:255|required_with:bill_to_city,bill_to_address',
+            'bill_to_city' => 'nullable|string|max:255',
+            'bill_to_address' => 'nullable|string|max:500',
             'mark_paid' => 'nullable|boolean',
             'status' => 'nullable|in:0,1,2',
             'partial_paid_amount' => 'nullable|numeric|min:0|required_if:status,2',
@@ -593,6 +604,7 @@ class DispatchManagementController extends Controller
             'transport_id.required' => 'Please select a transporter.',
             'truck_number.required' => 'Truck number is required.',
             'driver_contact.required' => 'Driver contact is required.',
+            'bill_to_name.required_with' => 'Enter the bill to name when a city or address is filled.',
             'status.required' => 'Choose a payment status for this trip.',
             'partial_paid_amount.required_if' => 'Please enter the paid amount.',
         ]);
@@ -1317,6 +1329,53 @@ class DispatchManagementController extends Controller
      * @param  Builder<DispatchManagement>  $query
      * @return Builder<DispatchManagement>
      */
+    public function rowDetail(DispatchManagement $dispatch)
+    {
+        SalesScope::authorizeDispatchAccess($dispatch);
+
+        $dispatch->load([
+            'order.dealer.user',
+            'order.dealer.city',
+            'orderItem.product',
+            'transporter',
+            'trip.transporter',
+            'trip.lateFeeDispatch.order:id,unique_order_id',
+            'lateFeeDispatch.order:id,unique_order_id',
+        ]);
+
+        $receivable = app(PaymentReceivableService::class);
+        $isTrip = $dispatch->dispatch_trip_id && $dispatch->trip && ! $dispatch->order?->isRetail();
+
+        if ($isTrip) {
+            $lines = SalesScope::scopeDispatches(
+                DispatchManagement::query()->where('dispatch_trip_id', $dispatch->dispatch_trip_id)
+            )->with([
+                'order:id,unique_order_id,order_type',
+                'orderItem.product:id,name,unit',
+            ])->orderBy('id')->get();
+
+            return response()->json([
+                'html' => view('dispatch_management.partials.row-detail', [
+                    'mode' => 'trip',
+                    'dispatch' => $dispatch,
+                    'trip' => $dispatch->trip,
+                    'lines' => $lines,
+                    'summary' => $receivable->summarizeTrip($dispatch->trip),
+                ])->render(),
+            ]);
+        }
+
+        return response()->json([
+            'html' => view('dispatch_management.partials.row-detail', [
+                'mode' => 'line',
+                'dispatch' => $dispatch,
+                'trip' => null,
+                'lines' => collect([$dispatch]),
+                'summary' => $receivable->summarizeDispatch($dispatch),
+            ])->render(),
+        ]);
+    }
+
     public function tripLines(DispatchTrip $dispatchTrip)
     {
         $lines = SalesScope::scopeDispatches(

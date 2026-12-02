@@ -52,18 +52,18 @@
         </div>
 
         <div class="col-md-4 mb-3">
-            <label class="col-form-label">Brand <span class="text-danger">*</span></label>
+            <label class="col-form-label">Brands <span class="text-danger">*</span></label>
             @if ($lockedBrandId)
                 <input type="text" class="form-control" value="{{ $brand?->name }}" readonly disabled>
             @else
-                <select name="brand_id" class="form-select qd-input">
-                    <option value="">-- Select Brand --</option>
+                <select name="brand_ids[]" class="form-select qd-input" multiple>
                     @foreach ($brands ?? [] as $brandOption)
                         <option value="{{ $brandOption->id }}">{{ $brandOption->name }}</option>
                     @endforeach
                 </select>
             @endif
             <span class="text-danger small qd-field-error" data-field="brand_id"></span>
+            <span class="text-danger small qd-field-error" data-field="brand_ids"></span>
         </div>
 
         <div class="col-md-4 mb-3">

@@ -90,10 +90,14 @@
         var total = 0;
         $block.find('.weekly-report-items-body tr[data-item-id]').each(function () {
             var $row = $(this);
+            if (String($row.data('production')) === '0') {
+                return;
+            }
             var qty = parseFloat($row.find('.item-qty').val());
             if (isNaN(qty)) qty = parseFloat($row.data('qty')) || 0;
             total += toBags(qty, $row.data('unit'));
         });
+        total += parseFloat($block.data('hidden-production')) || 0;
         var $produced = $block.find('.footer-already-produced');
         var produced = parseFloat($produced.val()) || 0;
         $block.find('.footer-already-produced-error').text('');
@@ -208,7 +212,7 @@
         var reorderUrl = reportUrl(reorderUrlTemplate, reportId);
         var alreadyProducedUrl = reportUrl(alreadyProducedUrlTemplate, reportId);
 
-        window.enableWrSearch($block.find('.wr-transport-select, .wr-truck-select'));
+        window.enableWrSearch($block.find('.wr-transport-select, .wr-truck-select, .wr-add-dealer'));
 
         $block.find('.weekly-report-items-body tr[data-locked="0"]').each(function () {
             var $row = $(this);
@@ -258,27 +262,56 @@
             $row.find('.wr-final-amount').html(html);
         }
 
+        function tripLinesFromRows($rows) {
+            return $rows.map(function () {
+                var $row = $(this);
+                var lineQty = parseFloat($row.find('.item-qty').val());
+                if (isNaN(lineQty)) {
+                    lineQty = parseFloat($row.data('qty')) || 0;
+                }
+                return {
+                    quantity: lineQty,
+                    unit_price: $row.data('unit-price'),
+                    product_unit: $row.data('unit') || ''
+                };
+            }).get();
+        }
+
+        function refreshTripHeader($header) {
+            if (!$header.length || !window.sodaTripTotals) {
+                return;
+            }
+            var tripId = $header.data('trip-header');
+            var $rows = $header.closest('tbody').find('tr[data-trip-id="' + tripId + '"]');
+            var rate = parseFloat($header.find('.trip-less-freight').val()) || 0;
+            var late = parseFloat($header.find('.trip-late-fee').val()) || 0;
+            var totals = window.sodaTripTotals(tripLinesFromRows($rows), rate, late);
+            $header.find('.trip-qty-figure').text(totals.qtyLabel);
+            $header.find('.trip-total-figure').text(wrMoney(totals.finalAmt));
+            var breakdown = 'Goods ' + wrMoney(totals.gross);
+            if (totals.freight > 0) {
+                breakdown += ' − freight ' + wrMoney(totals.freight);
+            }
+            if (totals.late > 0) {
+                breakdown += ' + late fee ' + wrMoney(totals.late);
+            }
+            if (totals.rateTooHigh) {
+                breakdown += '<div class="text-danger">Freight cannot exceed ' + wrMoney(totals.minPrice) + ' per qty.</div>';
+            }
+            $header.find('.trip-total-breakdown').html(breakdown);
+        }
+
         function refreshAddFreight($form) {
             if ($form.hasClass('wr-add-trip-form')) {
                 var lines = $form.data('tripLines') || [];
                 var $preview = $form.find('.wr-add-freight-preview');
-                if (!lines.length) {
-                    $preview.text('');
+                if (!lines.length || !window.sodaTripTotals) {
+                    $preview.html('');
                     return;
                 }
                 var rate = parseFloat($form.find('.wr-add-less-freight').val()) || 0;
-                var minPrice = lines.reduce(function (min, line) {
-                    var price = parseFloat(line.unit_price) || 0;
-                    return min === null ? price : Math.min(min, price);
-                }, null);
-                var totalQty = lines.reduce(function (sum, line) {
-                    return sum + (parseInt(line.quantity, 10) || 0);
-                }, 0);
-                var text = lines.length + ' orders · ' + totalQty + ' qty';
-                if (rate > 0 && minPrice !== null && rate > minPrice) {
-                    text += ' · freight cannot exceed ' + wrMoney(minPrice);
-                }
-                $preview.text(text);
+                var late = parseFloat($form.find('.wr-add-late-fee').val()) || 0;
+                $preview.html(window.sodaTripTotalHtml(window.sodaTripTotals(lines, rate, late)));
                 return;
             }
             var qty = parseFloat($form.find('.wr-add-quantity').val()) || 0;
@@ -323,8 +356,14 @@
                 return;
             }
             refreshRowFinal($row);
+            if ($row.data('trip-id')) {
+                refreshTripHeader($block.find('tr[data-trip-header="' + $row.data('trip-id') + '"]'));
+            }
         });
-        $block.on('input change', '.wr-add-quantity, .wr-add-less-freight, .wr-add-order-item', function () {
+        $block.on('input change', '.trip-less-freight, .trip-late-fee', function () {
+            refreshTripHeader($(this).closest('tr.wr-trip-header'));
+        });
+        $block.on('input change', '.wr-add-quantity, .wr-add-less-freight, .wr-add-late-fee, .wr-add-order-item', function () {
             refreshAddFreight($(this).closest('.wr-add-item-form'));
         });
 
@@ -472,12 +511,19 @@
             });
         });
 
-        $block.on('click', '.wr-open-order-picker', function () {
-            var $form = $(this).closest('.wr-add-trip-form');
+        function openAddFormOrders($form) {
+            var now = Date.now();
+            if (window.__sodaPickerAt && now - window.__sodaPickerAt < 400) {
+                return;
+            }
             var $dealer = $form.find('.wr-add-dealer');
             $form.find('.dealer_id_error, .lines_error').text('');
             if ($dealer.length && !$dealer.val()) {
                 $form.find('.dealer_id_error').text('Please select a dealer.');
+                return;
+            }
+            window.__sodaPickerAt = now;
+            if (typeof window.openSodaOrderPicker !== 'function') {
                 return;
             }
             window.openSodaOrderPicker({
@@ -489,6 +535,17 @@
                     window.loadLateFeeDispatches($form.find('.wr-add-late-fee-dispatch'), lines[0] ? lines[0].order_id : null);
                 }
             });
+        }
+
+        $block.find('.wr-add-trip-form').each(function () {
+            var $form = $(this);
+            $form.data('openTripOrders', function () {
+                openAddFormOrders($form);
+            });
+        });
+
+        $block.on('mouseup click', '.wr-open-order-picker', function () {
+            openAddFormOrders($(this).closest('.wr-add-trip-form'));
         });
 
         $block.on('submit', '.wr-add-trip-form', function (e) {
@@ -770,8 +827,28 @@
     });
 
     @if (auth()->user()->can('edit-weekly-report') && auth()->user()->can('add-dispatch'))
-    window.wrConfirmModal = new bootstrap.Modal(document.getElementById('confirmItemModal'));
-    window.wrTripConfirmModal = new bootstrap.Modal(document.getElementById('confirmTripModal'));
+    window.wrConfirmModal = (function () {
+        var el = document.getElementById('confirmItemModal');
+        if (!el || !window.bootstrap || typeof bootstrap.Modal.getOrCreateInstance !== 'function') {
+            return { show: function () {} };
+        }
+        try {
+            return bootstrap.Modal.getOrCreateInstance(el);
+        } catch (err) {
+            return { show: function () {} };
+        }
+    })();
+    window.wrTripConfirmModal = (function () {
+        var el = document.getElementById('confirmTripModal');
+        if (!el || !window.bootstrap || typeof bootstrap.Modal.getOrCreateInstance !== 'function') {
+            return { show: function () {} };
+        }
+        try {
+            return bootstrap.Modal.getOrCreateInstance(el);
+        } catch (err) {
+            return { show: function () {} };
+        }
+    })();
 
     $(document).on('click', '.confirm-trip-btn', function () {
         var lines = $(this).data('lines') || [];
@@ -842,7 +919,10 @@
                 late_fee_dispatch_id: $box.find('.trip-late-fee-dispatch').val(),
                 transport_id: tripTransport,
                 truck_number: tripTruck,
-                driver_contact: tripContact !== undefined ? (tripContact || null) : null
+                driver_contact: tripContact !== undefined ? (tripContact || null) : null,
+                bill_to_name: $header.find('.bill-to-panel').is(':visible') ? ($header.find('.trip-bill-to-name').val() || '') : '',
+                bill_to_city: $header.find('.bill-to-panel').is(':visible') ? ($header.find('.trip-bill-to-city').val() || '') : '',
+                bill_to_address: $header.find('.bill-to-panel').is(':visible') ? ($header.find('.trip-bill-to-address').val() || '') : ''
             },
             headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
             success: function () {

@@ -174,7 +174,7 @@ class WeeklyReportService
     {
         return [
             'items.trip.dispatches:id,dispatch_trip_id,order_item_id,no_of_bags,status',
-            'items.product:id,name,unit',
+            'items.product:id,name,unit,include_in_production_summary',
             'items.orderItem:id,unit_price',
             'items.order:id,unique_order_id,dealer_id,order_type,party_name,payment_type',
             'items.order.dealer:id,user_id,firm_shop_name,city_id',
@@ -1562,6 +1562,11 @@ class WeeklyReportService
         if (array_key_exists('driver_contact', $data)) {
             $tripFields['driver_contact'] = $data['driver_contact'] ?: null;
         }
+        foreach (['bill_to_name', 'bill_to_city', 'bill_to_address'] as $billToField) {
+            if (array_key_exists($billToField, $data)) {
+                $tripFields[$billToField] = self::blankToNull($data[$billToField] ?? null);
+            }
+        }
         $trip->update($tripFields);
         if (array_key_exists('transport_id', $tripFields) || array_key_exists('truck_number', $tripFields) || array_key_exists('driver_contact', $tripFields)) {
             $shared = array_intersect_key($tripFields, array_flip(['transport_id', 'truck_number', 'driver_contact']));
@@ -1715,10 +1720,20 @@ class WeeklyReportService
             'truck_number' => $data['truck_number'] ?? null,
             'driver_contact' => $data['driver_contact'] ?? null,
             'note' => $data['note'] ?? null,
+            'bill_to_name' => self::blankToNull($data['bill_to_name'] ?? null),
+            'bill_to_city' => self::blankToNull($data['bill_to_city'] ?? null),
+            'bill_to_address' => self::blankToNull($data['bill_to_address'] ?? null),
             'less_freight_per_qty' => $prepared['freight'],
             'accrued_late_fee' => $prepared['late_fee'],
             'late_fee_dispatch_id' => $prepared['late_fee_dispatch_id'],
         ]);
+    }
+
+    private static function blankToNull(mixed $value): ?string
+    {
+        $value = trim((string) ($value ?? ''));
+
+        return $value === '' ? null : $value;
     }
 
     private function minimumTripUnitPrice(int $tripId, float $fallback): float

@@ -131,13 +131,15 @@
     }
 
     .weekly-report-module .wr-transport-field,
-    .weekly-report-module .wr-truck-field {
+    .weekly-report-module .wr-truck-field,
+    .weekly-report-module .wr-dealer-field {
         position: relative;
         max-width: 100%;
     }
 
     .weekly-report-module .wr-transport-field .select2-container,
-    .weekly-report-module .wr-truck-field .select2-container {
+    .weekly-report-module .wr-truck-field .select2-container,
+    .weekly-report-module .wr-dealer-field .select2-container {
         display: block !important;
         min-width: 0 !important;
         width: 100% !important;
@@ -146,7 +148,8 @@
     }
 
     .weekly-report-module .wr-transport-field .select2-container--default .select2-selection--single,
-    .weekly-report-module .wr-truck-field .select2-container--default .select2-selection--single {
+    .weekly-report-module .wr-truck-field .select2-container--default .select2-selection--single,
+    .weekly-report-module .wr-dealer-field .select2-container--default .select2-selection--single {
         height: 32px !important;
         min-height: 32px;
         box-sizing: border-box;
@@ -155,7 +158,8 @@
     }
 
     .weekly-report-module .wr-transport-field .select2-container--default .select2-selection--single .select2-selection__rendered,
-    .weekly-report-module .wr-truck-field .select2-container--default .select2-selection--single .select2-selection__rendered {
+    .weekly-report-module .wr-truck-field .select2-container--default .select2-selection--single .select2-selection__rendered,
+    .weekly-report-module .wr-dealer-field .select2-container--default .select2-selection--single .select2-selection__rendered {
         line-height: 30px !important;
         height: 30px !important;
         font-size: 12px;
@@ -164,7 +168,8 @@
     }
 
     .weekly-report-module .wr-transport-field .select2-container--default .select2-selection--single .select2-selection__arrow,
-    .weekly-report-module .wr-truck-field .select2-container--default .select2-selection--single .select2-selection__arrow {
+    .weekly-report-module .wr-truck-field .select2-container--default .select2-selection--single .select2-selection__arrow,
+    .weekly-report-module .wr-dealer-field .select2-container--default .select2-selection--single .select2-selection__arrow {
         height: 30px !important;
     }
 

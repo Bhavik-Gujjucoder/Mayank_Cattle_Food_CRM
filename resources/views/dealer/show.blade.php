@@ -32,11 +32,17 @@
                         <i class="ti ti-hash"></i> {{ $dealer->code_no }}
                     </span>
                 @endif
-                @if (!empty($dealer->brand?->name))
+                @forelse ($dealer->brands as $brand)
                     <span class="ddp-chip ddp-chip-brand">
-                        <i class="ti ti-rosette-discount"></i> {{ $dealer->brand->name }}
+                        <i class="ti ti-rosette-discount"></i> {{ $brand->name }}
                     </span>
-                @endif
+                @empty
+                    @if (!empty($dealer->brand?->name))
+                        <span class="ddp-chip ddp-chip-brand">
+                            <i class="ti ti-rosette-discount"></i> {{ $dealer->brand->name }}
+                        </span>
+                    @endif
+                @endforelse
                 <span class="ddp-chip ddp-chip-role">
                     <i class="ti ti-user-check"></i> Dealer
                 </span>

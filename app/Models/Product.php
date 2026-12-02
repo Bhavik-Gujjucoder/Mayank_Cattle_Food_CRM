@@ -12,6 +12,10 @@ class Product extends Model
     protected $table = 'products';
     protected $guarded = [];
 
+    protected $casts = [
+        'include_in_production_summary' => 'boolean',
+    ];
+
     public function statusBadge(): string
     {
         return $this->status == 1

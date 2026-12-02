@@ -48,6 +48,25 @@
         font-size: 12px;
         white-space: nowrap;
     }
+    #dispatch_table td.dm-party-col {
+        white-space: normal;
+        min-width: 180px;
+        max-width: 240px;
+        vertical-align: top;
+    }
+    #dispatch_table .dm-party-cell {
+        white-space: normal;
+        line-height: 1.35;
+    }
+    #dispatch_table .dm-party-name {
+        white-space: normal;
+    }
+    #dispatch_table .dm-party-cell .bill-to-mark {
+        display: block;
+        width: 100%;
+        margin-top: 4px;
+        white-space: normal;
+    }
     .dispatch-expand-btn {
         width: 32px;
         height: 32px;
@@ -271,6 +290,38 @@
     @include('weekly_report.partials.order-picker-modal')
 @endcan
 
+<div class="modal fade" id="dispatchRowDetailModal" tabindex="-1" aria-hidden="true" style="z-index: 20000;">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Dispatch detail</h5>
+                <button type="button" class="btn-close" data-dm-close="1" aria-label="Close"></button>
+            </div>
+            <div class="modal-body" id="dispatchRowDetailBody">
+                <div class="text-muted">Loading…</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-light" data-dm-close="1">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+<style>
+    #dispatchRowDetailModal .modal-dialog {
+        width: min(920px, calc(100% - 1rem));
+        max-width: 920px;
+        margin: 0.5rem auto;
+    }
+    #dispatchRowDetailModal .modal-content {
+        max-height: calc(100vh - 1rem);
+        max-height: calc(100dvh - 1rem);
+        overflow: auto;
+    }
+    #dispatchRowDetailModal .dm-row-detail .table {
+        min-width: 520px;
+    }
+</style>
+
 @endsection
 
 @push('datatable-scripts')
@@ -460,7 +511,7 @@ withDataTable(function () {
             { data: 'no_of_bags',      name: 'no_of_bags',                       orderable: false,  searchable: false },
             { data: 'dispatch_amount', name: 'dispatch_amount', className: 'text-end', orderable: false, searchable: false },
             { data: 'final_amount',    name: 'final_amount',    className: 'text-end', orderable: false, searchable: false },
-            { data: 'dealer_name',     name: 'dealer_name',                      orderable: false, searchable: false },
+            { data: 'dealer_name',     name: 'dealer_name',     className: 'dm-party-col', orderable: false, searchable: false },
             { data: 'dispatch_date',   name: 'dispatch_date',                    orderable: false,  searchable: false },
             { data: 'transporter_name',name: 'transporter_name',                 orderable: false, searchable: false },
             { data: 'truck_number',    name: 'truck_number',                     orderable: false,  searchable: false },
@@ -567,7 +618,14 @@ withDataTable(function () {
 
     @can('edit-dispatch')
     var tripPaymentModalEl = document.getElementById('dispatchTripPaymentModal');
-    var tripPaymentModal = tripPaymentModalEl ? new bootstrap.Modal(tripPaymentModalEl) : null;
+    var tripPaymentModal = null;
+    if (tripPaymentModalEl && window.bootstrap && typeof bootstrap.Modal.getOrCreateInstance === 'function') {
+        try {
+            tripPaymentModal = bootstrap.Modal.getOrCreateInstance(tripPaymentModalEl);
+        } catch (err) {
+            tripPaymentModal = null;
+        }
+    }
 
     function dmMoney(amount) {
         var n = parseFloat(amount);
@@ -704,15 +762,34 @@ $(function () {
         $('#sodaDispatchTripLines').html(html);
         var total = lines.reduce(function (sum, line) { return sum + (parseInt(line.quantity, 10) || 0); }, 0);
         $('#sodaDispatchTripSummary').text(lines.length ? (lines.length + ' orders · ' + total + ' qty') : 'No orders selected.');
+        refreshSodaTripTotal();
     }
 
-    $('#sodaDispatchPickOrders').on('click', function () {
+    function refreshSodaTripTotal() {
+        if (!window.sodaTripTotals) {
+            return;
+        }
+        var rate = parseFloat($('#sodaDispatchTripForm [name="less_freight_per_qty"]').val()) || 0;
+        var late = parseFloat($('#sodaDispatchTripForm [name="accrued_late_fee"]').val()) || 0;
+        var totals = window.sodaTripTotals(lines, rate, late);
+        $('#sodaDispatchTripTotal').html(totals.qty ? window.sodaTripTotalHtml(totals) : '');
+    }
+
+    $('#sodaDispatchTripForm').on('input change', '[name="less_freight_per_qty"], [name="accrued_late_fee"]', refreshSodaTripTotal);
+
+    var sodaPickerOpenedAt = 0;
+    $('#sodaDispatchPickOrders').on('mouseup click', function () {
+        var now = Date.now();
+        if (now - sodaPickerOpenedAt < 500) {
+            return;
+        }
         var $dealer = $('.soda-trip-dealer');
         $('#sodaDispatchTripForm .dealer_id_error').text('');
         if ($dealer.length && !$dealer.val()) {
             $('#sodaDispatchTripForm .dealer_id_error').text('Please select a dealer.');
             return;
         }
+        sodaPickerOpenedAt = now;
         window.openSodaOrderPicker({
             dealerId: $dealer.val() || '',
             dealerName: $dealer.length ? $.trim($dealer.find('option:selected').text()) : '',
@@ -812,4 +889,97 @@ $(function () {
 });
 </script>
 @endcan
+<script>
+(function () {
+    var detailModal = document.getElementById('dispatchRowDetailModal');
+    var detailBody = document.getElementById('dispatchRowDetailBody');
+    var detailBackdrop = null;
+    var detailOpenedAt = 0;
+
+    function showDetailModal() {
+        if (!detailModal) return;
+        if (detailModal.parentNode !== document.body) {
+            document.body.appendChild(detailModal);
+        }
+        detailModal.style.display = 'block';
+        detailModal.classList.add('show');
+        detailModal.removeAttribute('aria-hidden');
+        detailModal.setAttribute('aria-modal', 'true');
+        detailModal.style.setProperty('position', 'fixed');
+        detailModal.style.setProperty('inset', '0');
+        detailModal.style.setProperty('z-index', '20000', 'important');
+        detailModal.style.setProperty('opacity', '1', 'important');
+        detailModal.style.setProperty('overflow', 'auto');
+        document.body.classList.add('modal-open');
+        if (!detailBackdrop) {
+            detailBackdrop = document.createElement('div');
+            detailBackdrop.className = 'modal-backdrop fade show';
+            detailBackdrop.style.setProperty('z-index', '19990', 'important');
+            detailBackdrop.addEventListener('click', hideDetailModal);
+            document.body.appendChild(detailBackdrop);
+        }
+    }
+
+    function hideDetailModal() {
+        if (!detailModal) return;
+        detailModal.classList.remove('show');
+        detailModal.style.display = 'none';
+        detailModal.setAttribute('aria-hidden', 'true');
+        document.body.classList.remove('modal-open');
+        if (detailBackdrop) {
+            detailBackdrop.remove();
+            detailBackdrop = null;
+        }
+    }
+
+    function openDispatchDetail(button) {
+        var now = Date.now();
+        if (now - detailOpenedAt < 400) return;
+        detailOpenedAt = now;
+        var url = button.getAttribute('data-detail-url');
+        if (!url || !detailBody) return;
+        detailBody.innerHTML = '<div class="text-muted">Loading…</div>';
+        showDetailModal();
+        fetch(url, { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } })
+            .then(function (response) {
+                if (!response.ok) throw new Error('load failed');
+                return response.json();
+            })
+            .then(function (data) {
+                detailBody.innerHTML = (data && data.html) ? data.html : '<div class="text-danger">Could not load this dispatch.</div>';
+            })
+            .catch(function () {
+                detailBody.innerHTML = '<div class="text-danger">Could not load this dispatch.</div>';
+            });
+    }
+
+    function detailButtonFrom(event) {
+        var el = event.target;
+        if (el && el.nodeType === 3) el = el.parentElement;
+        return el && el.closest ? el.closest('.dispatch-row-detail-btn') : null;
+    }
+
+    document.addEventListener('pointerup', function (event) {
+        var button = detailButtonFrom(event);
+        if (!button) return;
+        event.preventDefault();
+        openDispatchDetail(button);
+    }, true);
+    document.addEventListener('click', function (event) {
+        var button = detailButtonFrom(event);
+        if (button) {
+            event.preventDefault();
+            openDispatchDetail(button);
+            return;
+        }
+        if (event.target && event.target.closest && event.target.closest('#dispatchRowDetailModal [data-dm-close]')) {
+            event.preventDefault();
+            hideDetailModal();
+        }
+    }, true);
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') hideDetailModal();
+    });
+})();
+</script>
 @endsection

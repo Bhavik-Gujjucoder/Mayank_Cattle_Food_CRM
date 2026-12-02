@@ -66,20 +66,25 @@
                         @enderror
                     </div>
 
-                    {{-- ── Brand ───────────────────────────────────────── --}}
+                    {{-- ── Brands ──────────────────────────────────────── --}}
                     <div class="col-md-4 mb-3">
-                        <label class="col-form-label">Brand <span class="text-danger">*</span></label>
-                        <select name="brand_id" id="brand_id"
-                            class="form-select search-select @error('brand_id') is-invalid @enderror">
-                            <option value="">-- Select Brand --</option>
+                        <label class="col-form-label">Brands <span class="text-danger">*</span></label>
+                        <select name="brand_ids[]" id="brand_ids" multiple
+                            class="form-select search-select @error('brand_ids') is-invalid @enderror @error('brand_ids.*') is-invalid @enderror">
                             @foreach ($brands as $brand)
-                                <option value="{{ $brand->id }}" {{ old('brand_id') == $brand->id ? 'selected' : '' }}>
+                                <option value="{{ $brand->id }}" {{ in_array($brand->id, array_map('intval', (array) old('brand_ids', [])), true) ? 'selected' : '' }}>
                                     {{ $brand->name }}
                                 </option>
                             @endforeach
                         </select>
+                        @error('brand_ids')
+                            <span class="invalid-feedback d-block">{{ $message }}</span>
+                        @enderror
+                        @error('brand_ids.*')
+                            <span class="invalid-feedback d-block">{{ $message }}</span>
+                        @enderror
                         @error('brand_id')
-                            <span class="invalid-feedback">{{ $message }}</span>
+                            <span class="invalid-feedback d-block">{{ $message }}</span>
                         @enderror
                     </div>
 
@@ -396,9 +401,10 @@
                 width: '100%'
             });
 
-            $('#brand_id').select2({
-                placeholder: '-- Select Brand --',
-                width: '100%'
+            $('#brand_ids').select2({
+                placeholder: '-- Select Brands --',
+                width: '100%',
+                closeOnSelect: false
             });
 
             /* ── Custom validator: exact string length ───────────────── */

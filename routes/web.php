@@ -190,6 +190,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::get('dispatch/trips/{dispatchTrip}/lines', [DispatchManagementController::class, 'tripLines'])
         ->name('dispatch.trips.lines');
+    Route::get('dispatch/{dispatch}/detail', [DispatchManagementController::class, 'rowDetail'])
+        ->name('dispatch.rowDetail');
     Route::resource('dispatch', DispatchManagementController::class)->except(['store', 'update', 'destroy']);
     Route::post('dispatch/trips', [DispatchManagementController::class, 'storeTrip'])
         ->name('dispatch.trips.store')->middleware('permission:add-dispatch');
@@ -467,6 +469,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->name('product.store')->middleware('permission:add-product');
     Route::match(['put', 'patch'], 'product/{product}', [ProductController::class, 'update'])
         ->name('product.update')->middleware('permission:edit-product');
+    Route::patch('product/{product}/production-summary', [ProductController::class, 'toggleProductionSummary'])
+        ->name('product.productionSummary')->middleware('permission:edit-product');
     Route::delete('product/{product}', [ProductController::class, 'destroy'])
         ->name('product.destroy')->middleware('permission:delete-product');
     Route::post('/product/bulk-delete', [ProductController::class, 'bulkDelete'])

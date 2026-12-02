@@ -61,19 +61,46 @@ class WeeklyReport extends Model
 
     /* ── Helpers ─────────────────────────────────────────────────── */
 
-    /** Sum of line quantities converted to bag-equivalents. */
+    /**
+     * Soda lines only, and only when the product is included in the production summary.
+     * A missing order type is treated as soda. A missing flag is treated as included.
+     */
+    public function itemCountsTowardProduction(WeeklyReportItem $item): bool
+    {
+        $type = $item->order?->order_type ?: OrderManagement::TYPE_SODA;
+        if ($type === OrderManagement::TYPE_RETAIL) {
+            return false;
+        }
+
+        return (int) ($item->product?->include_in_production_summary ?? 1) === 1;
+    }
+
+    /** Sum of production lines converted to bag-equivalents. */
     public function totalQuantityInBags(): float
     {
-        $items = $this->relationLoaded('items')
-            ? $this->items
-            : $this->items()->with('product:id,unit')->get();
+        if ($this->relationLoaded('items')) {
+            $this->items->loadMissing([
+                'product:id,unit,include_in_production_summary',
+                'order:id,order_type',
+            ]);
+            $items = $this->items;
+        } else {
+            $items = $this->items()->with([
+                'product:id,unit,include_in_production_summary',
+                'order:id,order_type',
+            ])->get();
+        }
 
-        return (float) $items->sum(
-            fn (WeeklyReportItem $item) => ProductUnit::toBags(
+        return (float) $items->sum(function (WeeklyReportItem $item) {
+            if (! $this->itemCountsTowardProduction($item)) {
+                return 0;
+            }
+
+            return ProductUnit::toBags(
                 (float) $item->quantity,
                 $item->product?->unit
-            )
-        );
+            );
+        });
     }
 
     /**

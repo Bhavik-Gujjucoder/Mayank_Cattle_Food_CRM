@@ -386,7 +386,7 @@ class OrderManagementController extends Controller
            is already populated when the edit page opens.                  */
         $data['dealers'] = DealerManagement::with(['user', 'city'])
             ->where('broker_id', $order->broker_id)
-            ->where('brand_id',  $order->brand_id)
+            ->forBrand((int) $order->brand_id)
             ->get();
 
         return view('order_management.edit', $data);

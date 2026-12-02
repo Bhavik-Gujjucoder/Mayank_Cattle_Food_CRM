@@ -1195,6 +1195,7 @@ withDataTable(function($) {
 @endcan
 
 @can('view-weekly-report')
+    @include('weekly_report.partials.order-picker-script')
     @include('weekly_report.partials.workspace-scripts')
     @include('weekly_report.partials.quick-add-scripts')
     <script>

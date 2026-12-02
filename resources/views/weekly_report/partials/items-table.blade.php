@@ -85,7 +85,6 @@
                                                         <th>Product</th>
                                                         <th>Qty</th>
                                                         <th>Amount</th>
-                                                        <th>Contact</th>
                                                         <th>Note</th>
                                                         <th>Status</th>
                                                     </tr>
@@ -103,6 +102,7 @@
                         <tr data-item-id="{{ $item->id }}"
                             data-trip-id="{{ $sodaTrip ? $item->dispatch_trip_id : '' }}"
                             data-locked="{{ $locked ? '1' : '0' }}"
+                            data-production="{{ $report->itemCountsTowardProduction($item) ? '1' : '0' }}"
                             data-unit="{{ $item->product?->unit }}"
                             data-qty="{{ $item->quantity }}"
                             data-order-id="{{ $item->order_id }}"
@@ -238,14 +238,16 @@
                                     @endif
                                 </td>
                             @endif
-                            <td data-label="Contact">
-                                @if ($canEdit && ! $locked)
-                                    <input type="text" class="form-control form-control-sm item-contact"
-                                        value="{{ $item->driver_contact }}">
-                                @else
-                                    <div class="wr-readonly-value">{{ $item->driver_contact ?? '—' }}</div>
-                                @endif
-                            </td>
+                            @unless ($isTrip)
+                                <td data-label="Contact">
+                                    @if ($canEdit && ! $locked)
+                                        <input type="text" class="form-control form-control-sm item-contact"
+                                            value="{{ $item->driver_contact }}">
+                                    @else
+                                        <div class="wr-readonly-value">{{ $item->driver_contact ?? '—' }}</div>
+                                    @endif
+                                </td>
+                            @endunless
                             <td data-label="Note">
                                 @if ($canEdit && ! $locked)
                                     <textarea class="form-control form-control-sm item-note" rows="2">{{ $item->note }}</textarea>

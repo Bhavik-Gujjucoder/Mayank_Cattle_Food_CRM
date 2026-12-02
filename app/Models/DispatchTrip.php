@@ -70,4 +70,13 @@ class DispatchTrip extends Model
     {
         return 'DD-'.$this->id;
     }
+
+    /** Name, city, and address typed for this trip's bill. Empty when the dealer is billed. */
+    public function billToText(): string
+    {
+        return collect([$this->bill_to_name, $this->bill_to_city, $this->bill_to_address])
+            ->map(fn ($value) => trim((string) $value))
+            ->filter()
+            ->implode(', ');
+    }
 }

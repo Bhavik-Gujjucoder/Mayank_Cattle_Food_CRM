@@ -577,15 +577,26 @@ $(document).ready(function () {
     function showQuickDealerErrors(errors) {
         clearQuickDealerErrors();
         $.each(errors, function (field, messages) {
-            var $field = $('#quickDealerForm [name="' + field + '"]');
+            var name = String(field).replace(/\.\d+$/, '');
+            var $field = $('#quickDealerForm [name="' + name + '"], #quickDealerForm [name="' + name + '[]"]');
             $field.addClass('is-invalid');
-            $('#quickDealerForm .qd-field-error[data-field="' + field + '"]').text(messages[0]);
+            $('#quickDealerForm .qd-field-error[data-field="' + name + '"]').text(messages[0]);
         });
     }
 
     function initQuickDealerForm() {
         var $form = $('#quickDealerForm');
         if (! $form.length) return;
+
+        var $brands = $form.find('[name="brand_ids[]"]');
+        if ($brands.length && $.fn.select2) {
+            $brands.select2({
+                width: '100%',
+                placeholder: '-- Select Brands --',
+                closeOnSelect: false,
+                dropdownParent: $('#quickDealerModal')
+            });
+        }
 
         $form.find('.qd-profile-input').off('change.qd').on('change.qd', function (event) {
             var file = event.target.files[0];

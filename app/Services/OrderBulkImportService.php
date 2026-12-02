@@ -38,7 +38,7 @@ class OrderBulkImportService
         $brands = $this->indexByName(
             BrandManagement::query()->where('status', 1)->get(['id', 'name'])
         );
-        $dealers = DealerManagement::query()->get(['id', 'broker_id', 'brand_id', 'code_no', 'firm_shop_address']);
+        $dealers = DealerManagement::query()->with('brands:id')->get(['id', 'broker_id', 'brand_id', 'code_no', 'firm_shop_address']);
         $dealersByCode = [];
         foreach ($dealers as $dealer) {
             $dealersByCode[mb_strtolower(trim((string) $dealer->code_no))] = $dealer;
@@ -158,7 +158,7 @@ class OrderBulkImportService
                 $errors[] = 'Total Product Order ID ' . $groupKey . ': dealer code "' . $group['dealer_code'] . '" was not found.';
             } else {
                 $dealer = $dealersByCode[$codeKey];
-                if ($broker && $brand && ((int) $dealer->broker_id !== (int) $broker->id || (int) $dealer->brand_id !== (int) $brand->id)) {
+                if ($broker && $brand && ((int) $dealer->broker_id !== (int) $broker->id || ! $dealer->sellsBrand((int) $brand->id))) {
                     $errors[] = 'Total Product Order ID ' . $groupKey . ': dealer code "' . $group['dealer_code'] . '" does not belong to that broker and brand.';
                     $dealer = null;
                 }

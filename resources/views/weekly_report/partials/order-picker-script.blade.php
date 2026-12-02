@@ -1,12 +1,171 @@
 <script>
+window.openDailyDispatchOrders = function (button) {
+    var now = Date.now();
+    if (window.__sodaPickerAt && now - window.__sodaPickerAt < 400) {
+        return;
+    }
+    var form = button && button.closest ? button.closest('form') : null;
+    if (form && window.jQuery) {
+        var opener = window.jQuery(form).data('openTripOrders');
+        if (typeof opener === 'function') {
+            opener();
+            return;
+        }
+    }
+    window.__sodaPickerAt = now;
+    if (typeof window.openSodaOrderPicker !== 'function') {
+        return;
+    }
+    var dealer = form ? form.querySelector('[name="dealer_id"]') : null;
+    if (dealer && !dealer.value) {
+        var error = form.querySelector('.dealer_id_error');
+        if (error) {
+            error.textContent = 'Please select a dealer.';
+        }
+        return;
+    }
+    var dealerName = '';
+    if (dealer && dealer.options && dealer.selectedIndex >= 0) {
+        dealerName = dealer.options[dealer.selectedIndex].text || '';
+    }
+    window.openSodaOrderPicker({
+        dealerId: dealer ? dealer.value : '',
+        dealerName: dealerName.trim(),
+        lines: (form && window.jQuery) ? (window.jQuery(form).data('tripLines') || []) : [],
+        excludeOrderItemIds: button && button.getAttribute('data-exclude-ids') ? JSON.parse(button.getAttribute('data-exclude-ids')) : [],
+        onApply: function (lines) {
+            if (form && form.id === 'sodaDispatchTripForm' && window.jQuery) {
+                window.jQuery(form).trigger('soda-orders-applied', [lines]);
+                return;
+            }
+            if (window.jQuery && form) {
+                window.jQuery(form).trigger('soda-orders-applied', [lines]);
+            }
+        }
+    });
+};
+function onDailyDispatchOrdersPress(event) {
+    var el = event.target;
+    if (el && el.nodeType === 3) {
+        el = el.parentElement;
+    }
+    var button = el && el.closest ? el.closest('.wr-open-order-picker') : null;
+    if (!button) {
+        return;
+    }
+    window.openDailyDispatchOrders(button);
+}
+document.addEventListener('pointerup', onDailyDispatchOrdersPress, true);
+document.addEventListener('mouseup', onDailyDispatchOrdersPress, true);
+document.addEventListener('click', onDailyDispatchOrdersPress, true);
 (function ($) {
+    function money(n) {
+        return '₹ ' + (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    window.sodaTripTotals = function (lines, rate, late) {
+        var qty = 0;
+        var gross = 0;
+        var minPrice = null;
+        var units = {};
+        (lines || []).forEach(function (line) {
+            var lineQty = parseFloat(line.quantity) || 0;
+            var price = parseFloat(line.unit_price) || 0;
+            qty += lineQty;
+            gross += lineQty * price;
+            if (minPrice === null || price < minPrice) {
+                minPrice = price;
+            }
+            if (line.product_unit) {
+                units[line.product_unit] = true;
+            }
+        });
+        rate = parseFloat(rate) || 0;
+        late = parseFloat(late) || 0;
+        var freight = qty * rate;
+        var unitKeys = Object.keys(units);
+        return {
+            qty: qty,
+            gross: gross,
+            freight: freight,
+            late: late,
+            finalAmt: Math.max(0, gross - freight) + late,
+            minPrice: minPrice,
+            rateTooHigh: rate > 0 && minPrice !== null && rate > minPrice,
+            qtyLabel: unitKeys.length === 1 ? (qty + ' ' + unitKeys[0]) : String(qty)
+        };
+    };
+
+    window.sodaTripTotalHtml = function (totals) {
+        if (!totals || !totals.qty) {
+            return '';
+        }
+        var html = 'Goods ' + money(totals.gross);
+        if (totals.freight > 0) {
+            html += ' − freight ' + money(totals.freight);
+        }
+        if (totals.late > 0) {
+            html += ' + late fee ' + money(totals.late);
+        }
+        html += '<div class="fw-semibold">Final amount ' + money(totals.finalAmt) + '</div>';
+        if (totals.rateTooHigh) {
+            html += '<div class="text-danger">Freight cannot exceed ' + money(totals.minPrice) + ' per qty.</div>';
+        }
+        return html;
+    };
+
     var pendingItemsUrl = @json(route('weekly-report.pendingItems'));
     var pickerModal = document.getElementById('sodaOrderPickerModal');
-    if (!pickerModal || typeof bootstrap === 'undefined') {
+    if (!pickerModal) {
         return;
     }
 
-    var modal = new bootstrap.Modal(pickerModal);
+    var modal = null;
+    var fallbackBackdrop = null;
+
+    function showPickerModal() {
+        if (pickerModal.parentNode !== document.body) {
+            document.body.appendChild(pickerModal);
+        }
+        pickerModal.style.display = 'block';
+        pickerModal.classList.add('show');
+        pickerModal.removeAttribute('aria-hidden');
+        pickerModal.setAttribute('aria-modal', 'true');
+        pickerModal.setAttribute('role', 'dialog');
+        pickerModal.style.setProperty('position', 'fixed');
+        pickerModal.style.setProperty('inset', '0');
+        pickerModal.style.setProperty('z-index', '20000', 'important');
+        pickerModal.style.setProperty('opacity', '1', 'important');
+        pickerModal.style.setProperty('visibility', 'visible', 'important');
+        pickerModal.style.setProperty('overflow', 'auto');
+        document.body.classList.add('modal-open');
+        if (!fallbackBackdrop) {
+            fallbackBackdrop = document.createElement('div');
+            fallbackBackdrop.className = 'modal-backdrop fade show';
+            fallbackBackdrop.style.setProperty('z-index', '19990', 'important');
+            document.body.appendChild(fallbackBackdrop);
+        }
+    }
+
+    function hidePickerModal() {
+        if (modal) {
+            try {
+                modal.hide();
+                return;
+            } catch (err) {
+                modal = null;
+            }
+        }
+        pickerModal.classList.remove('show');
+        pickerModal.style.display = 'none';
+        pickerModal.setAttribute('aria-hidden', 'true');
+        document.body.classList.remove('modal-open');
+        if (fallbackBackdrop) {
+            fallbackBackdrop.remove();
+            fallbackBackdrop = null;
+        }
+    }
+
     pickerModal.addEventListener('shown.bs.modal', function () {
         var backdrops = document.querySelectorAll('.modal-backdrop');
         if (backdrops.length > 1) {
@@ -15,10 +174,6 @@
     });
     var target = null;
     var catalog = [];
-
-    function money(n) {
-        return '₹ ' + (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    }
 
     function escapeHtml(value) {
         return $('<div>').text(value == null ? '' : String(value)).html();
@@ -113,7 +268,7 @@
             ? ('Tick the orders for ' + target.dealerName + '. Qty to send cannot be more than the remaining quantity.')
             : 'Tick the orders for this truck. Qty to send cannot be more than the remaining quantity.');
         $('#sodaOrderPickerList').html('<div class="text-muted">Loading orders…</div>');
-        modal.show();
+        showPickerModal();
         $.get(pendingItemsUrl, { dealer_id: target.dealerId || '' }, function (res) {
             var exclude = (target.excludeOrderItemIds || []).map(function (id) { return String(id); });
             catalog = (res.results || []).filter(function (row) {
@@ -137,6 +292,13 @@
         document.querySelectorAll('.modal.soda-picker-covered').forEach(function (openModal) {
             openModal.classList.remove('soda-picker-covered');
         });
+    });
+    pickerModal.addEventListener('click', function (event) {
+        if (!modal && event.target.closest('[data-bs-dismiss="modal"]')) {
+            event.preventDefault();
+            event.stopPropagation();
+            hidePickerModal();
+        }
     });
 
     $(document).on('input change', '.soda-order-qty', function () {
@@ -200,7 +362,7 @@
         if (target && typeof target.onApply === 'function') {
             target.onApply(lines);
         }
-        modal.hide();
+        hidePickerModal();
     });
 })(jQuery);
 </script>

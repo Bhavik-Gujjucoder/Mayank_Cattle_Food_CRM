@@ -15,23 +15,34 @@
                     <p class="text-muted small">One truck can take quantities from several open soda orders. Less freight, the late fee, and the payment status are once for the truck.</p>
                     <div class="row g-2">
                         @if ($showDealerFilter)
-                            <div class="col-md-6">
+                            <div class="col-12 col-md-6">
                                 <label class="col-form-label">Dealer <span class="text-danger">*</span></label>
-                                <select name="dealer_id" class="form-select soda-trip-dealer">
-                                    <option value="">— Select dealer —</option>
-                                    @foreach ($dealers as $dealer)
-                                        <option value="{{ $dealer->id }}">{{ $dealer->user?->name ?? $dealer->firm_shop_name ?? '—' }}</option>
-                                    @endforeach
-                                </select>
+                                <div class="bill-to-dealer">
+                                    <select name="dealer_id" class="form-select soda-trip-dealer">
+                                        <option value="">— Select dealer —</option>
+                                        @foreach ($dealers as $dealer)
+                                            <option value="{{ $dealer->id }}">{{ $dealer->user?->name ?? $dealer->firm_shop_name ?? '—' }}</option>
+                                        @endforeach
+                                    </select>
+                                    <button type="button" class="btn btn-outline-primary btn-sm bill-to-toggle" data-bill-to="soda-dispatch" aria-expanded="false">Bill To</button>
+                                </div>
                                 <span class="text-danger small d-block dealer_id_error"></span>
                             </div>
+                        @else
+                            <div class="col-12 col-md-6 d-flex align-items-end">
+                                <button type="button" class="btn btn-outline-primary btn-sm bill-to-toggle" data-bill-to="soda-dispatch" aria-expanded="false">Bill To</button>
+                            </div>
                         @endif
-                        <div class="col-md-6">
+                        <div class="col-12 col-md-6">
                             <label class="col-form-label">Dispatch date <span class="text-danger">*</span></label>
                             <input type="date" name="dispatch_date" class="form-control" value="{{ now()->toDateString() }}" required>
                             <span class="text-danger small d-block dispatch_date_error"></span>
                         </div>
-                        <div class="col-md-4">
+                        @include('dispatch_management.partials.bill-to-fields', [
+                            'billToSlot' => 'panel',
+                            'billToKey' => 'soda-dispatch',
+                        ])
+                        <div class="col-12 col-md-4">
                             <label class="col-form-label">Transporter <span class="text-danger">*</span></label>
                             <select name="transport_id" class="form-select soda-trip-transport">
                                 <option value="">— Select —</option>
@@ -41,29 +52,29 @@
                             </select>
                             <span class="text-danger small d-block transport_id_error"></span>
                         </div>
-                        <div class="col-md-4">
+                        <div class="col-12 col-md-4">
                             <label class="col-form-label">Truck no <span class="text-danger">*</span></label>
                             <select name="truck_number" class="form-select soda-trip-truck" disabled>
                                 <option value="">Select transporter first</option>
                             </select>
                             <span class="text-danger small d-block truck_number_error"></span>
                         </div>
-                        <div class="col-md-4">
+                        <div class="col-12 col-md-4">
                             <label class="col-form-label">Contact <span class="text-danger">*</span></label>
                             <input type="text" name="driver_contact" class="form-control soda-trip-contact" maxlength="20">
                             <span class="text-danger small d-block driver_contact_error"></span>
                         </div>
-                        <div class="col-md-4">
+                        <div class="col-12 col-md-4">
                             <label class="col-form-label">Less freight / qty</label>
                             <input type="number" name="less_freight_per_qty" class="form-control" min="0" step="0.01" placeholder="Optional">
                             <span class="text-danger small d-block less_freight_per_qty_error"></span>
                         </div>
-                        <div class="col-md-4">
+                        <div class="col-12 col-md-4">
                             <label class="col-form-label">Late fee</label>
                             <input type="number" name="accrued_late_fee" class="form-control" min="0" step="0.01" placeholder="Optional">
                             <span class="text-danger small d-block accrued_late_fee_error"></span>
                         </div>
-                        <div class="col-md-4">
+                        <div class="col-12 col-md-4">
                             <label class="col-form-label">Late fee for dispatch</label>
                             <select name="late_fee_dispatch_id" class="form-select soda-trip-late-fee" disabled>
                                 <option value="">— Select orders first —</option>
@@ -101,6 +112,7 @@
                             <label class="col-form-label d-block">Orders <span class="text-danger">*</span></label>
                             <button type="button" class="btn btn-outline-primary btn-sm" id="sodaDispatchPickOrders">Select orders</button>
                             <div class="small text-muted mt-1" id="sodaDispatchTripSummary">No orders selected.</div>
+                            <div class="small mt-1" id="sodaDispatchTripTotal"></div>
                             <div id="sodaDispatchTripLines" class="mt-2"></div>
                             <span class="text-danger small d-block lines_error"></span>
                         </div>

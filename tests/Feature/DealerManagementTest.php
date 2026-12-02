@@ -475,7 +475,7 @@ describe('quickCreateForm', function () {
             ->assertViewHas('lockedBrokerId', null)
             ->assertViewHas('lockedBrandId', null)
             ->assertSee('-- Select Broker --')
-            ->assertSee('-- Select Brand --');
+            ->assertSee('name="brand_ids[]"', false);
     });
 
     it('returns form view with locked broker and brand for authorized non-broker user', function () {
@@ -1520,6 +1520,35 @@ describe('getDealersByBrokerBrand', function () {
 
         expect($response->json())->not->toBeEmpty()
             ->and($response->json('0.id'))->toBe($dealer->id);
+    });
+
+    it('returns a dealer for every brand assigned to that dealer', function () {
+        $state = makeDealerState();
+        $city = makeDealerCity($state->id);
+        $broker = makeBroker();
+        $first = makeDealerBrand(['name' => 'Brand One']);
+        $second = makeDealerBrand(['name' => 'Brand Two']);
+        $actor = dealerActor(['add-dealer']);
+        $dealer = makeDealer($broker->id, $first->id, $state->id, $city->id);
+        $dealer->syncBrands([$first->id, $second->id]);
+
+        $this->actingAs($actor)
+            ->getJson(route('get.dealers')."?broker_id={$broker->id}&brand_id={$second->id}")
+            ->assertOk()
+            ->assertJsonPath('0.id', $dealer->id);
+
+        $this->actingAs($actor)
+            ->postJson(route('dealer.store'), dealerPayload($broker->id, $first->id, $state->id, $city->id, [
+                'brand_id' => null,
+                'brand_ids' => [$first->id, $second->id],
+                'code_no' => 'MCFMULTI1',
+                'email' => 'multi.'.uniqid().'@example.com',
+                'mobile_no' => '9876501234',
+            ]))
+            ->assertOk();
+
+        $saved = DealerManagement::where('code_no', 'MCFMULTI1')->first();
+        expect($saved->assignedBrandIds()->all())->toEqualCanonicalizing([$first->id, $second->id]);
     });
 
     it('returns dealer response with expected JSON structure', function () {

@@ -261,6 +261,7 @@ class DeliveryPendingPaymentsReportService
             'trip_id' => (int) $trip->id,
             'order_id' => (int) $order->id,
             'order_code' => $trip->label(),
+            'bill_to' => $trip->billToText(),
             'days' => $summary['days_since_dispatch'],
             'dispatch_date' => $trip->dispatch_date->format('d M Y'),
             'overdue_days' => $summary['overdue_days'],

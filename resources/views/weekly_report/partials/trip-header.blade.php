@@ -133,12 +133,26 @@
     </td>
     <td>
         <div class="wr-readonly-value">{{ $lead?->order?->partyLabel() ?? '—' }}</div>
+        @if ($canEditTrip)
+                @include('dispatch_management.partials.bill-to-fields', [
+                    'billToSlot' => 'stack',
+                    'billToKey' => 'trip-'.$trip->id,
+                    'billToClass' => 'mt-1',
+                    'billToSize' => 'form-control-sm',
+                    'billToPrefix' => 'trip-',
+                    'billToName' => $trip->bill_to_name,
+                    'billToCity' => $trip->bill_to_city,
+                    'billToAddress' => $trip->bill_to_address,
+                ])
+        @elseif ($trip && $trip->billToText() !== '')
+            <div class="bill-to-mark">Bill to {{ $trip->billToText() }}</div>
+        @endif
     </td>
     <td>
         <div class="wr-readonly-value">{{ $lead?->order?->dealer?->city?->city_name ?? '—' }}</div>
     </td>
     <td>
-        <div class="wr-readonly-value">{{ $tripQtyLabel }}</div>
+        <div class="wr-readonly-value trip-qty-figure">{{ $tripQtyLabel }}</div>
     </td>
     <td class="wr-cell-final">
         <div class="fw-semibold trip-total-figure">₹ {{ number_format($tripTotal, 2) }}</div>

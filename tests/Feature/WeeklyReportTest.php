@@ -192,6 +192,58 @@ it('converts mixed units for footer totals', function () {
     expect(ProductUnit::toBags(1, 'Ton'))->toBe(1000 / 60);
 });
 
+it('leaves retail and excluded products out of the production total', function () {
+    $admin = wrAdmin();
+    $soda = wrPendingLine('Bag', 40);
+    $retail = wrPendingLine('Bag', 25);
+
+    $retail['order']->update(['order_type' => OrderManagement::TYPE_RETAIL]);
+    $soda['product']->update(['include_in_production_summary' => 0]);
+
+    $counted = Product::create([
+        'name' => 'Counted Feed ' . uniqid(),
+        'unit' => 'Bag',
+        'brand_id' => $soda['product']->brand_id,
+        'price' => 100,
+        'status' => 1,
+        'include_in_production_summary' => 1,
+    ]);
+    $countedItem = OrderItem::create([
+        'order_id' => $soda['order']->id,
+        'product_id' => $counted->id,
+        'qty' => 30,
+        'unit_price' => 10,
+        'total_price' => 300,
+    ]);
+
+    $report = WeeklyReport::create([
+        'report_date' => '2026-07-11',
+        'already_produced' => 0,
+        'created_by' => $admin->id,
+    ]);
+
+    foreach ([
+        [$soda, $soda['product']->id, $soda['orderItem']->id, 40],
+        [$retail, $retail['product']->id, $retail['orderItem']->id, 25],
+        [$soda, $counted->id, $countedItem->id, 30],
+    ] as [$ctx, $productId, $orderItemId, $qty]) {
+        WeeklyReportItem::create([
+            'weekly_report_id' => $report->id,
+            'sort_order' => 1,
+            'order_id' => $ctx['order']->id,
+            'order_item_id' => $orderItemId,
+            'product_id' => $productId,
+            'quantity' => $qty,
+            'status' => WeeklyReportItem::STATUS_PENDING,
+        ]);
+    }
+
+    $report->load(['items.product', 'items.order']);
+
+    expect($report->totalQuantityInBags())->toBe(30.0);
+    expect($report->differenceInBags())->toBe(30.0);
+});
+
 it('keeps difference equal to total when ready stock is zero', function () {
     $admin = wrAdmin();
     $ctx = wrPendingLine('Bag', 100);
@@ -919,6 +971,9 @@ it('puts several soda orders on one trip with one freight rate and can mark the 
         'transport_id' => $transporter->id,
         'truck_number' => 'GJ-23-AB-4410',
         'driver_contact' => '9876543210',
+        'bill_to_name' => 'Homabhai',
+        'bill_to_city' => 'Dhrrol',
+        'bill_to_address' => 'Shop 2',
         'lines' => [
             ['order_item_id' => $ctx['orderItem']->id, 'quantity' => 80],
             ['order_item_id' => $secondItem->id, 'quantity' => 30],
@@ -929,6 +984,8 @@ it('puts several soda orders on one trip with one freight rate and can mark the 
     $lines = WeeklyReportItem::query()->where('dispatch_trip_id', $trip->id)->get();
     expect($trip)->not->toBeNull()
         ->and((float) $trip->less_freight_per_qty)->toBe(2.0)
+        ->and($trip->bill_to_name)->toBe('Homabhai')
+        ->and($trip->billToText())->toBe('Homabhai, Dhrrol, Shop 2')
         ->and($lines)->toHaveCount(2)
         ->and($lines->every(fn ($line) => $line->less_freight_per_qty === null && (float) $line->accrued_late_fee === 0.0))->toBeTrue();
 

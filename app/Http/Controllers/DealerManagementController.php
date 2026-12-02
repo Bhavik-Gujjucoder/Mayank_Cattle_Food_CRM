@@ -32,7 +32,6 @@ class DealerManagementController extends Controller
         return [
             'profile_picture'   => 'nullable|mimes:jpg,jpeg,png,gif|max:2048',
             'broker_id'         => ActiveDropdownValidation::brokerId(),
-            'brand_id'          => ActiveDropdownValidation::brandId(),
             'code_no'           => 'required|string|max:20|unique:dealer_management,code_no,' . $ignoreId,
             'applicant_name'    => 'nullable|string|max:255',
             'firm_shop_name'    => 'required|string|max:255',
@@ -58,7 +57,6 @@ class DealerManagementController extends Controller
         return [
             'profile_picture'   => 'nullable|mimes:jpg,jpeg,png,gif|max:2048',
             'broker_id'         => ActiveDropdownValidation::brokerId(),
-            'brand_id'          => ActiveDropdownValidation::brandId(),
             'code_no'           => 'required|string|max:20|unique:dealer_management,code_no,' . $dealerId,
             'applicant_name'    => 'nullable|string|max:255',
             'firm_shop_name'    => 'required|string|max:255',
@@ -84,8 +82,10 @@ class DealerManagementController extends Controller
         return [
             'broker_id.required'        => 'Please select a broker.',
             'broker_id.exists'          => 'Selected broker is invalid.',
-            'brand_id.required'         => 'Please select a brand.',
-            'brand_id.exists'           => 'Selected brand is invalid.',
+            'brand_id.required_without' => 'Please select a brand.',
+            'brand_ids.required_without' => 'Please select a brand.',
+            'brand_ids.min'             => 'Please select a brand.',
+            'brand_ids.*.integer'       => 'Selected brand is invalid.',
             'code_no.required'          => 'Code no is required.',
             'applicant_name.required'   => 'Dealer name is required.',
             'firm_shop_name.required'   => 'Firm / shop name is required.',
@@ -115,6 +115,40 @@ class DealerManagementController extends Controller
         ];
     }
 
+    /** @return array<string, mixed> */
+    private function brandRules(): array
+    {
+        $activeBrand = function (string $attribute, mixed $value, \Closure $fail): void {
+            if ($value === null || $value === '') {
+                return;
+            }
+            if (! BrandManagement::isActive((int) $value)) {
+                $fail('Selected brand is invalid or inactive.');
+            }
+        };
+
+        return [
+            'brand_id' => ['required_without:brand_ids', 'nullable', 'integer', $activeBrand],
+            'brand_ids' => ['required_without:brand_id', 'array', 'min:1'],
+            'brand_ids.*' => ['integer', $activeBrand],
+        ];
+    }
+
+    /** @return list<int> */
+    private function resolvedBrandIds(Request $request): array
+    {
+        $ids = $request->input('brand_ids', []);
+        $ids = is_array($ids)
+            ? array_values(array_unique(array_filter(array_map('intval', $ids))))
+            : [];
+
+        if ($ids === [] && $request->filled('brand_id')) {
+            $ids = [(int) $request->brand_id];
+        }
+
+        return $ids;
+    }
+
     /* ------------------------------------------------------------------ */
     /*  INDEX                                                               */
     /* ------------------------------------------------------------------ */
@@ -127,14 +161,14 @@ class DealerManagementController extends Controller
             $canEdit   = auth()->user()->can('edit-dealer');
             $canDelete = auth()->user()->can('delete-dealer');
 
-            $query = DealerManagement::with(['user.roles', 'broker', 'brand', 'city'])
+            $query = DealerManagement::with(['user.roles', 'broker', 'brands', 'city'])
                 ->when(
                     $request->broker_id && $request->broker_id != 'all' && User::isActiveBroker((int) $request->broker_id),
                     fn ($q) => $q->where('broker_id', $request->broker_id)
                 )
                 ->when(
                     $request->brand_id && $request->brand_id != 'all' && BrandManagement::isActive((int) $request->brand_id),
-                    fn ($q) => $q->where('brand_id', $request->brand_id)
+                    fn ($q) => $q->forBrand((int) $request->brand_id)
                 )
                 ->when($request->start_date, fn($q) => $q->whereDate('created_at', '>=', Carbon::parse($request->start_date)->format('Y-m-d')))
                 ->when($request->end_date,   fn($q) => $q->whereDate('created_at', '<=', Carbon::parse($request->end_date)->format('Y-m-d')));
@@ -192,7 +226,7 @@ class DealerManagementController extends Controller
                             </a>';
                 })
                 ->editColumn('broker_id', fn($row) => $row->broker?->name ?? '-')
-                ->editColumn('brand_id',  fn($row) => $row->brand?->name  ?? '—')
+                ->editColumn('brand_id',  fn($row) => e($row->brandLabel()))
                 ->editColumn('city_id', fn($row) => $row->city?->city_name ?? '-')
                 ->editColumn('created_at', fn($row) => $row->created_at?->format('d M Y') ?? '-')
                 ->filterColumn('applicant_name', function ($query, $keyword) {
@@ -304,7 +338,7 @@ class DealerManagementController extends Controller
     /* ------------------------------------------------------------------ */
     public function store(Request $request)
     {
-        $request->validate($this->rules(), $this->messages());
+        $request->validate(array_merge($this->rules(), $this->brandRules()), $this->messages());
 
         if (SalesScope::isBroker() && auth()->id() !== (int) $request->broker_id) {
             abort(403, 'You can only add dealers for your own broker account.');
@@ -327,10 +361,12 @@ class DealerManagementController extends Controller
         ]);
         $user->assignRole('dealer');
 
+        $brandIds = $this->resolvedBrandIds($request);
+
         $dealer = DealerManagement::create([
             'user_id'           => $user->id,
             'broker_id'         => $request->broker_id,
-            'brand_id'          => $request->brand_id,
+            'brand_id'          => $brandIds[0],
             'code_no'           => $request->code_no,
             'firm_shop_name'    => $request->firm_shop_name,
             'firm_shop_address' => $request->firm_shop_address,
@@ -341,6 +377,7 @@ class DealerManagementController extends Controller
             'city_id'           => $request->city_id ?: null,
             'postal_code'       => $request->postal_code ?: null,
         ]);
+        $dealer->syncBrands($brandIds);
 
         if ($request->expectsJson()) {
             $dealer->load('user');
@@ -366,7 +403,7 @@ class DealerManagementController extends Controller
     public function show(DealerManagement $dealer)
     {
         $data['page_title'] = 'Dealer Details';
-        $data['dealer']     = $dealer;
+        $data['dealer']     = $dealer->load(['user', 'brands', 'brand']);
         $html = view('dealer.show', $data)->render();
 
         return response()->json([
@@ -380,7 +417,7 @@ class DealerManagementController extends Controller
     public function edit(DealerManagement $dealer)
     {
         $data['page_title'] = 'Edit Dealer';
-        $data['dealer']     = $dealer->load('user');
+        $data['dealer']     = $dealer->load(['user', 'brands']);
         $data['brokers']    = User::activeBrokersForDropdown();
         $data['brands']     = BrandManagement::activeForDropdown();
         $data['states']     = StateManagement::where('status', 1)->get()->all();
@@ -395,7 +432,7 @@ class DealerManagementController extends Controller
     public function update(Request $request, DealerManagement $dealer)
     {
         $dealer->load('user');
-        $request->validate($this->updateRules($dealer->id, $dealer->user_id), $this->messages());
+        $request->validate(array_merge($this->updateRules($dealer->id, $dealer->user_id), $this->brandRules()), $this->messages());
 
         if ($request->hasFile('profile_picture')) {
             if ($dealer->user->profile_picture) {
@@ -419,9 +456,11 @@ class DealerManagementController extends Controller
         }
         $dealer->user->update($user);
 
+        $brandIds = $this->resolvedBrandIds($request);
+
         $dealer->update([
             'broker_id'         => $request->broker_id,
-            'brand_id'          => $request->brand_id,
+            'brand_id'          => $brandIds[0],
             'code_no'           => $request->code_no,
             'firm_shop_name'    => $request->firm_shop_name,
             'firm_shop_address' => $request->firm_shop_address,
@@ -432,6 +471,7 @@ class DealerManagementController extends Controller
             'city_id'           => $request->city_id ?: null,
             'postal_code'       => $request->postal_code ?: null,
         ]);
+        $dealer->syncBrands($brandIds);
 
         return redirect()->route('dealer.index')->with('success', 'Dealer updated successfully.');
     }
@@ -510,7 +550,7 @@ class DealerManagementController extends Controller
 
         $dealers = DealerManagement::with(['user', 'city'])
             ->where('broker_id', $brokerId)
-            ->where('brand_id', $brandId)
+            ->forBrand($brandId)
             ->get()
             ->map(fn($d) => [
                 'id'                => $d->id,
@@ -528,14 +568,14 @@ class DealerManagementController extends Controller
     /* ------------------------------------------------------------------ */
     public function export(Request $request)
     {
-        $query = DealerManagement::with(['user', 'broker', 'brand', 'city', 'state'])
+        $query = DealerManagement::with(['user', 'broker', 'brands', 'city', 'state'])
             ->when(
                 $request->broker_id && $request->broker_id != 'all' && User::isActiveBroker((int) $request->broker_id),
                 fn ($q) => $q->where('broker_id', $request->broker_id)
             )
             ->when(
                 $request->brand_id && $request->brand_id != 'all' && BrandManagement::isActive((int) $request->brand_id),
-                fn ($q) => $q->where('brand_id', $request->brand_id)
+                fn ($q) => $q->forBrand((int) $request->brand_id)
             )
             ->when($request->start_date, fn ($q) => $q->whereDate('created_at', '>=', Carbon::parse($request->start_date)->format('Y-m-d')))
             ->when($request->end_date, fn ($q) => $q->whereDate('created_at', '<=', Carbon::parse($request->end_date)->format('Y-m-d')))
