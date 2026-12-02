@@ -138,8 +138,11 @@ class SalesScope
         if (static::isBroker($user)) {
             $brandIds = DealerManagement::query()
                 ->where('broker_id', $user->id)
-                ->distinct()
-                ->pluck('brand_id');
+                ->with('brands:id')
+                ->get()
+                ->flatMap(fn (DealerManagement $dealer) => $dealer->assignedBrandIds())
+                ->unique()
+                ->values();
 
             if ($brandIds->isEmpty()) {
                 return collect();

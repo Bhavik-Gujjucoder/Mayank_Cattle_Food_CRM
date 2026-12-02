@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\DispatchManagement;
+use App\Models\DispatchTrip;
 use App\Models\BrandManagement;
 use App\Models\DealerManagement;
 use App\Models\OrderItem;
@@ -189,6 +190,58 @@ it('converts mixed units for footer totals', function () {
     expect($report->differenceInBags())->toBe(50.0);
     expect(round($report->calculatedProductionHours(), 4))->toBe(round(50 / 135, 4));
     expect(ProductUnit::toBags(1, 'Ton'))->toBe(1000 / 60);
+});
+
+it('leaves retail and excluded products out of the production total', function () {
+    $admin = wrAdmin();
+    $soda = wrPendingLine('Bag', 40);
+    $retail = wrPendingLine('Bag', 25);
+
+    $retail['order']->update(['order_type' => OrderManagement::TYPE_RETAIL]);
+    $soda['product']->update(['include_in_production_summary' => 0]);
+
+    $counted = Product::create([
+        'name' => 'Counted Feed ' . uniqid(),
+        'unit' => 'Bag',
+        'brand_id' => $soda['product']->brand_id,
+        'price' => 100,
+        'status' => 1,
+        'include_in_production_summary' => 1,
+    ]);
+    $countedItem = OrderItem::create([
+        'order_id' => $soda['order']->id,
+        'product_id' => $counted->id,
+        'qty' => 30,
+        'unit_price' => 10,
+        'total_price' => 300,
+    ]);
+
+    $report = WeeklyReport::create([
+        'report_date' => '2026-07-11',
+        'already_produced' => 0,
+        'created_by' => $admin->id,
+    ]);
+
+    foreach ([
+        [$soda, $soda['product']->id, $soda['orderItem']->id, 40],
+        [$retail, $retail['product']->id, $retail['orderItem']->id, 25],
+        [$soda, $counted->id, $countedItem->id, 30],
+    ] as [$ctx, $productId, $orderItemId, $qty]) {
+        WeeklyReportItem::create([
+            'weekly_report_id' => $report->id,
+            'sort_order' => 1,
+            'order_id' => $ctx['order']->id,
+            'order_item_id' => $orderItemId,
+            'product_id' => $productId,
+            'quantity' => $qty,
+            'status' => WeeklyReportItem::STATUS_PENDING,
+        ]);
+    }
+
+    $report->load(['items.product', 'items.order']);
+
+    expect($report->totalQuantityInBags())->toBe(30.0);
+    expect($report->differenceInBags())->toBe(30.0);
 });
 
 it('keeps difference equal to total when ready stock is zero', function () {
@@ -865,4 +918,133 @@ it('updates a late fee on a daily dispatch row after it is added', function () {
     expect((float) $dispatch->accrued_late_fee)->toBe(75.0)
         ->and((int) $dispatch->late_fee_dispatch_id)->toBe((int) $source->id)
         ->and($dispatch->late_fee_source)->toBe('manual');
+});
+
+it('puts several soda orders on one trip with one freight rate and can mark the trip paid', function () {
+    $admin = wrAdmin(['add-dispatch', 'edit-dispatch']);
+    $this->actingAs($admin);
+    $ctx = wrPendingLine('Bag', 100);
+
+    $secondOrder = OrderManagement::create([
+        'unique_order_id' => 'ORD/'.uniqid(),
+        'order_date' => now()->toDateString(),
+        'dealer_id' => $ctx['dealer']->id,
+        'brand_id' => $ctx['brand']->id,
+        'broker_id' => $ctx['order']->broker_id,
+        'delivery_address' => 'Test Address',
+        'status' => 1,
+        'payment_status' => 'unpaid',
+        'total_order_amount' => 320,
+        'grand_total' => 320,
+    ]);
+    $secondItem = OrderItem::create([
+        'order_id' => $secondOrder->id,
+        'product_id' => $ctx['product']->id,
+        'qty' => 40,
+        'unit_price' => 8,
+        'total_price' => 320,
+    ]);
+
+    $report = WeeklyReport::create([
+        'report_date' => '2026-12-01',
+        'already_produced' => 0,
+        'created_by' => $admin->id,
+    ]);
+    $transporter = User::factory()->create(['status' => 1]);
+    $transporter->assignRole('transporter');
+
+    $this->postJson(route('weekly-report.trips.store', $report), [
+        'dealer_id' => $ctx['dealer']->id,
+        'less_freight_per_qty' => 9,
+        'transport_id' => $transporter->id,
+        'truck_number' => 'GJ-23-AB-4410',
+        'driver_contact' => '9876543210',
+        'lines' => [
+            ['order_item_id' => $ctx['orderItem']->id, 'quantity' => 10],
+            ['order_item_id' => $secondItem->id, 'quantity' => 10],
+        ],
+    ])->assertStatus(422)->assertJsonValidationErrors(['less_freight_per_qty']);
+
+    $this->postJson(route('weekly-report.trips.store', $report), [
+        'dealer_id' => $ctx['dealer']->id,
+        'less_freight_per_qty' => 2,
+        'transport_id' => $transporter->id,
+        'truck_number' => 'GJ-23-AB-4410',
+        'driver_contact' => '9876543210',
+        'bill_to_name' => 'Homabhai',
+        'bill_to_city' => 'Dhrrol',
+        'bill_to_address' => 'Shop 2',
+        'lines' => [
+            ['order_item_id' => $ctx['orderItem']->id, 'quantity' => 80],
+            ['order_item_id' => $secondItem->id, 'quantity' => 30],
+        ],
+    ])->assertOk();
+
+    $trip = DispatchTrip::query()->first();
+    $lines = WeeklyReportItem::query()->where('dispatch_trip_id', $trip->id)->get();
+    expect($trip)->not->toBeNull()
+        ->and((float) $trip->less_freight_per_qty)->toBe(2.0)
+        ->and($trip->bill_to_name)->toBe('Homabhai')
+        ->and($trip->billToText())->toBe('Homabhai, Dhrrol, Shop 2')
+        ->and($lines)->toHaveCount(2)
+        ->and($lines->every(fn ($line) => $line->less_freight_per_qty === null && (float) $line->accrued_late_fee === 0.0))->toBeTrue();
+
+    $this->postJson(route('weekly-report.trips.confirm', [$report, $trip]), [
+        'mark_paid' => 0,
+        'status' => 0,
+    ])->assertOk();
+
+    $trip->refresh();
+    $summary = app(\App\Services\PaymentReceivableService::class)->summarizeTrip($trip);
+    $reportRows = app(\App\Services\DeliveryPendingPaymentsReportService::class)->build();
+    $due = collect($reportRows)->flatMap(fn ($section) => $section['rows'])->first();
+
+    expect(DispatchManagement::query()->where('dispatch_trip_id', $trip->id)->where('status', DispatchManagement::STATUS_UNPAID)->count())->toBe(2)
+        ->and(DispatchManagement::query()->where('dispatch_trip_id', $trip->id)->whereNotNull('less_freight_per_qty')->count())->toBe(0)
+        ->and((int) $trip->status)->toBe(DispatchManagement::STATUS_UNPAID)
+        ->and($summary['gross_amount'])->toBe(1040.0)
+        ->and($summary['less_freight'])->toBe(220.0)
+        ->and($summary['total_receivable'])->toBe(820.0)
+        ->and($due['pending_days_items'])->toHaveCount(1)
+        ->and($due['pending_days_items'][0]['order_code'])->toBe($trip->label())
+        ->and($due['total_balance_due'])->toBe(820.0);
+
+    $this->post(route('weekly-report.trips.mark-paid', [$report, $trip]))
+        ->assertRedirect();
+
+    expect($trip->refresh()->status)->toBe(DispatchManagement::STATUS_PAID)
+        ->and(DispatchManagement::query()->where('dispatch_trip_id', $trip->id)->where('status', DispatchManagement::STATUS_PAID)->count())->toBe(2)
+        ->and(app(\App\Services\DeliveryPendingPaymentsReportService::class)->build())->toHaveCount(0)
+        ->and((int) $ctx['order']->fresh()->items()->first()->pendingQty())->toBe(20)
+        ->and((int) $secondItem->fresh()->pendingQty())->toBe(10);
+});
+
+it('dispatches several soda orders immediately and marks the whole trip paid', function () {
+    $admin = wrAdmin(['add-dispatch']);
+    $this->actingAs($admin);
+    $ctx = wrPendingLine('Bag', 50);
+    $transporter = User::factory()->create(['status' => 1]);
+    $transporter->assignRole('transporter');
+
+    $this->postJson(route('dispatch.trips.store'), [
+        'dealer_id' => $ctx['dealer']->id,
+        'dispatch_date' => '2026-12-01',
+        'less_freight_per_qty' => 1,
+        'transport_id' => $transporter->id,
+        'truck_number' => 'GJ-1',
+        'driver_contact' => '9876543210',
+        'mark_paid' => 1,
+        'lines' => [
+            ['order_item_id' => $ctx['orderItem']->id, 'quantity' => 20],
+        ],
+    ])->assertOk();
+
+    $dispatch = DispatchManagement::query()->first();
+    $trip = DispatchTrip::query()->first();
+    expect($dispatch->dispatch_trip_id)->not->toBeNull()
+        ->and((int) $trip->status)->toBe(DispatchManagement::STATUS_PAID)
+        ->and((float) $trip->less_freight_per_qty)->toBe(1.0)
+        ->and($dispatch->less_freight_per_qty)->toBeNull()
+        ->and((float) $dispatch->accrued_late_fee)->toBe(0.0)
+        ->and((int) $ctx['orderItem']->fresh()->pendingQty())->toBe(30);
 });

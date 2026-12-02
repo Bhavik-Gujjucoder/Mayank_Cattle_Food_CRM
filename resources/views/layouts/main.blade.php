@@ -56,6 +56,41 @@
 
     @yield('styles')
 
+    <style>
+        .bill-to-card {
+            background: #fff8eb;
+            border: 1px solid #f0c36a;
+            border-left: 3px solid #e08a00;
+            border-radius: 6px;
+            padding: 0.45rem 0.65rem 0.55rem;
+        }
+        .bill-to-card-title {
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            color: #8a5a00;
+            margin-bottom: 0.25rem;
+        }
+        .bill-to-toggle[aria-expanded="true"] {
+            background: #fff4e0;
+            border-color: #e08a00;
+            color: #8a5a00;
+        }
+        .bill-to-mark {
+            display: inline-block;
+            margin-top: 0.2rem;
+            padding: 0.05rem 0.4rem;
+            background: #fff4e0;
+            color: #8a5a00;
+            border: 1px solid #f0c36a;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: 600;
+            line-height: 1.4;
+        }
+    </style>
+
 </head>
 
 <body>

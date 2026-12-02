@@ -1,5 +1,15 @@
 @php
+    use App\Models\DispatchManagement;
+    use App\Support\ProductUnit;
+
     $lineCount = $order->items->count();
+    $showTrips = ! $order->isRetail();
+    $tripGroups = $showTrips
+        ? $order->items
+            ->flatMap(fn ($item) => $item->dispatches)
+            ->filter(fn ($dispatch) => $dispatch->trip)
+            ->groupBy('dispatch_trip_id')
+        : collect();
 @endphp
 <div class="ol-detail-panel">
     <div class="ol-detail-head">
@@ -32,6 +42,9 @@
                         <th class="text-center">Pending</th>
                         <th class="text-end">Line total</th>
                         <th style="min-width:120px;">Progress</th>
+                        @if ($showTrips)
+                            <th>Trips</th>
+                        @endif
                     </tr>
                 </thead>
                 <tbody>
@@ -41,6 +54,9 @@
                             $dispatched = (int) $item->dispatches->sum('no_of_bags');
                             $pending    = max(0, $ordered - $dispatched);
                             $pct        = $ordered > 0 ? (int) round(($dispatched / $ordered) * 100) : 0;
+                            $lineTrips  = $item->dispatches
+                                ->filter(fn ($dispatch) => $dispatch->trip)
+                                ->groupBy('dispatch_trip_id');
                         @endphp
                         <tr>
                             <td>
@@ -67,10 +83,72 @@
                                     <span class="small text-muted">{{ $pct }}%</span>
                                 </div>
                             </td>
+                            @if ($showTrips)
+                                <td class="text-nowrap">
+                                    @forelse ($lineTrips as $group)
+                                        @php $trip = $group->first()->trip; @endphp
+                                        <div class="mb-1">
+                                            <a href="{{ route('dispatch.index', ['trip_id' => $trip->id]) }}"
+                                                class="badge bg-light text-dark text-decoration-none"
+                                                title="Open this trip in Dispatch Management">{{ $trip->label() }}</a>
+                                            <span class="small text-muted">{{ ProductUnit::formatWithUnit((int) $group->sum('no_of_bags'), $item->product?->unit) }}</span>
+                                        </div>
+                                    @empty
+                                        —
+                                    @endforelse
+                                </td>
+                            @endif
                         </tr>
                     @endforeach
                 </tbody>
             </table>
         </div>
+
+        @if ($showTrips && $tripGroups->isNotEmpty())
+            <div class="mt-3">
+                <div class="small text-muted mb-2">Trips on this order</div>
+                <div class="table-responsive ol-detail-table-wrap">
+                    <table class="table table-sm table-bordered ol-detail-table mb-0">
+                        <thead class="thead-light">
+                            <tr>
+                                <th>Trip</th>
+                                <th>Date</th>
+                                <th>Truck</th>
+                                <th>Contact</th>
+                                <th>Bill to</th>
+                                <th class="text-center">Bags on this order</th>
+                                <th>Payment</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($tripGroups as $group)
+                                @php
+                                    $lead = $group->first();
+                                    $trip = $lead->trip;
+                                @endphp
+                                <tr>
+                                    <td>
+                                        <a href="{{ route('dispatch.index', ['trip_id' => $trip->id]) }}"
+                                            class="badge bg-light text-dark text-decoration-none"
+                                            title="Open this trip in Dispatch Management">{{ $trip->label() }}</a>
+                                    </td>
+                                    <td>{{ $trip->dispatch_date?->format('d M Y') ?? $lead->dispatch_date?->format('d M Y') ?? '—' }}</td>
+                                    <td>{{ $trip->truck_number ?: ($lead->truck_number ?: '—') }}</td>
+                                    <td>{{ $trip->driver_contact ?: ($lead->driver_contact ?: '—') }}</td>
+                                    <td>@if ($trip->billToText() !== '')<span class="bill-to-mark">{{ $trip->billToText() }}</span>@else — @endif</td>
+                                    <td class="text-center">{{ (int) $group->sum('no_of_bags') }}</td>
+                                    <td>
+                                        {!! $trip->statusBadge() !!}
+                                        @if ((int) $trip->status === DispatchManagement::STATUS_PARTIAL && $trip->partial_paid_amount !== null)
+                                            <small class="d-block text-muted mt-1">Paid ₹ {{ number_format((float) $trip->partial_paid_amount, 2) }}</small>
+                                        @endif
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        @endif
     @endif
 </div>

@@ -136,6 +136,39 @@
 </div>
 
 @if (auth()->user()->can('edit-weekly-report') && auth()->user()->can('add-dispatch'))
+<div class="modal fade" id="confirmTripModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Confirm trip</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form id="confirmTripForm" method="POST" action="">
+                @csrf
+                <input type="hidden" name="mark_paid" value="0">
+                <div class="modal-body">
+                    <p class="text-muted small">One payment status for the whole trip. Mark as paid sets this trip to Paid.</p>
+                    <div id="confirmTripLines"></div>
+                    <div class="border rounded p-2">
+                        <div class="small text-muted mb-1">Trip receivable <span id="confirmTripTotal">—</span></div>
+                        <label class="me-3"><input type="radio" name="status" value="0" checked> Unpaid</label>
+                        <label class="me-3"><input type="radio" name="status" value="2"> Partial</label>
+                        <label class="me-3"><input type="radio" name="status" value="1"> Paid</label>
+                        <div class="mt-2" id="confirmTripPartial" hidden>
+                            <input type="number" min="0" step="0.01" class="form-control form-control-sm" name="partial_paid_amount" placeholder="Paid amount">
+                        </div>
+                    </div>
+                    <div class="text-danger small" id="confirmTripError"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-success" id="confirmTripMarkPaid">Mark as paid</button>
+                    <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-success" id="confirmTripSubmit">Confirm trip</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
 <div class="modal fade" id="confirmItemModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -170,3 +203,4 @@
 @endif
 
 @include('weekly_report.partials.quick-add-modals')
+@include('weekly_report.partials.order-picker-modal')

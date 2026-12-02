@@ -13,10 +13,11 @@
             @endphp
             @if ($index > 0)<span class="dpp-days-sep"> - </span>@endif
             <span class="dpp-day-pill dpp-day-pill--{{ $level }}"
-                @if (!empty($canUpdateDispatchPayment)) data-dispatch-id="{{ $item['dispatch_id'] ?? '' }}" @endif
+                @if (!empty($canUpdateDispatchPayment) && !empty($item['trip_id'])) data-trip-id="{{ $item['trip_id'] }}"
+                @elseif (!empty($canUpdateDispatchPayment)) data-dispatch-id="{{ $item['dispatch_id'] ?? '' }}" @endif
                 data-bs-toggle="tooltip"
                 data-bs-placement="top"
-                data-bs-title="{{ !empty($item['order_code']) ? $item['order_code'] . ' · ' : '' }}Dispatch date: {{ $item['dispatch_date'] }}"
+                data-bs-title="{{ !empty($item['order_code']) ? $item['order_code'] . ' · ' : '' }}{{ !empty($item['bill_to']) ? 'Bill to '.$item['bill_to'].' · ' : '' }}Dispatch date: {{ $item['dispatch_date'] }}"
                 tabindex="0">{{ $item['days'] }}</span>
         @endforeach
     </span>

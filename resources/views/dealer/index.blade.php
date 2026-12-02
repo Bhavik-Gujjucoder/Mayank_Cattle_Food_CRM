@@ -173,7 +173,7 @@
                             <th>Firm / Shop Name</th>
                             <th>Dealer Name</th>
                             <th>Broker</th>
-                            <th>Brand</th>
+                            <th>Brands</th>
                             <th>Mobile</th>
                             <th>City</th>
                             <th>Code No</th>
@@ -425,7 +425,7 @@
                             title: 'Broker',
                         }, {
                             data: 'brand_id',
-                            title: 'Brand',
+                            title: 'Brands',
                         }, {
                             data: 'mobile_no',
                             title: 'Mobile',

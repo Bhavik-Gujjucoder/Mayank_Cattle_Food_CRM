@@ -44,6 +44,17 @@ class ProductController extends Controller
                 })
                 // ->editColumn('price', fn($row) => '₹ ' . number_format($row->price, 2))
                 ->editColumn('status', fn($row) => $row->statusBadge())
+                ->addColumn('production_summary', function ($row) use ($canEdit) {
+                    $on = (int) $row->include_in_production_summary === 1;
+                    if (! $canEdit) {
+                        return $on ? 'Yes' : 'No';
+                    }
+
+                    return '<div class="form-check form-switch mb-0" title="Count this product in the Daily Dispatch production summary">'
+                        . '<input type="checkbox" class="form-check-input production-summary-toggle" data-id="' . $row->id . '"'
+                        . ($on ? ' checked' : '') . '>'
+                        . '</div>';
+                })
                 ->addColumn('action', function ($row) use ($canEdit, $canDelete) {
                     $edit_btn = '<a href="javascript:void(0)" class="dropdown-item edit-btn" data-id="' . $row->id . '">
                                     <i class="ti ti-edit text-warning"></i> Edit
@@ -68,7 +79,7 @@ class ProductController extends Controller
 
                     return $action_btn;
                 })
-                ->rawColumns(['checkbox', 'status', 'action'])
+                ->rawColumns(['checkbox', 'status', 'production_summary', 'action'])
                 ->make(true);
         }
 
@@ -86,6 +97,7 @@ class ProductController extends Controller
             'unit'     => 'required|in:' . implode(',', self::UNITS),
             'price'    => 'nullable|numeric|min:0',
             'status'   => 'required|in:0,1',
+            'include_in_production_summary' => 'nullable|in:0,1',
         ], [
             'name.required'     => 'Product name is required.',
             'name.unique'       => 'Product name already exists.',
@@ -105,6 +117,9 @@ class ProductController extends Controller
             'unit'     => $request->unit,
             'price'    => $request->price ?? 0,
             'status'   => $request->status,
+            'include_in_production_summary' => $request->exists('include_in_production_summary')
+                ? ($request->boolean('include_in_production_summary') ? 1 : 0)
+                : 1,
         ]);
 
         return response()->json(['success' => true, 'message' => 'Product created successfully.']);
@@ -129,6 +144,7 @@ class ProductController extends Controller
             'unit'     => 'required|in:' . implode(',', self::UNITS),
             'price'    => 'nullable|numeric|min:0',
             'status'   => 'required|in:0,1',
+            'include_in_production_summary' => 'nullable|in:0,1',
         ], [
             'name.required'     => 'Product name is required.',
             'name.unique'       => 'Product name already exists.',
@@ -148,14 +164,32 @@ class ProductController extends Controller
             'unit'     => $request->unit,
             'price'    => $request->price ?? 0,
             'status'   => $request->status,
+            'include_in_production_summary' => $request->exists('include_in_production_summary')
+                ? ($request->boolean('include_in_production_summary') ? 1 : 0)
+                : 1,
         ]);
 
         return response()->json(['success' => true, 'message' => 'Product updated successfully.']);
     }
 
-    /* ------------------------------------------------------------------ */
-    /*  DESTROY                                                             */
-    /* ------------------------------------------------------------------ */
+    public function toggleProductionSummary(Request $request, Product $product)
+    {
+        $request->validate([
+            'include_in_production_summary' => 'required|in:0,1',
+        ]);
+
+        $product->update([
+            'include_in_production_summary' => $request->boolean('include_in_production_summary') ? 1 : 0,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => $product->include_in_production_summary
+                ? 'This product is included in the production summary.'
+                : 'This product is left out of the production summary.',
+        ]);
+    }
+
     public function destroy(Product $product)
     {
         $product->delete();

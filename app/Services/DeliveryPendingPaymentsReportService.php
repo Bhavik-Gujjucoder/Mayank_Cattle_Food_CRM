@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\DispatchManagement;
+use App\Models\DispatchTrip;
 use App\Models\OrderManagement;
 use App\Support\SalesScope;
 use Illuminate\Support\Collection;
@@ -25,6 +26,10 @@ class DeliveryPendingPaymentsReportService
         $today = now()->startOfDay();
 
         $unpaidDispatches = SalesScope::scopeDispatches(DispatchManagement::query())
+            ->where(function ($query) {
+                $query->whereNull('dispatch_trip_id')
+                    ->orWhereHas('order', fn ($order) => $order->where('order_type', OrderManagement::TYPE_RETAIL));
+            })
             ->whereIn('status', DispatchManagement::pendingPaymentStatuses())
             ->whereHas('order', fn ($q) => $q->whereNull('deleted_at'))
             ->with([
@@ -44,8 +49,9 @@ class DeliveryPendingPaymentsReportService
             ->map(function ($dispatches) use ($today) {
                 return $this->buildPartyRow($dispatches, $today);
             })
-            ->filter()
-            ->values();
+            ->filter();
+
+        $rows = $this->mergePendingTrips($rows, $today)->values();
 
         if ($minDays !== null) {
             $rows = $rows
@@ -157,6 +163,147 @@ class DeliveryPendingPaymentsReportService
             ->values();
 
         return $names->isEmpty() ? '—' : $names->implode(', ');
+    }
+
+    /**
+     * A confirmed trip is one due. Its order lines are not billed again.
+     *
+     * @param  Collection<string, array<string, mixed>>  $rows
+     * @return Collection<string, array<string, mixed>>
+     */
+    protected function mergePendingTrips(Collection $rows, \Illuminate\Support\Carbon $today): Collection
+    {
+        $trips = DispatchTrip::query()
+            ->whereIn('status', DispatchManagement::pendingPaymentStatuses())
+            ->whereHas('dispatches', function ($query) {
+                SalesScope::scopeDispatches($query);
+                $query->whereHas('order', fn ($order) => $order->whereNull('deleted_at'));
+            })
+            ->with([
+                'lateFeeDispatch.order:id,unique_order_id',
+                'dispatches.orderItem:id,unit_price',
+                'dispatches.order:id,unique_order_id,brand_id,dealer_id,broker_id,payment_type,order_type,party_name',
+                'dispatches.order.brand:id,name',
+                'dispatches.order.broker:id,name',
+                'dispatches.order.dealer:id,city_id,user_id,firm_shop_name',
+                'dispatches.order.dealer.city:id,city_name',
+                'dispatches.order.dealer.user:id,name',
+            ])
+            ->get();
+
+        foreach ($trips as $trip) {
+            $order = $trip->dispatches->first(fn ($dispatch) => $dispatch->order !== null)?->order;
+            if ($order?->isRetail()) {
+                continue;
+            }
+            $item = $order ? $this->tripPendingItem($trip, $order, $today) : null;
+            if (! $order || ! $item) {
+                continue;
+            }
+
+            $key = $this->partyGroupKey($order);
+            $row = $rows->get($key) ?? $this->emptyPartyRow($order);
+            $row['pending_days_items'][] = $item;
+
+            $orderIds = collect($row['orders'])->pluck('order_id');
+            foreach ($trip->dispatches as $dispatch) {
+                $lineOrder = $dispatch->order;
+                if (! $lineOrder || $orderIds->contains((int) $lineOrder->id)) {
+                    continue;
+                }
+                $row['orders'][] = [
+                    'order_id' => (int) $lineOrder->id,
+                    'order_label' => $lineOrder->unique_order_id . ' · ' . $lineOrder->orderTypeLabel(),
+                    'broker_name' => trim((string) ($lineOrder->broker?->name ?? '')),
+                ];
+                $orderIds->push((int) $lineOrder->id);
+            }
+
+            $rows->put($key, $this->refreshPartyRow($row));
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function emptyPartyRow(OrderManagement $order): array
+    {
+        $dealer = $order->dealer;
+
+        return [
+            'brand_id' => (int) $order->brand_id,
+            'brand_name' => $order->brand?->name ?? '—',
+            'city_name' => $dealer?->city?->city_name ?? '—',
+            'dealer_name' => $order->partyLabel(),
+            'orders' => [],
+            'pending_days_items' => [],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    protected function tripPendingItem(DispatchTrip $trip, OrderManagement $order, \Illuminate\Support\Carbon $today): ?array
+    {
+        if (! $trip->dispatch_date) {
+            return null;
+        }
+
+        $summary = $this->receivableService->summarizeTrip($trip, $today);
+        if ($summary['balance_due'] <= 0) {
+            return null;
+        }
+
+        return [
+            'dispatch_id' => null,
+            'trip_id' => (int) $trip->id,
+            'order_id' => (int) $order->id,
+            'order_code' => $trip->label(),
+            'bill_to' => $trip->billToText(),
+            'days' => $summary['days_since_dispatch'],
+            'dispatch_date' => $trip->dispatch_date->format('d M Y'),
+            'overdue_days' => $summary['overdue_days'],
+            'base_amount' => $summary['base_amount'],
+            'accrued_late_fee' => $summary['accrued_late_fee'],
+            'late_fee_source' => $trip->late_fee_source,
+            'total_receivable' => $summary['total_receivable'],
+            'balance_due' => $summary['balance_due'],
+            'payment_type' => $this->receivableService->paymentTypeFor($order),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    protected function refreshPartyRow(array $row): array
+    {
+        $items = collect($row['pending_days_items'] ?? [])
+            ->sortByDesc('days')
+            ->values();
+        $orders = collect($row['orders'] ?? [])->values()->all();
+        $paymentType = (string) ($items->first()['payment_type'] ?? ($row['payment_type'] ?? 'cash'));
+        $maxDays = (int) ($items->first()['days'] ?? 0);
+
+        $row['orders'] = $orders;
+        $row['order_id'] = $orders[0]['order_id'] ?? ($row['order_id'] ?? null);
+        $row['order_label'] = collect($orders)->pluck('order_label')->implode("\n");
+        $row['broker_name'] = self::brokerLabel($orders);
+        $row['payment_type'] = $paymentType;
+        $row['pending_days_items'] = $items->all();
+        $row['pending_days_display'] = $items->pluck('days')->implode(' - ');
+        $row['pending_days_label'] = self::formatPendingDaysLabel($items->all());
+        $row['max_pending_days'] = $maxDays;
+        $row['days_emphasis_class'] = $this->daysEmphasisClass($maxDays, $paymentType);
+        $row['total_late_fee'] = round($items->sum('accrued_late_fee'), 2);
+        $row['total_late_fee_source'] = $this->receivableService->combineLateFeeSources(
+            $items->filter(fn (array $item) => (float) ($item['accrued_late_fee'] ?? 0) > 0)->pluck('late_fee_source')
+        );
+        $row['total_balance_due'] = round($items->sum('balance_due'), 2);
+
+        return $row;
     }
 
     /**

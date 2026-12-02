@@ -188,7 +188,19 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::match(['put', 'patch'], 'dispatch/{dispatch}/payment-status', [DispatchManagementController::class, 'updatePaymentStatus'])
         ->name('dispatch.updatePaymentStatus')->middleware('permission:edit-dispatch');
 
+    Route::get('dispatch/trips/{dispatchTrip}/lines', [DispatchManagementController::class, 'tripLines'])
+        ->name('dispatch.trips.lines');
+    Route::get('dispatch/{dispatch}/detail', [DispatchManagementController::class, 'rowDetail'])
+        ->name('dispatch.rowDetail');
     Route::resource('dispatch', DispatchManagementController::class)->except(['store', 'update', 'destroy']);
+    Route::post('dispatch/trips', [DispatchManagementController::class, 'storeTrip'])
+        ->name('dispatch.trips.store')->middleware('permission:add-dispatch');
+    Route::post('dispatch/trips/{dispatchTrip}/mark-paid', [DispatchManagementController::class, 'markTripPaid'])
+        ->name('dispatch.trips.mark-paid')->middleware('permission:edit-dispatch');
+    Route::get('dispatch/trips/{dispatchTrip}/payment-popup-data', [DispatchManagementController::class, 'tripPaymentPopupData'])
+        ->name('dispatch.trips.paymentPopupData')->middleware('permission:edit-dispatch');
+    Route::match(['put', 'patch'], 'dispatch/trips/{dispatchTrip}/payment-status', [DispatchManagementController::class, 'updateTripPayment'])
+        ->name('dispatch.trips.updatePaymentStatus')->middleware('permission:edit-dispatch');
     Route::post('dispatch', [DispatchManagementController::class, 'store'])
         ->name('dispatch.store')->middleware('permission:add-dispatch');
     Route::match(['put', 'patch'], 'dispatch/{dispatch}', [DispatchManagementController::class, 'update'])
@@ -219,6 +231,20 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->name('weekly-report.print');
     Route::post('weekly-report/{weeklyReport}/already-produced', [WeeklyReportController::class, 'updateAlreadyProduced'])
         ->name('weekly-report.alreadyProduced');
+    Route::post('weekly-report/{weeklyReport}/trips', [WeeklyReportController::class, 'storeTrip'])
+        ->name('weekly-report.trips.store');
+    Route::post('weekly-report/{weeklyReport}/trips/{dispatchTrip}/confirm', [WeeklyReportController::class, 'confirmTrip'])
+        ->name('weekly-report.trips.confirm');
+    Route::match(['put', 'patch'], 'weekly-report/{weeklyReport}/trips/{dispatchTrip}', [WeeklyReportController::class, 'updateTrip'])
+        ->name('weekly-report.trips.update');
+    Route::post('weekly-report/{weeklyReport}/trips/{dispatchTrip}/lines', [WeeklyReportController::class, 'addTripLines'])
+        ->name('weekly-report.trips.lines.store');
+    Route::match(['put', 'patch'], 'weekly-report/{weeklyReport}/trips/{dispatchTrip}/lines', [WeeklyReportController::class, 'saveTrip'])
+        ->name('weekly-report.trips.save');
+    Route::delete('weekly-report/{weeklyReport}/trips/{dispatchTrip}', [WeeklyReportController::class, 'destroyTrip'])
+        ->name('weekly-report.trips.destroy');
+    Route::post('weekly-report/{weeklyReport}/trips/{dispatchTrip}/mark-paid', [WeeklyReportController::class, 'markTripPaid'])
+        ->name('weekly-report.trips.mark-paid');
     Route::post('weekly-report/{weeklyReport}/items', [WeeklyReportController::class, 'storeItem'])
         ->name('weekly-report.items.store');
     Route::post('weekly-report/{weeklyReport}/retail-items', [WeeklyReportController::class, 'storeRetailItem'])
@@ -443,6 +469,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->name('product.store')->middleware('permission:add-product');
     Route::match(['put', 'patch'], 'product/{product}', [ProductController::class, 'update'])
         ->name('product.update')->middleware('permission:edit-product');
+    Route::patch('product/{product}/production-summary', [ProductController::class, 'toggleProductionSummary'])
+        ->name('product.productionSummary')->middleware('permission:edit-product');
     Route::delete('product/{product}', [ProductController::class, 'destroy'])
         ->name('product.destroy')->middleware('permission:delete-product');
     Route::post('/product/bulk-delete', [ProductController::class, 'bulkDelete'])

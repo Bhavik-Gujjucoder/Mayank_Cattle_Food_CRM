@@ -16,6 +16,7 @@
         <div class="col-12 col-sm-6 col-lg-4 col-xl">
             <div class="wr-footer-card h-100">
                 <label class="wr-footer-label">Total quantity (bags)</label>
+                <span class="wr-footer-hint">Soda only. A product counts when its production summary switch is on.</span>
                 <input type="text" class="form-control wr-footer-input footer-total" readonly
                     value="{{ number_format($totalBags, 2, '.', '') }}">
             </div>

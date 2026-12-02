@@ -83,11 +83,44 @@
     }
 
     .weekly-report-module .wr-add-panel .col-form-label {
+        display: block;
         font-size: 12px;
         font-weight: 500;
         color: #262A2A;
         margin-bottom: 0.15rem;
+        padding-top: 0;
         padding-bottom: 0;
+        line-height: 1.3;
+    }
+
+    .weekly-report-module .wr-orders-col .wr-open-order-picker {
+        width: 100%;
+        min-height: 32px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        white-space: nowrap;
+    }
+
+    .weekly-report-module .wr-orders-col .wr-trip-summary {
+        display: block;
+        margin-top: 0.25rem;
+        line-height: 1.35;
+    }
+
+    .weekly-report-module .wr-orders-col .wr-trip-lines {
+        width: 100%;
+        max-width: none;
+        margin-top: 0.35rem;
+    }
+
+    .weekly-report-module .wr-orders-col .wr-trip-lines > .border {
+        min-width: 0;
+    }
+
+    .weekly-report-module .wr-orders-col .wr-trip-lines .fw-medium,
+    .weekly-report-module .wr-orders-col .wr-trip-lines .small {
+        overflow-wrap: anywhere;
     }
 
     .weekly-report-module .wr-add-panel .form-control,
@@ -98,13 +131,15 @@
     }
 
     .weekly-report-module .wr-transport-field,
-    .weekly-report-module .wr-truck-field {
+    .weekly-report-module .wr-truck-field,
+    .weekly-report-module .wr-dealer-field {
         position: relative;
         max-width: 100%;
     }
 
     .weekly-report-module .wr-transport-field .select2-container,
-    .weekly-report-module .wr-truck-field .select2-container {
+    .weekly-report-module .wr-truck-field .select2-container,
+    .weekly-report-module .wr-dealer-field .select2-container {
         display: block !important;
         min-width: 0 !important;
         width: 100% !important;
@@ -113,7 +148,8 @@
     }
 
     .weekly-report-module .wr-transport-field .select2-container--default .select2-selection--single,
-    .weekly-report-module .wr-truck-field .select2-container--default .select2-selection--single {
+    .weekly-report-module .wr-truck-field .select2-container--default .select2-selection--single,
+    .weekly-report-module .wr-dealer-field .select2-container--default .select2-selection--single {
         height: 32px !important;
         min-height: 32px;
         box-sizing: border-box;
@@ -122,7 +158,8 @@
     }
 
     .weekly-report-module .wr-transport-field .select2-container--default .select2-selection--single .select2-selection__rendered,
-    .weekly-report-module .wr-truck-field .select2-container--default .select2-selection--single .select2-selection__rendered {
+    .weekly-report-module .wr-truck-field .select2-container--default .select2-selection--single .select2-selection__rendered,
+    .weekly-report-module .wr-dealer-field .select2-container--default .select2-selection--single .select2-selection__rendered {
         line-height: 30px !important;
         height: 30px !important;
         font-size: 12px;
@@ -131,7 +168,8 @@
     }
 
     .weekly-report-module .wr-transport-field .select2-container--default .select2-selection--single .select2-selection__arrow,
-    .weekly-report-module .wr-truck-field .select2-container--default .select2-selection--single .select2-selection__arrow {
+    .weekly-report-module .wr-truck-field .select2-container--default .select2-selection--single .select2-selection__arrow,
+    .weekly-report-module .wr-dealer-field .select2-container--default .select2-selection--single .select2-selection__arrow {
         height: 30px !important;
     }
 
@@ -284,9 +322,9 @@
     .weekly-report-module .weekly-report-items-table {
         margin-bottom: 0 !important;
         border: none !important;
-        min-width: 2060px;
         width: 100%;
-        table-layout: fixed;
+        min-width: 1280px;
+        table-layout: auto;
     }
 
     .weekly-report-module .weekly-report-items-table col.wr-col-order-no { width: 72px; }
@@ -756,6 +794,58 @@
         min-height: 38px;
     }
 
+    .weekly-report-module .wr-trip-header td {
+        background: #f4f7fb;
+        border-top: 2px solid #d7dee8;
+    }
+
+    .weekly-report-module .wr-trip-expand {
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .weekly-report-module .wr-trip-detail {
+        display: none;
+    }
+
+    .weekly-report-module .wr-trip-detail.is-open {
+        display: table-row;
+    }
+
+    .weekly-report-module .wr-detail-panel {
+        background: #f8fafc;
+        border: 1px solid #e4e7ec;
+        border-left: 3px solid #3554d1;
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin: 4px 0 8px;
+    }
+
+    .weekly-report-module .wr-detail-head {
+        font-weight: 600;
+        margin-bottom: 8px;
+    }
+
+    .weekly-report-module .wr-detail-table {
+        background: #fff;
+        margin-bottom: 0;
+    }
+
+    .weekly-report-module .wr-detail-table th {
+        background: #f4f6f8;
+        font-size: 12px;
+        white-space: nowrap;
+    }
+
+    .weekly-report-module .wr-trip-lines {
+        width: 100%;
+        max-width: 100%;
+    }
+
     @media print {
         .weekly-report-module .wr-filter-bar,
         .weekly-report-module .wr-header-toolbar,
@@ -766,8 +856,13 @@
         .weekly-report-module .wr-export-print-actions,
         .weekly-report-module .modal,
         .weekly-report-module form[id$="FilterForm"],
-        .weekly-report-module .wr-day-hint {
+        .weekly-report-module .wr-day-hint,
+        .weekly-report-module .wr-trip-expand {
             display: none !important;
+        }
+
+        .weekly-report-module .wr-trip-detail {
+            display: table-row !important;
         }
 
         .weekly-report-module .wr-table-wrap {

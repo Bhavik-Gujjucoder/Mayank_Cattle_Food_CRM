@@ -76,6 +76,15 @@
             );
         });
 
+        $('.trip-late-fee-dispatch').each(function () {
+            var $select = $(this);
+            window.loadLateFeeDispatches(
+                $select,
+                $select.data('order-id'),
+                $select.attr('data-selected')
+            );
+        });
+
         $(document).on('input change', '.item-qty, .item-less-freight, .item-late-fee, .item-late-fee-dispatch', function () {
             refreshDailyRowFinal($(this).closest('tr'));
         });

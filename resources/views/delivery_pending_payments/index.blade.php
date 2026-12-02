@@ -167,6 +167,7 @@
                         <hr class="my-3">
 
                         <input type="hidden" id="dpp_dispatch_id" value="">
+                        <input type="hidden" id="dpp_trip_id" value="">
 
                         <div class="row">
                             @include('dispatch_management.partials.status-field', [
@@ -263,13 +264,15 @@ $(document).ready(function () {
         if (s !== '2') $('#dpp_partial_paid_amount').val('');
     }
 
-    $(document).on('click', '.dpp-day-pill[data-dispatch-id], .dpp-day-chip[data-dispatch-id]', function (e) {
+    $(document).on('click', '.dpp-day-pill[data-dispatch-id], .dpp-day-chip[data-dispatch-id], .dpp-day-pill[data-trip-id], .dpp-day-chip[data-trip-id]', function (e) {
         e.preventDefault();
         var dispatchId = $(this).data('dispatch-id');
-        if (!dispatchId) return;
+        var tripId = $(this).data('trip-id');
+        if (!dispatchId && !tripId) return;
 
         dppClearError();
-        $('#dpp_dispatch_id').val(dispatchId);
+        $('#dpp_dispatch_id').val(dispatchId || '');
+        $('#dpp_trip_id').val(tripId || '');
 
         $('#dpp_order_label, #dpp_dealer_name, #dpp_brand_name, #dpp_product_name, #dpp_no_of_bags, #dpp_dispatch_date, #dpp_truck_number')
             .val('Loading…');
@@ -278,7 +281,10 @@ $(document).ready(function () {
 
         dppModal && dppModal.show();
 
-        $.get("{{ route('dispatch.paymentPopupData', ':id') }}".replace(':id', dispatchId))
+        var popupUrl = tripId
+            ? "{{ route('dispatch.trips.paymentPopupData', ':id') }}".replace(':id', tripId)
+            : "{{ route('dispatch.paymentPopupData', ':id') }}".replace(':id', dispatchId);
+        $.get(popupUrl)
             .done(function (res) {
                 if (!res || !res.success) {
                     dppShowError('Failed to load dispatch details.');
@@ -314,7 +320,8 @@ $(document).ready(function () {
 
         dppClearError();
         var dispatchId = $('#dpp_dispatch_id').val();
-        if (!dispatchId) return;
+        var tripId = $('#dpp_trip_id').val();
+        if (!dispatchId && !tripId) return;
 
         var status = $('#dppDispatchPaymentForm input[name="status"]:checked').val();
         var partial = $('#dpp_partial_paid_amount').val();
@@ -328,7 +335,9 @@ $(document).ready(function () {
         $btn.prop('disabled', true);
 
         $.ajax({
-            url: "{{ route('dispatch.updatePaymentStatus', ':id') }}".replace(':id', dispatchId),
+            url: tripId
+                ? "{{ route('dispatch.trips.updatePaymentStatus', ':id') }}".replace(':id', tripId)
+                : "{{ route('dispatch.updatePaymentStatus', ':id') }}".replace(':id', dispatchId),
             method: 'PATCH',
             data: {
                 _token: "{{ csrf_token() }}",

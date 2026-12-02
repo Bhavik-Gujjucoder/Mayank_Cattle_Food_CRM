@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\DispatchManagement;
+use App\Models\DispatchTrip;
 use App\Models\OrderItem;
 use App\Models\OrderManagement;
 use App\Models\WeeklyReport;
@@ -172,7 +173,8 @@ class WeeklyReportService
     public function reportRelations(): array
     {
         return [
-            'items.product:id,name,unit',
+            'items.trip.dispatches:id,dispatch_trip_id,order_item_id,no_of_bags,status',
+            'items.product:id,name,unit,include_in_production_summary',
             'items.orderItem:id,unit_price',
             'items.order:id,unique_order_id,dealer_id,order_type,party_name,payment_type',
             'items.order.dealer:id,user_id,firm_shop_name,city_id',
@@ -276,11 +278,72 @@ class WeeklyReportService
             ->exists();
     }
 
+    public function tripLinkedToDailyDispatch(DispatchTrip $trip): bool
+    {
+        if ($trip->weekly_report_id) {
+            return true;
+        }
+
+        if ($trip->weeklyItems()->exists()) {
+            return true;
+        }
+
+        return $trip->dispatches()->whereNotNull('weekly_report_item_id')->exists();
+    }
+
+    /**
+     * Remove every confirmed row of a Daily Dispatch trip and open those orders again as pending.
+     */
+    public function reopenConfirmedTrip(DispatchTrip $trip): void
+    {
+        $dispatches = $trip->dispatches()->get();
+        $reportId = $trip->weekly_report_id
+            ?: $trip->weeklyItems()->value('weekly_report_id');
+
+        if (! $reportId) {
+            $sourceIds = $dispatches->pluck('weekly_report_item_id')->filter()->all();
+            $reportId = $sourceIds === []
+                ? null
+                : WeeklyReportItem::withTrashed()->whereIn('id', $sourceIds)->value('weekly_report_id');
+        }
+
+        foreach ($dispatches as $dispatch) {
+            if ($dispatch->weekly_report_item_id) {
+                $this->recreatePendingFromDeletedDispatch($dispatch, true);
+            } elseif ($reportId) {
+                $this->createPendingFromDispatch($trip, $dispatch, (int) $reportId);
+            }
+            $dispatch->delete();
+        }
+    }
+
+    private function createPendingFromDispatch(DispatchTrip $trip, DispatchManagement $dispatch, int $reportId): void
+    {
+        $maxSort = (int) WeeklyReportItem::query()->where('weekly_report_id', $reportId)->max('sort_order');
+
+        WeeklyReportItem::create([
+            'weekly_report_id' => $reportId,
+            'sort_order' => $maxSort + 1,
+            'order_id' => $dispatch->order_id,
+            'order_item_id' => $dispatch->order_item_id,
+            'product_id' => $dispatch->product_id,
+            'quantity' => (int) $dispatch->no_of_bags,
+            'less_freight_per_qty' => null,
+            'dispatch_trip_id' => $trip->id,
+            'transport_id' => $dispatch->transport_id,
+            'truck_number' => $dispatch->truck_number,
+            'driver_contact' => $dispatch->driver_contact,
+            'note' => null,
+            'status' => WeeklyReportItem::STATUS_PENDING,
+            'dispatch_id' => null,
+        ]);
+    }
+
     /**
      * Soft-delete the confirmed Daily Dispatch row that created this dispatch,
      * then insert the same row again as pending (no new dispatch).
      */
-    public function recreatePendingFromDeletedDispatch(DispatchManagement $dispatch): void
+    public function recreatePendingFromDeletedDispatch(DispatchManagement $dispatch, bool $keepTrip = true): void
     {
         if (! $dispatch->weekly_report_item_id) {
             return;
@@ -304,6 +367,7 @@ class WeeklyReportService
             'product_id'       => $source->product_id,
             'quantity'         => $source->quantity,
             'less_freight_per_qty' => $dispatch->less_freight_per_qty,
+            'dispatch_trip_id' => $keepTrip ? $source->dispatch_trip_id : null,
             'transport_id'     => $source->transport_id,
             'truck_number'     => $source->truck_number,
             'driver_contact'   => $source->driver_contact,
@@ -319,6 +383,32 @@ class WeeklyReportService
 
     public function syncLessFreightFromDispatch(DispatchManagement $dispatch): void
     {
+        if ($dispatch->dispatch_trip_id) {
+            $siblings = DispatchManagement::query()
+                ->where('dispatch_trip_id', $dispatch->dispatch_trip_id)
+                ->count();
+            if ($siblings <= 1) {
+                DispatchTrip::query()->whereKey($dispatch->dispatch_trip_id)->update([
+                    'dispatch_date' => $dispatch->dispatch_date,
+                    'transport_id' => $dispatch->transport_id,
+                    'truck_number' => $dispatch->truck_number,
+                    'driver_contact' => $dispatch->driver_contact,
+                    'less_freight_per_qty' => $dispatch->less_freight_per_qty,
+                    'accrued_late_fee' => $dispatch->accrued_late_fee,
+                    'late_fee_dispatch_id' => $dispatch->late_fee_dispatch_id,
+                    'late_fee_source' => $dispatch->late_fee_source,
+                    'status' => $dispatch->status,
+                    'partial_paid_amount' => $dispatch->partial_paid_amount,
+                ]);
+
+                return;
+            }
+
+            $this->syncTripFromDispatch($dispatch);
+
+            return;
+        }
+
         if (! $dispatch->weekly_report_item_id) {
             return;
         }
@@ -581,9 +671,13 @@ class WeeklyReportService
         if ($isRetail) {
             $lessFreight = null;
         } elseif (array_key_exists('less_freight_per_qty', $data)) {
+            $freightCeiling = (float) $orderItem->unit_price;
+            if ($item->dispatch_trip_id) {
+                $freightCeiling = $this->minimumTripUnitPrice((int) $item->dispatch_trip_id, $freightCeiling);
+            }
             $freightMessage = \App\Support\LessFreight::validationMessage(
                 $data['less_freight_per_qty'],
-                (float) $orderItem->unit_price
+                $freightCeiling
             );
             if ($freightMessage) {
                 throw ValidationException::withMessages([
@@ -634,6 +728,12 @@ class WeeklyReportService
             }
         }
 
+        if ($item->dispatch_trip_id) {
+            $lessFreight = null;
+            $lateFee = 0.0;
+            $lateFeeDispatchId = null;
+        }
+
         $item->update([
             'quantity'       => $qty,
             'less_freight_per_qty' => $lessFreight,
@@ -646,7 +746,12 @@ class WeeklyReportService
             'sort_order'     => isset($data['sort_order']) ? (int) $data['sort_order'] : $item->sort_order,
         ]);
 
-        return $item->refresh();
+        $item->refresh();
+        if ($item->dispatch_trip_id && ! $isRetail && empty($data['skip_trip_sync'])) {
+            $this->syncSharedTripFields($item);
+        }
+
+        return $item;
     }
 
     /**
@@ -671,7 +776,18 @@ class WeeklyReportService
             ]);
         }
 
+        $tripId = $item->dispatch_trip_id;
         $item->delete();
+
+        if (! $tripId) {
+            return;
+        }
+
+        $hasItems = WeeklyReportItem::query()->where('dispatch_trip_id', $tripId)->exists();
+        $hasDispatches = DispatchManagement::query()->where('dispatch_trip_id', $tripId)->exists();
+        if (! $hasItems && ! $hasDispatches) {
+            DispatchTrip::query()->whereKey($tripId)->delete();
+        }
     }
 
     public function deleteReport(WeeklyReport $report): void
@@ -770,6 +886,27 @@ class WeeklyReportService
         }
 
         return DB::transaction(function () use ($item, $status, $partial, $lateFee, $lateFeeDispatchId) {
+            if (! $item->dispatch_trip_id) {
+                $order = $item->order;
+                $trip = DispatchTrip::create([
+                    'dealer_id' => $order?->dealer_id,
+                    'dispatch_date' => $item->report->report_date->toDateString(),
+                    'weekly_report_id' => $item->weekly_report_id,
+                    'transport_id' => $item->transport_id,
+                    'truck_number' => $item->truck_number,
+                    'driver_contact' => $item->driver_contact,
+                    'less_freight_per_qty' => $item->less_freight_per_qty,
+                    'accrued_late_fee' => $lateFee,
+                    'late_fee_dispatch_id' => $lateFeeDispatchId,
+                    'late_fee_source' => $lateFee > 0
+                        ? PaymentReceivableService::LATE_FEE_SOURCE_MANUAL
+                        : null,
+                    'status' => $status,
+                    'partial_paid_amount' => $partial,
+                ]);
+                $item->dispatch_trip_id = $trip->id;
+            }
+
             $dispatch = DispatchManagement::create([
                 'order_id'            => $item->order_id,
                 'order_item_id'       => $item->order_item_id,
@@ -791,11 +928,13 @@ class WeeklyReportService
                     $lateFee
                 ),
                 'weekly_report_item_id' => $item->id,
+                'dispatch_trip_id'      => $item->dispatch_trip_id,
             ]);
 
             $item->update([
-                'status'      => WeeklyReportItem::STATUS_CONFIRMED,
-                'dispatch_id' => $dispatch->id,
+                'status'           => WeeklyReportItem::STATUS_CONFIRMED,
+                'dispatch_id'      => $dispatch->id,
+                'dispatch_trip_id' => $item->dispatch_trip_id,
             ]);
 
             $order = OrderManagement::with(['items.dispatches'])->find($item->order_id);
@@ -973,6 +1112,7 @@ class WeeklyReportService
                     'product_name'   => $item->product?->name ?? '—',
                     'product_unit'   => $item->product?->unit,
                     'unit_price'     => (string) $item->unit_price,
+                    'order_date'     => $orderDate,
                     'pending_qty'    => $available,
                     'dealer_name'    => $party,
                     'party_name'     => $party,
@@ -989,5 +1129,724 @@ class WeeklyReportService
             ->filter(fn (array $row) => $row['pending_qty'] > 0)
             ->values()
             ->all();
+    }
+
+    /**
+     * Plan one soda truck on a Daily Dispatch day. Each line keeps its own order and quantity.
+     * Less freight and the late fee belong to the trip.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function addSodaTrip(WeeklyReport $report, array $data): DispatchTrip
+    {
+        $prepared = $this->prepareSodaTripLines($data);
+
+        return DB::transaction(function () use ($report, $data, $prepared) {
+            $trip = $this->makeSodaTrip($data, $prepared, $report->report_date->toDateString(), $report->id);
+            $maxSort = (int) $report->items()->max('sort_order');
+
+            foreach ($prepared['lines'] as $index => $line) {
+                /** @var OrderItem $orderItem */
+                $orderItem = $line['item'];
+                $report->items()->create([
+                    'sort_order'           => $maxSort + $index + 1,
+                    'dispatch_trip_id'     => $trip->id,
+                    'order_id'             => $orderItem->order_id,
+                    'order_item_id'        => $orderItem->id,
+                    'product_id'           => $orderItem->product_id,
+                    'quantity'             => $line['quantity'],
+                    'less_freight_per_qty' => null,
+                    'accrued_late_fee'     => 0,
+                    'late_fee_dispatch_id' => null,
+                    'transport_id'         => $data['transport_id'] ?? null,
+                    'truck_number'         => $data['truck_number'] ?? null,
+                    'driver_contact'       => $data['driver_contact'] ?? null,
+                    'note'                 => $data['note'] ?? null,
+                    'status'               => WeeklyReportItem::STATUS_PENDING,
+                ]);
+            }
+
+            return $trip->refresh();
+        });
+    }
+
+    /**
+     * Add open soda orders to a trip that still has a pending line.
+     *
+     * @param  list<array<string, mixed>>  $lines
+     */
+    public function addTripLines(DispatchTrip $trip, array $lines): void
+    {
+        if ($trip->weeklyItems()->where('status', WeeklyReportItem::STATUS_PENDING)->doesntExist()) {
+            throw ValidationException::withMessages([
+                'trip' => 'Orders can be added only before the trip is confirmed.',
+            ]);
+        }
+
+        $existingIds = $trip->weeklyItems()->pluck('order_item_id')->map(fn ($id) => (int) $id);
+        foreach ($lines as $index => $line) {
+            if ($existingIds->contains((int) ($line['order_item_id'] ?? 0))) {
+                throw ValidationException::withMessages([
+                    'lines.'.$index.'.order_item_id' => 'That order is already on this trip.',
+                ]);
+            }
+        }
+
+        $prepared = $this->prepareSodaTripLines([
+            'dealer_id' => $trip->dealer_id,
+            'lines' => $lines,
+            'less_freight_per_qty' => $trip->less_freight_per_qty,
+        ]);
+        $report = $trip->report;
+        if (! $report) {
+            throw ValidationException::withMessages([
+                'trip' => 'This trip is not on a Daily Dispatch day.',
+            ]);
+        }
+
+        $lead = $trip->weeklyItems()->orderBy('id')->first();
+
+        DB::transaction(function () use ($report, $trip, $prepared, $lead) {
+            $maxSort = (int) $report->items()->max('sort_order');
+
+            foreach ($prepared['lines'] as $index => $line) {
+                /** @var OrderItem $orderItem */
+                $orderItem = $line['item'];
+                $report->items()->create([
+                    'sort_order' => $maxSort + $index + 1,
+                    'dispatch_trip_id' => $trip->id,
+                    'order_id' => $orderItem->order_id,
+                    'order_item_id' => $orderItem->id,
+                    'product_id' => $orderItem->product_id,
+                    'quantity' => $line['quantity'],
+                    'less_freight_per_qty' => null,
+                    'accrued_late_fee' => 0,
+                    'late_fee_dispatch_id' => null,
+                    'transport_id' => $lead?->transport_id,
+                    'truck_number' => $lead?->truck_number,
+                    'driver_contact' => $lead?->driver_contact,
+                    'note' => null,
+                    'status' => WeeklyReportItem::STATUS_PENDING,
+                ]);
+            }
+        });
+    }
+
+    /**
+     * Save a soda truck straight to Dispatch. Payment stays on each line.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function dispatchSodaTrip(array $data): DispatchTrip
+    {
+        $prepared = $this->prepareSodaTripLines($data);
+        $markPaid = (bool) ($data['mark_paid'] ?? false);
+
+        $status = $markPaid
+            ? DispatchManagement::STATUS_PAID
+            : (int) ($data['status'] ?? DispatchManagement::STATUS_UNPAID);
+        $partial = $status === DispatchManagement::STATUS_PARTIAL
+            ? ($data['partial_paid_amount'] ?? null)
+            : null;
+        $this->assertTripPartial($prepared, $partial, $status);
+
+        return DB::transaction(function () use ($data, $prepared, $status, $partial) {
+            $trip = $this->makeSodaTrip($data, $prepared, (string) $data['dispatch_date'], null);
+            $trip->update([
+                'status' => $status,
+                'partial_paid_amount' => $partial,
+                'late_fee_source' => $prepared['late_fee'] > 0
+                    ? PaymentReceivableService::LATE_FEE_SOURCE_MANUAL
+                    : null,
+            ]);
+            $syncedOrders = [];
+
+            foreach ($prepared['lines'] as $line) {
+                /** @var OrderItem $orderItem */
+                $orderItem = $line['item'];
+
+                DispatchManagement::create([
+                    'dispatch_trip_id'      => $trip->id,
+                    'order_id'              => $orderItem->order_id,
+                    'order_item_id'         => $orderItem->id,
+                    'product_id'            => $orderItem->product_id,
+                    'no_of_bags'            => (int) $line['quantity'],
+                    'less_freight_per_qty'  => null,
+                    'dispatch_date'         => $trip->dispatch_date->toDateString(),
+                    'transport_id'          => $data['transport_id'] ?? null,
+                    'truck_number'          => $data['truck_number'] ?? null,
+                    'driver_contact'        => $data['driver_contact'] ?? null,
+                    'status'                => $status,
+                    'partial_paid_amount'   => null,
+                    'accrued_late_fee'      => 0,
+                    'late_fee_dispatch_id'  => null,
+                    'late_fee_source'       => null,
+                ]);
+
+                $syncedOrders[(int) $orderItem->order_id] = true;
+            }
+
+            foreach (array_keys($syncedOrders) as $orderId) {
+                $order = OrderManagement::with(['items.dispatches'])->find($orderId);
+                $order?->syncPaymentStatusFromDispatches();
+            }
+
+            return $trip->refresh();
+        });
+    }
+
+    /**
+     * Confirm every pending line. Payment, freight, and the late fee stay on the trip.
+     *
+     * @param  array{status?: int|string, partial_paid_amount?: mixed}  $payment
+     */
+    public function confirmTrip(DispatchTrip $trip, array $payment, bool $markPaid = false): void
+    {
+        $pending = $trip->weeklyItems()
+            ->where('status', WeeklyReportItem::STATUS_PENDING)
+            ->orderBy('id')
+            ->get();
+
+        if ($pending->isEmpty()) {
+            throw ValidationException::withMessages([
+                'trip' => 'This trip has no pending orders to confirm.',
+            ]);
+        }
+
+        $status = $markPaid
+            ? DispatchManagement::STATUS_PAID
+            : (int) ($payment['status'] ?? DispatchManagement::STATUS_UNPAID);
+        $partial = $status === DispatchManagement::STATUS_PARTIAL
+            ? ($payment['partial_paid_amount'] ?? null)
+            : null;
+
+        $summary = $this->receivableService->summarizeTrip($trip->load('weeklyItems.orderItem'));
+        if ($status === DispatchManagement::STATUS_PARTIAL) {
+            if ($partial === null || $partial === '') {
+                throw ValidationException::withMessages([
+                    'partial_paid_amount' => 'Please enter the paid amount.',
+                ]);
+            }
+            if ((float) $partial > $summary['total_receivable']) {
+                throw ValidationException::withMessages([
+                    'partial_paid_amount' => 'Paid amount cannot exceed total receivable of '
+                        .PaymentReceivableService::formatMoney($summary['total_receivable']).'.',
+                ]);
+            }
+        }
+
+        DB::transaction(function () use ($trip, $pending, $status, $partial) {
+            $trip->update([
+                'status' => $status,
+                'partial_paid_amount' => $partial,
+                'late_fee_source' => (float) $trip->accrued_late_fee > 0
+                    ? PaymentReceivableService::LATE_FEE_SOURCE_MANUAL
+                    : null,
+            ]);
+
+            foreach ($pending as $item) {
+                $item->update([
+                    'less_freight_per_qty' => null,
+                    'accrued_late_fee' => 0,
+                    'late_fee_dispatch_id' => null,
+                ]);
+                $dispatch = $this->confirmItem($item->refresh(), [
+                    'status' => $status,
+                    'partial_paid_amount' => null,
+                ]);
+                $dispatch->updateQuietly([
+                    'less_freight_per_qty' => null,
+                    'accrued_late_fee' => 0,
+                    'late_fee_dispatch_id' => null,
+                    'late_fee_source' => null,
+                    'partial_paid_amount' => null,
+                ]);
+            }
+        });
+    }
+
+    public function markTripPaid(DispatchTrip $trip): int
+    {
+        $dispatches = $trip->dispatches()->get();
+
+        if ($dispatches->isEmpty()) {
+            throw ValidationException::withMessages([
+                'trip' => 'Confirm the trip before marking it paid.',
+            ]);
+        }
+
+        DB::transaction(function () use ($trip, $dispatches) {
+            $orderIds = [];
+            foreach ($dispatches as $dispatch) {
+                SalesScope::authorizeDispatchAccess($dispatch);
+                $dispatch->update([
+                    'status' => DispatchManagement::STATUS_PAID,
+                    'partial_paid_amount' => null,
+                    'less_freight_per_qty' => null,
+                    'accrued_late_fee' => 0,
+                    'late_fee_dispatch_id' => null,
+                ]);
+                $orderIds[(int) $dispatch->order_id] = true;
+            }
+
+            $trip->update([
+                'status' => DispatchManagement::STATUS_PAID,
+                'partial_paid_amount' => null,
+            ]);
+
+            foreach (array_keys($orderIds) as $orderId) {
+                $order = OrderManagement::with(['items.dispatches.trip'])->find($orderId);
+                $order?->syncPaymentStatusFromDispatches();
+            }
+        });
+
+        return $dispatches->count();
+    }
+
+    /**
+     * @param  array{status: int|string, partial_paid_amount?: mixed}  $payment
+     */
+    public function updateTripPayment(DispatchTrip $trip, array $payment): void
+    {
+        $dispatches = $trip->dispatches()->get();
+        if ($dispatches->isEmpty()) {
+            throw ValidationException::withMessages([
+                'trip' => 'Confirm the trip before updating its payment.',
+            ]);
+        }
+
+        foreach ($dispatches as $dispatch) {
+            SalesScope::authorizeDispatchAccess($dispatch);
+        }
+
+        $status = (int) $payment['status'];
+        $partial = $status === DispatchManagement::STATUS_PARTIAL
+            ? ($payment['partial_paid_amount'] ?? null)
+            : null;
+        $summary = $this->receivableService->summarizeTrip($trip);
+        if ($status === DispatchManagement::STATUS_PARTIAL) {
+            if ($partial === null || $partial === '') {
+                throw ValidationException::withMessages([
+                    'partial_paid_amount' => 'Please enter the paid amount.',
+                ]);
+            }
+            if ((float) $partial > $summary['total_receivable']) {
+                throw ValidationException::withMessages([
+                    'partial_paid_amount' => 'Paid amount cannot exceed total receivable of '
+                        .PaymentReceivableService::formatMoney($summary['total_receivable']).'.',
+                ]);
+            }
+        }
+
+        DB::transaction(function () use ($trip, $dispatches, $status, $partial) {
+            $trip->update([
+                'status' => $status,
+                'partial_paid_amount' => $partial,
+            ]);
+
+            $orderIds = [];
+            foreach ($dispatches as $dispatch) {
+                $dispatch->update([
+                    'status' => $status,
+                    'partial_paid_amount' => null,
+                    'less_freight_per_qty' => null,
+                    'accrued_late_fee' => 0,
+                    'late_fee_dispatch_id' => null,
+                ]);
+                $orderIds[(int) $dispatch->order_id] = true;
+            }
+
+            foreach (array_keys($orderIds) as $orderId) {
+                $order = OrderManagement::with(['items.dispatches.trip'])->find($orderId);
+                $order?->syncPaymentStatusFromDispatches();
+            }
+        });
+    }
+
+    /**
+     * Save every pending order on the trip, then the trip freight and late fee.
+     *
+     * @param  list<array<string, mixed>>  $lines
+     * @param  array<string, mixed>  $charges
+     */
+    public function saveTrip(DispatchTrip $trip, array $lines, array $charges): void
+    {
+        DB::transaction(function () use ($trip, $lines, $charges) {
+            foreach ($lines as $line) {
+                $item = WeeklyReportItem::query()
+                    ->where('dispatch_trip_id', $trip->id)
+                    ->whereKey($line['id'] ?? 0)
+                    ->first();
+
+                if (! $item || $item->isLocked()) {
+                    continue;
+                }
+
+                $this->updateItem($item, $line + ['skip_trip_sync' => true]);
+            }
+
+            if ($trip->weeklyItems()->where('status', WeeklyReportItem::STATUS_PENDING)->exists()) {
+                $this->updateTripCharges($trip->refresh(), $charges);
+            }
+        });
+    }
+
+    public function deleteTrip(DispatchTrip $trip): void
+    {
+        $items = $trip->weeklyItems()
+            ->where('status', WeeklyReportItem::STATUS_PENDING)
+            ->orderByDesc('id')
+            ->get();
+
+        if ($items->isEmpty()) {
+            throw ValidationException::withMessages([
+                'trip' => 'This trip has no pending orders to remove.',
+            ]);
+        }
+
+        DB::transaction(function () use ($items) {
+            foreach ($items as $item) {
+                $this->deleteItem($item);
+            }
+        });
+    }
+
+    public function updateTripCharges(DispatchTrip $trip, array $data): DispatchTrip
+    {
+        if ($trip->dispatches()->exists() && $trip->weeklyItems()->where('status', WeeklyReportItem::STATUS_PENDING)->doesntExist()) {
+            throw ValidationException::withMessages([
+                'trip' => 'Confirmed trip charges are kept on the trip payment.',
+            ]);
+        }
+
+        $prices = $trip->weeklyItems()->with('orderItem:id,unit_price')->get()
+            ->map(fn (WeeklyReportItem $row) => (float) ($row->orderItem?->unit_price ?? 0))
+            ->filter(fn (float $price) => $price > 0);
+        $ceiling = $prices->isEmpty() ? 0.0 : (float) $prices->min();
+        $freightMessage = \App\Support\LessFreight::validationMessage($data['less_freight_per_qty'] ?? null, $ceiling);
+        if ($freightMessage) {
+            throw ValidationException::withMessages([
+                'less_freight_per_qty' => $freightMessage,
+            ]);
+        }
+
+        $lateFee = $this->receivableService->resolveManualLateFee(
+            array_key_exists('accrued_late_fee', $data) ? ($data['accrued_late_fee'] ?? '') : (float) $trip->accrued_late_fee,
+            (float) $trip->accrued_late_fee
+        );
+        $lateFeeError = $this->receivableService->lateFeeDispatchError(
+            $data['late_fee_dispatch_id'] ?? $trip->late_fee_dispatch_id,
+            (int) $trip->dealer_id,
+            $lateFee
+        );
+        if ($lateFeeError) {
+            throw ValidationException::withMessages([
+                'late_fee_dispatch_id' => $lateFeeError,
+            ]);
+        }
+
+        $tripFields = [
+            'less_freight_per_qty' => \App\Support\LessFreight::normalize($data['less_freight_per_qty'] ?? null),
+            'accrued_late_fee' => $lateFee,
+            'late_fee_dispatch_id' => $lateFee > 0 && ! empty($data['late_fee_dispatch_id'] ?? $trip->late_fee_dispatch_id)
+                ? (int) ($data['late_fee_dispatch_id'] ?? $trip->late_fee_dispatch_id)
+                : null,
+            'late_fee_source' => $lateFee > 0 ? PaymentReceivableService::LATE_FEE_SOURCE_MANUAL : null,
+        ];
+        if (array_key_exists('transport_id', $data)) {
+            $tripFields['transport_id'] = $data['transport_id'] ?: null;
+        }
+        if (array_key_exists('truck_number', $data)) {
+            $tripFields['truck_number'] = $data['truck_number'] ?: null;
+        }
+        if (array_key_exists('driver_contact', $data)) {
+            $tripFields['driver_contact'] = $data['driver_contact'] ?: null;
+        }
+        foreach (['bill_to_name', 'bill_to_city', 'bill_to_address'] as $billToField) {
+            if (array_key_exists($billToField, $data)) {
+                $tripFields[$billToField] = self::blankToNull($data[$billToField] ?? null);
+            }
+        }
+        $trip->update($tripFields);
+        if (array_key_exists('transport_id', $tripFields) || array_key_exists('truck_number', $tripFields) || array_key_exists('driver_contact', $tripFields)) {
+            $shared = array_intersect_key($tripFields, array_flip(['transport_id', 'truck_number', 'driver_contact']));
+            WeeklyReportItem::query()->where('dispatch_trip_id', $trip->id)->update($shared);
+            DispatchManagement::query()->where('dispatch_trip_id', $trip->id)->update($shared);
+        }
+
+        WeeklyReportItem::query()->where('dispatch_trip_id', $trip->id)->update([
+            'less_freight_per_qty' => null,
+            'accrued_late_fee' => 0,
+            'late_fee_dispatch_id' => null,
+        ]);
+
+        return $trip->refresh();
+    }
+
+    public function tripFreightError(int $tripId, mixed $rate): ?string
+    {
+        return \App\Support\LessFreight::validationMessage(
+            $rate,
+            $this->minimumTripUnitPrice($tripId, 0)
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array{dealer_id: int, freight: ?string, late_fee: float, late_fee_dispatch_id: ?int, lines: Collection<int, array{item: OrderItem, quantity: int, status?: int, partial_paid_amount?: mixed}>}
+     */
+    private function prepareSodaTripLines(array $data): array
+    {
+        $rawLines = collect($data['lines'] ?? [])
+            ->filter(fn ($line) => is_array($line))
+            ->values();
+
+        if ($rawLines->isEmpty()) {
+            throw ValidationException::withMessages([
+                'lines' => 'Select at least one order and enter a quantity.',
+            ]);
+        }
+
+        $ids = $rawLines->map(fn (array $line) => (int) ($line['order_item_id'] ?? 0));
+        if ($ids->contains(0) || $ids->unique()->count() !== $ids->count()) {
+            throw ValidationException::withMessages([
+                'lines' => 'Each order can be selected only once.',
+            ]);
+        }
+
+        $orderItems = OrderItem::with(['product', 'order', 'dispatches'])
+            ->whereIn('id', $ids->all())
+            ->get()
+            ->keyBy('id');
+
+        $dealerId = null;
+        $minPrice = null;
+        $lines = collect();
+
+        foreach ($rawLines as $index => $line) {
+            $orderItem = $orderItems->get((int) $line['order_item_id']);
+            if (! $orderItem || ! $orderItem->order || $orderItem->order->isRetail()) {
+                throw ValidationException::withMessages([
+                    'lines.'.$index.'.order_item_id' => 'Select an open soda order.',
+                ]);
+            }
+
+            SalesScope::authorizeOrderAccess($orderItem->order);
+            $lineDealerId = (int) $orderItem->order->dealer_id;
+            $dealerId ??= $lineDealerId;
+
+            if ($dealerId !== $lineDealerId) {
+                throw ValidationException::withMessages([
+                    'lines' => 'All orders on a trip must belong to the same dealer.',
+                ]);
+            }
+
+            if (! empty($data['dealer_id']) && (int) $data['dealer_id'] !== $lineDealerId) {
+                throw ValidationException::withMessages([
+                    'dealer_id' => 'The selected orders do not belong to this dealer.',
+                ]);
+            }
+
+            $quantity = (int) ($line['quantity'] ?? 0);
+            $available = $this->availableWeeklyQty($orderItem);
+            if ($quantity < 1) {
+                throw ValidationException::withMessages([
+                    'lines.'.$index.'.quantity' => ProductUnit::minMessage(),
+                ]);
+            }
+            if ($quantity > $available) {
+                throw ValidationException::withMessages([
+                    'lines.'.$index.'.quantity' => 'The quantity cannot exceed the remaining quantity ('.$available.').',
+                ]);
+            }
+
+            $price = (float) $orderItem->unit_price;
+            $minPrice = $minPrice === null ? $price : min($minPrice, $price);
+            $lines->push([
+                'item' => $orderItem,
+                'quantity' => $quantity,
+                'status' => isset($line['status']) ? (int) $line['status'] : null,
+                'partial_paid_amount' => $line['partial_paid_amount'] ?? null,
+            ]);
+        }
+
+        $freightMessage = \App\Support\LessFreight::validationMessage(
+            $data['less_freight_per_qty'] ?? null,
+            (float) $minPrice
+        );
+        if ($freightMessage) {
+            throw ValidationException::withMessages([
+                'less_freight_per_qty' => $freightMessage,
+            ]);
+        }
+
+        $lateFee = $this->receivableService->resolveManualLateFee(
+            array_key_exists('accrued_late_fee', $data) ? ($data['accrued_late_fee'] ?? '') : null,
+            0
+        );
+        $lateFeeError = $this->receivableService->lateFeeDispatchError(
+            $data['late_fee_dispatch_id'] ?? null,
+            (int) $dealerId,
+            $lateFee
+        );
+        if ($lateFeeError) {
+            throw ValidationException::withMessages([
+                'late_fee_dispatch_id' => $lateFeeError,
+            ]);
+        }
+
+        return [
+            'dealer_id' => (int) $dealerId,
+            'freight' => \App\Support\LessFreight::normalize($data['less_freight_per_qty'] ?? null),
+            'late_fee' => $lateFee,
+            'late_fee_dispatch_id' => $lateFee > 0 && ! empty($data['late_fee_dispatch_id'])
+                ? (int) $data['late_fee_dispatch_id']
+                : null,
+            'lines' => $lines,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @param  array{dealer_id: int, freight: ?string, late_fee: float, late_fee_dispatch_id: ?int, lines: Collection}  $prepared
+     */
+    private function makeSodaTrip(array $data, array $prepared, string $dispatchDate, ?int $reportId): DispatchTrip
+    {
+        return DispatchTrip::create([
+            'dealer_id' => $prepared['dealer_id'],
+            'dispatch_date' => $dispatchDate,
+            'weekly_report_id' => $reportId,
+            'transport_id' => $data['transport_id'] ?? null,
+            'truck_number' => $data['truck_number'] ?? null,
+            'driver_contact' => $data['driver_contact'] ?? null,
+            'note' => $data['note'] ?? null,
+            'bill_to_name' => self::blankToNull($data['bill_to_name'] ?? null),
+            'bill_to_city' => self::blankToNull($data['bill_to_city'] ?? null),
+            'bill_to_address' => self::blankToNull($data['bill_to_address'] ?? null),
+            'less_freight_per_qty' => $prepared['freight'],
+            'accrued_late_fee' => $prepared['late_fee'],
+            'late_fee_dispatch_id' => $prepared['late_fee_dispatch_id'],
+        ]);
+    }
+
+    private static function blankToNull(mixed $value): ?string
+    {
+        $value = trim((string) ($value ?? ''));
+
+        return $value === '' ? null : $value;
+    }
+
+    private function minimumTripUnitPrice(int $tripId, float $fallback): float
+    {
+        $weeklyPrices = WeeklyReportItem::query()
+            ->where('dispatch_trip_id', $tripId)
+            ->with('orderItem:id,unit_price')
+            ->get()
+            ->map(fn (WeeklyReportItem $row) => (float) ($row->orderItem?->unit_price ?? 0));
+
+        $dispatchPrices = DispatchManagement::query()
+            ->where('dispatch_trip_id', $tripId)
+            ->with('orderItem:id,unit_price')
+            ->get()
+            ->map(fn (DispatchManagement $row) => (float) ($row->orderItem?->unit_price ?? 0));
+
+        $prices = $weeklyPrices->merge($dispatchPrices)->filter(fn (float $price) => $price > 0);
+
+        return $prices->isEmpty() ? $fallback : (float) $prices->min();
+    }
+
+    private function syncSharedTripFields(WeeklyReportItem $item): void
+    {
+        $trip = DispatchTrip::query()->find($item->dispatch_trip_id);
+        if (! $trip) {
+            return;
+        }
+
+        $shared = [
+            'transport_id' => $item->transport_id,
+            'truck_number' => $item->truck_number,
+            'driver_contact' => $item->driver_contact,
+            'note' => $item->note,
+        ];
+
+        $trip->update($shared);
+
+        WeeklyReportItem::query()
+            ->where('dispatch_trip_id', $trip->id)
+            ->where('id', '!=', $item->id)
+            ->update($shared);
+
+        DispatchManagement::query()
+            ->where('dispatch_trip_id', $trip->id)
+            ->update([
+                'less_freight_per_qty' => null,
+                'accrued_late_fee' => 0,
+                'late_fee_dispatch_id' => null,
+                'transport_id' => $item->transport_id,
+                'truck_number' => $item->truck_number,
+                'driver_contact' => $item->driver_contact,
+            ]);
+    }
+
+    private function syncTripFromDispatch(DispatchManagement $dispatch): void
+    {
+        $shared = [
+            'transport_id' => $dispatch->transport_id,
+            'truck_number' => $dispatch->truck_number,
+            'driver_contact' => $dispatch->driver_contact,
+        ];
+
+        DispatchTrip::query()->whereKey($dispatch->dispatch_trip_id)->update($shared);
+        DispatchManagement::query()
+            ->where('dispatch_trip_id', $dispatch->dispatch_trip_id)
+            ->update([
+                'less_freight_per_qty' => null,
+                'accrued_late_fee' => 0,
+                'late_fee_dispatch_id' => null,
+                'partial_paid_amount' => null,
+            ]);
+
+        DispatchManagement::query()
+            ->where('dispatch_trip_id', $dispatch->dispatch_trip_id)
+            ->where('id', '!=', $dispatch->id)
+            ->update($shared);
+
+        WeeklyReportItem::query()
+            ->where('dispatch_trip_id', $dispatch->dispatch_trip_id)
+            ->update($shared + [
+                'less_freight_per_qty' => null,
+                'accrued_late_fee' => 0,
+                'late_fee_dispatch_id' => null,
+            ]);
+    }
+
+    /**
+     * @param  array{freight: ?string, late_fee: float, lines: Collection<int, array{item: OrderItem, quantity: int}>}  $prepared
+     */
+    private function assertTripPartial(array $prepared, mixed $partial, int $status): void
+    {
+        if ($status !== DispatchManagement::STATUS_PARTIAL) {
+            return;
+        }
+
+        if ($partial === null || $partial === '') {
+            throw ValidationException::withMessages([
+                'partial_paid_amount' => 'Please enter the paid amount.',
+            ]);
+        }
+
+        $gross = 0.0;
+        $quantity = 0;
+        foreach ($prepared['lines'] as $line) {
+            $quantity += (int) $line['quantity'];
+            $gross += \App\Support\LessFreight::gross((int) $line['quantity'], (float) $line['item']->unit_price);
+        }
+        $total = round(max(0, $gross - \App\Support\LessFreight::deduction($quantity, $prepared['freight'])) + $prepared['late_fee'], 2);
+        if ((float) $partial > $total) {
+            throw ValidationException::withMessages([
+                'partial_paid_amount' => 'Paid amount cannot exceed total receivable of '
+                    .PaymentReceivableService::formatMoney($total).'.',
+            ]);
+        }
     }
 }

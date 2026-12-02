@@ -66,6 +66,7 @@
                         @endphp
                         <tr data-item-id="{{ $item->id }}"
                             data-locked="{{ $locked ? '1' : '0' }}"
+                            data-production="{{ $report->itemCountsTowardProduction($item) ? '1' : '0' }}"
                             data-unit="{{ $item->product?->unit }}"
                             data-qty="{{ $item->quantity }}"
                             class="{{ $locked ? 'wr-row-confirmed' : '' }}">
@@ -408,6 +409,9 @@
         var total = 0;
         $('#weeklyReportItemsBody tr[data-item-id]').each(function () {
             var $row = $(this);
+            if (String($row.data('production')) === '0') {
+                return;
+            }
             var qty = parseFloat($row.find('.item-qty').val());
             if (isNaN(qty)) qty = parseFloat($row.data('qty')) || 0;
             total += toBags(qty, $row.data('unit'));
