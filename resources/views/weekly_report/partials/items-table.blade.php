@@ -16,8 +16,7 @@
             <table class="table table-hover align-middle weekly-report-items-table mb-0">
                 <colgroup>
                     <col class="wr-col-order-no">
-                    <col class="wr-col-order-id">
-                    <col class="wr-col-product">
+                    <col class="wr-col-type">
                     <col class="wr-col-dealer">
                     <col class="wr-col-city">
                     <col class="wr-col-qty">
@@ -27,12 +26,12 @@
                     <col class="wr-col-contact">
                     <col class="wr-col-note">
                     <col class="wr-col-status">
+                    <col class="wr-col-action">
                 </colgroup>
                 <thead>
                     <tr>
                         <th>Order No</th>
-                        <th>Order ID</th>
-                        <th>Product</th>
+                        <th>Type</th>
                         <th>Dealer / Party</th>
                         <th>City</th>
                         <th>Qty</th>
@@ -42,6 +41,7 @@
                         <th>Contact</th>
                         <th>Note</th>
                         <th>Status</th>
+                        <th class="text-center">Action</th>
                     </tr>
                 </thead>
                 <tbody class="weekly-report-items-body">
@@ -73,6 +73,10 @@
                             <tr class="wr-trip-detail" data-trip-detail="{{ $bucket->first()->dispatch_trip_id }}">
                                 <td colspan="12">
                                     <div class="wr-detail-panel">
+                                        @include('weekly_report.partials.trip-charges', [
+                                            'tripRows' => $bucket,
+                                            'report' => $report,
+                                        ])
                                         <div class="wr-detail-head">
                                             <i class="ti ti-packages me-1"></i>Trip orders
                                             <span class="text-muted fw-normal">· {{ $bucket->count() }} order{{ $bucket->count() === 1 ? '' : 's' }}</span>
@@ -87,6 +91,7 @@
                                                         <th>Amount</th>
                                                         <th>Note</th>
                                                         <th>Status</th>
+                                                        <th>Action</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody>
@@ -113,7 +118,10 @@
                                 <input type="hidden" class="item-sort-order" value="{{ $item->sort_order }}">
                             @else
                                 <td data-label="Order No">
-                                    @if ($canEdit && ! $locked)
+                                    @if ($item->order?->isRetail())
+                                        <div class="wr-readonly-value wr-cell-order">{{ $item->order?->unique_order_id ?? '—' }}</div>
+                                        <input type="hidden" class="item-sort-order" value="{{ $item->sort_order }}">
+                                    @elseif ($canEdit && ! $locked)
                                         <input type="number" class="form-control form-control-sm item-sort-order text-center"
                                             value="{{ $item->sort_order }}" min="0" title="Confirmation order">
                                     @elseif ($canEdit && $locked)
@@ -124,23 +132,31 @@
                                     @endif
                                 </td>
                             @endif
-                            <td data-label="Order ID">
-                                <div class="wr-readonly-value wr-cell-order">{{ $item->order?->unique_order_id ?? '—' }}</div>
-                                @if ($item->order)
-                                    <div class="mt-1">{!! $item->order->orderTypeBadge() !!}</div>
-                                @endif
-                            </td>
-                            <td data-label="Product">
-                                <div class="wr-readonly-value">{{ $item->product?->name ?? '—' }}</div>
-                            </td>
-                            @unless ($isTrip)
+                            @if ($isTrip)
+                                <td data-label="Order ID">
+                                    <div class="wr-readonly-value wr-cell-order">{{ $item->order?->unique_order_id ?? '—' }}</div>
+                                    @if ($item->order)
+                                        <div class="mt-1">{!! $item->order->orderTypeBadge() !!}</div>
+                                    @endif
+                                </td>
+                                <td data-label="Product">
+                                    <div class="wr-readonly-value">{{ $item->product?->name ?? '—' }}</div>
+                                </td>
+                            @else
+                                <td data-label="Type">
+                                    @if ($item->order)
+                                        {!! $item->order->orderTypeBadge() !!}
+                                    @else
+                                        —
+                                    @endif
+                                </td>
                                 <td data-label="Dealer">
                                     <div class="wr-readonly-value">{{ $item->order?->partyLabel() ?? '—' }}</div>
                                 </td>
                                 <td data-label="City">
                                     <div class="wr-readonly-value">{{ $dealer?->city?->city_name ?? '—' }}</div>
                                 </td>
-                            @endunless
+                            @endif
                             <td data-label="Qty">
                                 @if ($canEdit && ! $locked)
                                     <input type="number" class="form-control form-control-sm item-qty"
@@ -257,31 +273,33 @@
                             </td>
                             <td data-label="Status" class="wr-cell-status">
                                 <div class="wr-readonly-value">{!! $item->statusBadge() !!}</div>
+                            </td>
+                            <td data-label="Action" class="wr-cell-action">
                                 @if ($sodaTrip && ! $locked)
                                     @if ($canDelete)
-                                        <div class="wr-row-actions mt-1">
+                                        <div class="wr-row-actions">
                                             <form action="{{ route('weekly-report.items.destroy', [$report->id, $item->id]) }}"
                                                 method="POST" class="delete-item-form">
                                                 @csrf
                                                 @method('DELETE')
                                                 <button type="submit" class="btn btn-outline-danger" title="Remove this order from the trip"
                                                     data-from-trip="1">
-                                                    <i class="ti ti-trash"></i>
+                                                    <i class="ti ti-trash"></i><span>Remove</span>
                                                 </button>
                                             </form>
                                         </div>
                                     @endif
                                 @elseif ($locked)
-                                    <div class="wr-locked-action mt-1">
-                                        @if ($item->dispatch_id)
+                                    @if ($item->dispatch_id)
+                                        <div class="wr-row-actions">
                                             <a href="{{ route('dispatch.orderHistory', $item->order_id) }}"
                                                 class="btn btn-sm btn-outline-success wr-dispatch-btn">
-                                                <i class="ti ti-external-link me-1"></i>View dispatch
+                                                <i class="ti ti-external-link"></i><span>View dispatch</span>
                                             </a>
-                                        @endif
-                                    </div>
+                                        </div>
+                                    @endif
                                 @else
-                                    <div class="wr-row-actions mt-1">
+                                    <div class="wr-row-actions">
                                         @if ($canEdit)
                                             <button type="button" class="btn btn-primary save-item-btn">
                                                 <i class="ti ti-device-floppy"></i><span>Save</span>
@@ -300,7 +318,7 @@
                                                 @csrf
                                                 @method('DELETE')
                                                 <button type="submit" class="btn btn-outline-danger" title="Remove">
-                                                    <i class="ti ti-trash"></i>
+                                                    <i class="ti ti-trash"></i><span>Remove</span>
                                                 </button>
                                             </form>
                                         @endif

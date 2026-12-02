@@ -24,7 +24,8 @@
 
     $(document).on('click', '.add-trip-orders-btn', function () {
         var $btn = $(this);
-        var $error = $btn.closest('tr').find('.trip-charge-error');
+        var tripId = $btn.closest('tr').data('trip-header');
+        var $error = $btn.closest('tbody').find('tr.wr-trip-detail[data-trip-detail="' + tripId + '"] .trip-charge-error');
         $error.text('');
         if (typeof window.openSodaOrderPicker !== 'function') {
             return;
@@ -283,8 +284,9 @@
             }
             var tripId = $header.data('trip-header');
             var $rows = $header.closest('tbody').find('tr[data-trip-id="' + tripId + '"]');
-            var rate = parseFloat($header.find('.trip-less-freight').val()) || 0;
-            var late = parseFloat($header.find('.trip-late-fee').val()) || 0;
+            var $charges = $header.closest('tbody').find('tr.wr-trip-detail[data-trip-detail="' + tripId + '"]');
+            var rate = parseFloat($charges.find('.trip-less-freight').val()) || 0;
+            var late = parseFloat($charges.find('.trip-late-fee').val()) || 0;
             var totals = window.sodaTripTotals(tripLinesFromRows($rows), rate, late);
             $header.find('.trip-qty-figure').text(totals.qtyLabel);
             $header.find('.trip-total-figure').text(wrMoney(totals.finalAmt));
@@ -361,7 +363,8 @@
             }
         });
         $block.on('input change', '.trip-less-freight, .trip-late-fee', function () {
-            refreshTripHeader($(this).closest('tr.wr-trip-header'));
+            var tripId = $(this).closest('tr.wr-trip-detail').data('trip-detail');
+            refreshTripHeader($block.find('tr[data-trip-header="' + tripId + '"]'));
         });
         $block.on('input change', '.wr-add-quantity, .wr-add-less-freight, .wr-add-late-fee, .wr-add-order-item', function () {
             refreshAddFreight($(this).closest('.wr-add-item-form'));
@@ -888,8 +891,9 @@
     $(document).on('click', '.save-trip-btn', function () {
         var $btn = $(this);
         var $header = $btn.closest('tr');
-        var $box = $header.find('.wr-trip-charges');
-        var $error = $header.find('.trip-charge-error');
+        var $detail = $header.closest('tbody').find('tr.wr-trip-detail[data-trip-detail="' + $btn.data('trip-id') + '"]');
+        var $box = $detail.find('.wr-trip-charges');
+        var $error = $detail.find('.trip-charge-error');
         var lines = [];
         $error.text('');
         var tripTransport = $header.find('.wr-transport-select').val() || null;

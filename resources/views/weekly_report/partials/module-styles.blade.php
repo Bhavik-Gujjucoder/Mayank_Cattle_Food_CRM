@@ -323,13 +323,12 @@
         margin-bottom: 0 !important;
         border: none !important;
         width: 100%;
-        min-width: 1280px;
+        min-width: 1240px;
         table-layout: auto;
     }
 
-    .weekly-report-module .weekly-report-items-table col.wr-col-order-no { width: 72px; }
-    .weekly-report-module .weekly-report-items-table col.wr-col-order-id { width: 148px; }
-    .weekly-report-module .weekly-report-items-table col.wr-col-product { width: 200px; }
+    .weekly-report-module .weekly-report-items-table col.wr-col-order-no { width: 120px; }
+    .weekly-report-module .weekly-report-items-table col.wr-col-type { width: 84px; }
     .weekly-report-module .weekly-report-items-table col.wr-col-dealer { width: 200px; }
     .weekly-report-module .weekly-report-items-table col.wr-col-city { width: 140px; }
     .weekly-report-module .weekly-report-items-table col.wr-col-qty { width: 96px; }
@@ -341,7 +340,7 @@
     .weekly-report-module .weekly-report-items-table col.wr-col-contact { width: 118px; }
     .weekly-report-module .weekly-report-items-table col.wr-col-note { width: 210px; }
     .weekly-report-module .weekly-report-items-table col.wr-col-status { width: 92px; }
-    .weekly-report-module .weekly-report-items-table col.wr-col-action { width: 220px; }
+    .weekly-report-module .weekly-report-items-table col.wr-col-action { width: 132px; }
 
     .weekly-report-module .weekly-report-items-table thead th {
         font-size: 11px;
@@ -485,11 +484,18 @@
 
     .weekly-report-module .wr-row-actions {
         display: flex;
-        flex-direction: row;
+        flex-direction: column;
         flex-wrap: nowrap;
         gap: 0.35rem;
-        align-items: center;
-        min-width: 200px;
+        align-items: stretch;
+        min-width: 0;
+    }
+
+    .weekly-report-module td.wr-cell-action .wr-row-actions .btn,
+    .weekly-report-module td.wr-cell-action .wr-row-actions form,
+    .weekly-report-module td.wr-cell-action .wr-row-actions a.btn {
+        width: 100%;
+        justify-content: center;
     }
 
     .weekly-report-module .wr-row-actions .btn {
@@ -823,6 +829,23 @@
         border-radius: 8px;
         padding: 10px 12px;
         margin: 4px 0 8px;
+    }
+
+    .weekly-report-module .wr-trip-charges-bar {
+        background: #fff;
+        border: 1px solid #e4e7ec;
+        border-radius: 6px;
+        padding: 0.55rem 0.65rem 0.45rem;
+        margin-bottom: 0.65rem;
+    }
+
+    .weekly-report-module .wr-trip-charges-bar .col-form-label {
+        display: block;
+        font-size: 12px;
+        font-weight: 500;
+        margin-bottom: 0.15rem;
+        padding: 0;
+        line-height: 1.3;
     }
 
     .weekly-report-module .wr-detail-head {
