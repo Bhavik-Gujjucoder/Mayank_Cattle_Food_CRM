@@ -158,9 +158,10 @@ class OrderManagementController extends Controller
                     $html = '';
                     $allocation = $row->creditAllocation;
                     if ($allocation && (float) $allocation->amount > 0) {
-                        $html .= '<div class="small mb-1"><span class="fw-medium">Credit reserved</span> ₹ '
-                            .number_format((float) $allocation->amount, 2)
-                            .'<div class="text-muted">Used on trips ₹ '.number_format((float) $allocation->amount_used, 2)
+                        $html .= '<div class="sales-credit-inline">'
+                            .'<span class="sales-credit-inline-label">Credit reserved</span>'
+                            .'₹ '.number_format((float) $allocation->amount, 2)
+                            .'<div class="text-muted">Used ₹ '.number_format((float) $allocation->amount_used, 2)
                             .' · Pending ₹ '.number_format($allocation->pending(), 2).'</div></div>';
                     }
                     if ($row->isRetail() || ($row->creditNotes->isEmpty() && $html === '')) {
@@ -170,18 +171,19 @@ class OrderManagementController extends Controller
                         $trip = $note->trip?->label();
                         $tripLink = $note->dispatch_trip_id
                             ? '<a href="'.route('dispatch.index', ['trip_id' => $note->dispatch_trip_id]).'">'.e($trip ?: 'DD-'.$note->dispatch_trip_id).'</a>'
-                            : '—';
-                        $html .= '<div class="small mb-1">'
-                            .$tripLink
-                            .' · '.e($note->product?->name ?? 'Product')
+                            : '';
+                        $html .= '<div class="sales-return-inline">'
+                            .'<span class="sales-return-inline-label">Return</span>'
+                            .($tripLink !== '' ? $tripLink.' · ' : '')
+                            .e($note->product?->name ?? 'Product')
                             .' · '.(int) $note->bags.' bags'
-                            .' · ₹ '.number_format((float) $note->amount, 2)
-                            .'<div class="text-muted">Cut ₹ '.number_format((float) ($note->cut_amount ?? 0), 2)
+                            .'<div>₹ '.number_format((float) $note->amount, 2)
+                            .' · Cut ₹ '.number_format((float) ($note->cut_amount ?? 0), 2)
                             .' · Credit ₹ '.number_format((float) ($note->earn_amount ?? 0), 2).'</div>'
                             .'</div>';
                     }
 
-                    return $html.'<a class="small" href="'.route('dispatch.orderHistory', $row->id).'">Open dispatch</a>';
+                    return $html.'<a class="small d-inline-block mt-1" href="'.route('dispatch.orderHistory', $row->id).'">Open dispatch</a>';
                 })
                 ->addColumn('payment_status', fn($row) => $row->paymentBadge())
                 // ->addColumn('order_status', fn($row) => '<span class="badge badge-pill badge-status bg-secondary">Pending</span>')

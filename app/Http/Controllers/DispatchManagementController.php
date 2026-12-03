@@ -1502,10 +1502,17 @@ class DispatchManagementController extends Controller
             'transporter:id,name',
         ])->orderBy('id')->get();
 
+        $returnedBags = \App\Models\CreditNote::query()
+            ->whereIn('dispatch_id', $lines->pluck('id'))
+            ->selectRaw('dispatch_id, SUM(bags) as bags')
+            ->groupBy('dispatch_id')
+            ->pluck('bags', 'dispatch_id');
+
         return response()->json([
             'html' => view('dispatch_management.partials.trip-lines', [
                 'trip' => $dispatchTrip,
                 'lines' => $lines,
+                'returnedBags' => $returnedBags,
             ])->render(),
         ]);
     }

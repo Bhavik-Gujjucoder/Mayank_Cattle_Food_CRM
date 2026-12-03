@@ -247,6 +247,30 @@
 </div>
 
 @can('edit-dispatch')
+    <div class="modal fade" id="returnBagsModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <form method="POST" id="returnBagsForm">
+                    @csrf
+                    <div class="modal-header">
+                        <h5 class="modal-title">Return bags</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p class="small text-muted" id="returnBagsLabel"></p>
+                        <label class="col-form-label">Bags</label>
+                        <input type="number" name="bags" class="form-control" min="1" required>
+                        <label class="col-form-label">Note</label>
+                        <textarea name="note" class="form-control" rows="2" maxlength="500" placeholder="Optional explanation"></textarea>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-primary">Save return</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
     <div class="modal fade" id="dispatchTripPaymentModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content">
@@ -344,6 +368,20 @@
 @endpush
 
 @section('script')
+@can('edit-dispatch')
+<script>
+    document.addEventListener('click', function (event) {
+        var button = event.target.closest ? event.target.closest('.return-bags-btn') : null;
+        if (!button) return;
+        var form = document.getElementById('returnBagsForm');
+        if (!form) return;
+        form.action = button.getAttribute('data-action');
+        form.querySelector('[name="bags"]').max = button.getAttribute('data-max');
+        form.querySelector('[name="bags"]').value = button.getAttribute('data-max');
+        document.getElementById('returnBagsLabel').textContent = button.getAttribute('data-label') + ' · up to ' + button.getAttribute('data-max') + ' bags';
+    });
+</script>
+@endcan
 @can('add-dispatch')
     @include('dispatch_management.partials.late-fee-dispatch-script')
     @include('weekly_report.partials.order-picker-script')
