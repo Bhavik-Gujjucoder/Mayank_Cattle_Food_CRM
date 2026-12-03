@@ -2,10 +2,13 @@
 
 namespace App\Exports;
 
+use App\Models\CreditNote;
+use App\Models\OrderCreditAllocation;
 use App\Models\WeeklyReport;
 use App\Models\WeeklyReportItem;
 use App\Support\LessFreight;
 use App\Support\ProductUnit;
+use App\Support\SalesCreditExportRows;
 use Carbon\Carbon;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\WithEvents;
@@ -114,6 +117,7 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents
                         foreach ($rows as $item) {
                             $this->pushRow($this->tripOrderLine($item), $line++, 'row-trip-line');
                         }
+                        $this->pushCreditAndReturns($line, $rows->pluck('order')->filter(), $this->notesForTrip((int) $rows->first()->dispatch_trip_id));
                         $this->pushSpacer($line, 'spacer-sm');
                         continue;
                     }
@@ -125,6 +129,7 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents
                         : ($pendingIndex % 2 === 0 ? 'row-pending-odd' : 'row-pending-even');
                     $pendingIndex++;
                     $this->pushRow($this->soloLine($item), $line++, $type);
+                    $this->pushCreditAndReturns($line, collect([$item->order])->filter(), $this->notesForDispatch((int) $item->dispatch_id));
                 }
             }
 
@@ -172,6 +177,7 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents
         $this->pushRow(['A trip row is the truck. Its orders are listed underneath and do not repeat the dealer, Bill To, freight, or late fee.'], $line++, 'footnote');
         $this->pushRow(['Bill To is the name on that truck\'s bill. The payment stays on the dealer. Leave it blank to bill the dealer.'], $line++, 'footnote');
         $this->pushRow(['Retail rows have no freight, transporter, or Bill To. Production summary counts soda only, and only products whose switch is on.'], $line++, 'footnote');
+        $this->pushRow(['Credit reserved sits under the trip or order it belongs to. Return history lists each bag return with the order, trip, product, and what is still to pay.'], $line++, 'footnote');
 
         return $this->rows;
     }
@@ -330,6 +336,56 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents
         ];
     }
 
+    /**
+     * @param  \Illuminate\Support\Collection<int, mixed>  $orders
+     * @param  \Illuminate\Support\Collection<int, CreditNote>  $notes
+     */
+    protected function pushCreditAndReturns(int &$line, $orders, $notes): void
+    {
+        $orderIds = collect($orders)->pluck('id')->filter()->unique()->values();
+        if ($orderIds->isNotEmpty()) {
+            $loaded = OrderCreditAllocation::query()
+                ->with('order:id,unique_order_id,grand_total,order_type')
+                ->whereIn('order_id', $orderIds)
+                ->where('amount', '>', 0)
+                ->get()
+                ->pluck('order');
+        } else {
+            $loaded = collect();
+        }
+
+        SalesCreditExportRows::pushBlocks(
+            function (array $row, string $kind) use (&$line) {
+                $this->pushRow($row, $line++, $kind);
+            },
+            $loaded,
+            $notes
+        );
+    }
+
+    /** @return \Illuminate\Support\Collection<int, CreditNote> */
+    protected function notesForTrip(int $tripId): \Illuminate\Support\Collection
+    {
+        if ($tripId <= 0) {
+            return collect();
+        }
+
+        return CreditNote::query()->forDisplay()->where('dispatch_trip_id', $tripId)->get();
+    }
+
+    /** @return \Illuminate\Support\Collection<int, CreditNote> */
+    protected function notesForDispatch(int $dispatchId): \Illuminate\Support\Collection
+    {
+        if ($dispatchId <= 0) {
+            return collect();
+        }
+
+        return CreditNote::query()->forDisplay()
+            ->where('dispatch_id', $dispatchId)
+            ->whereNull('dispatch_trip_id')
+            ->get();
+    }
+
     protected function money(float $amount): string
     {
         return number_format($amount, 2);
@@ -467,6 +523,26 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents
                         'row-confirmed' => $this->applyDataRowStyle($sheet, $range, 'ECFDF5', '166534'),
                         'row-trip' => $this->applyDataRowStyle($sheet, $range, 'E8F1FB', '1E3A5F'),
                         'row-trip-line' => $this->applyDataRowStyle($sheet, $range, 'F8FAFC', '475569'),
+                        'credit-section' => (function () use ($sheet, $range) {
+                            $sheet->mergeCells($range);
+                            $sheet->getStyle($range)->applyFromArray([
+                                'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '1E3A5F']],
+                                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'DBEAFE']],
+                                'alignment' => ['wrapText' => true, 'vertical' => Alignment::VERTICAL_CENTER],
+                            ]);
+                        })(),
+                        'credit-head' => $this->applyDataRowStyle($sheet, $range, 'E8F1FB', '1E3A5F'),
+                        'credit-row' => $this->applyDataRowStyle($sheet, $range, 'F8FBFF', '1E293B'),
+                        'return-section' => (function () use ($sheet, $range) {
+                            $sheet->mergeCells($range);
+                            $sheet->getStyle($range)->applyFromArray([
+                                'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '9A3412']],
+                                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFEDD5']],
+                                'alignment' => ['wrapText' => true, 'vertical' => Alignment::VERTICAL_CENTER],
+                            ]);
+                        })(),
+                        'return-head' => $this->applyDataRowStyle($sheet, $range, 'FFF7ED', '9A3412'),
+                        'return-row' => $this->applyDataRowStyle($sheet, $range, 'FFFBF7', '1E293B'),
                         'row-retail' => $this->applyDataRowStyle($sheet, $range, 'FFF7ED', '9A3412'),
                         'row-retail-confirmed' => $this->applyDataRowStyle($sheet, $range, 'ECFDF5', '166534'),
                         'empty-day' => (function () use ($sheet, $range) {
@@ -501,7 +577,11 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents
                         default => null,
                     };
 
-                    if (in_array($type, ['day-header', 'section-soda', 'section-retail', 'table-header', 'row-pending-odd', 'row-pending-even', 'row-confirmed', 'row-trip', 'row-trip-line', 'row-retail', 'row-retail-confirmed', 'empty-day', 'summary-header'], true)) {
+                    if (in_array($type, ['credit-head', 'return-head'], true)) {
+                        $sheet->getStyle($range)->getFont()->setBold(true);
+                    }
+
+                    if (in_array($type, ['day-header', 'section-soda', 'section-retail', 'table-header', 'row-pending-odd', 'row-pending-even', 'row-confirmed', 'row-trip', 'row-trip-line', 'row-retail', 'row-retail-confirmed', 'empty-day', 'summary-header', 'credit-section', 'credit-head', 'credit-row', 'return-section', 'return-head', 'return-row'], true)) {
                         $sheet->getStyle($range)->getBorders()->getAllBorders()->applyFromArray([
                             'borderStyle' => Border::BORDER_THIN,
                             'color'       => ['rgb' => 'E8E8E8'],

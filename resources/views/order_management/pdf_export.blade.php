@@ -9,7 +9,7 @@
         h2 { font-size: 13px; margin: 16px 0 6px; }
         .muted { color: #64748b; font-size: 10px; margin-bottom: 10px; }
         .section-label { font-weight: bold; margin: 8px 0 4px; color: #3e6eaf; }
-        .order-block { border: 1px solid #3e6eaf; margin: 0 0 12px; page-break-inside: avoid; }
+        .order-block { border: 1px solid #3e6eaf; margin: 0 0 12px; }
         .order-meta { width: 100%; border-collapse: collapse; background: #3e6eaf; color: #fff; }
         .order-meta td { padding: 4px 6px; font-size: 8px; border: none; }
         .order-meta .label { color: #d6e4f5; }
@@ -24,6 +24,10 @@
         table.cards .metric { width: 190px; }
         table.cards .value { width: 70px; }
         .pad { padding: 6px 8px 8px; }
+        .credit-label { color: #1d4ed8; }
+        .return-label { color: #9a3412; }
+        table.credit th { background: #e8f1fb; color: #1e3a5f; }
+        table.returns th { background: #fff7ed; color: #9a3412; }
     </style>
 </head>
 <body>
@@ -108,6 +112,52 @@
                 @empty
                     <p>No products</p>
                 @endforelse
+                @php
+                    $creditRows = $group['credit_rows'] ?? [];
+                    $returnRows = $group['return_rows'] ?? [];
+                @endphp
+                @if ($creditRows !== [])
+                    <div class="section-label credit-label">Credit reserved — set aside on the order and used on a trip. This is not a bag return.</div>
+                    <table class="data credit">
+                        <thead>
+                            <tr>
+                                @foreach (\App\Support\SalesCreditExportRows::creditHeadings() as $heading)
+                                    <th>{{ $heading }}</th>
+                                @endforeach
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($creditRows as $row)
+                                <tr>
+                                    @foreach ($row as $cell)
+                                        <td>{{ $cell }}</td>
+                                    @endforeach
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                @endif
+                @if ($returnRows !== [])
+                    <div class="section-label return-label">Return history — dispatched bags stay on the trip. These lines are what changed the bill.</div>
+                    <table class="data returns">
+                        <thead>
+                            <tr>
+                                @foreach (\App\Support\SalesCreditExportRows::returnHeadings() as $heading)
+                                    <th>{{ $heading }}</th>
+                                @endforeach
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($returnRows as $row)
+                                <tr>
+                                    @foreach ($row as $cell)
+                                        <td>{{ $cell }}</td>
+                                    @endforeach
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                @endif
             </div>
         </div>
     @empty

@@ -82,12 +82,13 @@ class SodaOrderExport implements FromArray, WithColumnWidths, WithEvents, WithSt
                     $row = $index + 1;
                     $end = match ($kind) {
                         'cards-head', 'cards' => 'B',
-                        'product-head', 'product' => 'F',
+                        'product-head', 'product', 'credit-head', 'credit-row' => 'F',
+                        'return-head', 'return-row' => 'H',
                         default => $lastColumn,
                     };
                     $range = 'A' . $row . ':' . $end . $row;
 
-                    if (in_array($kind, ['title', 'section'], true)) {
+                    if (in_array($kind, ['title', 'section', 'credit-section', 'return-section'], true)) {
                         $sheet->mergeCells('A' . $row . ':' . $lastColumn . $row);
                     }
 
@@ -111,7 +112,23 @@ class SodaOrderExport implements FromArray, WithColumnWidths, WithEvents, WithSt
                             'font' => ['bold' => true, 'color' => ['rgb' => '3E6EAF']],
                             'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'EEF3F9']],
                         ],
-                        'cards', 'product', 'dispatch', 'empty' => [
+                        'credit-section' => [
+                            'font' => ['bold' => true, 'color' => ['rgb' => '1E3A5F'], 'size' => 11],
+                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'DBEAFE']],
+                        ],
+                        'credit-head' => [
+                            'font' => ['bold' => true, 'color' => ['rgb' => '1E3A5F']],
+                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'E8F1FB']],
+                        ],
+                        'return-section' => [
+                            'font' => ['bold' => true, 'color' => ['rgb' => '9A3412'], 'size' => 11],
+                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFEDD5']],
+                        ],
+                        'return-head' => [
+                            'font' => ['bold' => true, 'color' => ['rgb' => '9A3412']],
+                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFF7ED']],
+                        ],
+                        'cards', 'product', 'dispatch', 'empty', 'credit-row', 'return-row' => [
                             'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFFFFF']],
                         ],
                         default => null,
@@ -121,7 +138,7 @@ class SodaOrderExport implements FromArray, WithColumnWidths, WithEvents, WithSt
                         $sheet->getStyle($range)->applyFromArray($style);
                     }
 
-                    if (in_array($kind, ['cards-head', 'cards', 'order-head', 'order-values', 'product-head', 'product', 'dispatch-head', 'dispatch', 'empty'], true)) {
+                    if (in_array($kind, ['cards-head', 'cards', 'order-head', 'order-values', 'product-head', 'product', 'dispatch-head', 'dispatch', 'empty', 'credit-head', 'credit-row', 'return-head', 'return-row'], true)) {
                         $sheet->getStyle($range)
                             ->getBorders()
                             ->getAllBorders()

@@ -74,8 +74,6 @@ class SodaOrderExportRows
 
             if ($group['products'] === []) {
                 $push(['No products'], 'empty');
-                $push([], 'blank');
-                continue;
             }
 
             foreach ($group['products'] as $product) {
@@ -93,10 +91,37 @@ class SodaOrderExportRows
                 }
             }
 
+            self::pushPreparedCredit($push, $group);
+
             $push([], 'blank');
         }
 
         return ['rows' => $rows, 'kinds' => $kinds];
+    }
+
+    /**
+     * @param  callable(array, string): void  $push
+     * @param  array{credit_rows?: list<list<int|string>>, return_rows?: list<list<int|string>>}  $group
+     */
+    private static function pushPreparedCredit(callable $push, array $group): void
+    {
+        $credit = $group['credit_rows'] ?? [];
+        if ($credit !== []) {
+            $push(['Credit reserved — set aside on the order and used on a trip. This is not a bag return.'], 'credit-section');
+            $push(SalesCreditExportRows::creditHeadings(), 'credit-head');
+            foreach ($credit as $row) {
+                $push($row, 'credit-row');
+            }
+        }
+
+        $returns = $group['return_rows'] ?? [];
+        if ($returns !== []) {
+            $push(['Return history — dispatched bags stay on the trip. These lines are what changed the bill.'], 'return-section');
+            $push(SalesCreditExportRows::returnHeadings(), 'return-head');
+            foreach ($returns as $row) {
+                $push($row, 'return-row');
+            }
+        }
     }
 
     /** @return list<string> */
@@ -205,9 +230,13 @@ class SodaOrderExportRows
             ];
         }
 
+        $notes = $order->isRetail() ? collect() : $order->creditNotes;
+
         return [
             'meta' => $meta,
             'products' => $products,
+            'credit_rows' => SalesCreditExportRows::creditRows(collect([$order])),
+            'return_rows' => SalesCreditExportRows::returnRows($notes),
         ];
     }
 
