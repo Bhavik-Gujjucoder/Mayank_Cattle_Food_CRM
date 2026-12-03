@@ -243,14 +243,17 @@
                                     <div class="wr-final-figure">₹{{ number_format($wrPayable, 2) }}</div>
                                     @unless ($wrOnTrip)
                                         @foreach ($returnsByDispatch->get($item->dispatch_id, collect()) as $note)
-                                            <div class="small mt-1">
+                                            <div class="sales-return-inline">
+                                                <span class="sales-return-inline-label">Return</span>
                                                 @if ($note->order_id)
                                                     <a href="{{ route('dispatch.orderHistory', $note->order_id) }}">{{ $note->order?->unique_order_id }}</a>
+                                                    ·
                                                 @endif
-                                                · {{ $note->product?->name ?? 'Product' }}
+                                                {{ $note->product?->name ?? 'Product' }}
                                                 · {{ (int) $note->bags }} bags
-                                                · cut ₹{{ number_format((float) ($note->cut_amount ?? 0), 2) }}
-                                                · credit ₹{{ number_format((float) ($note->earn_amount ?? 0), 2) }}
+                                                <div>₹ {{ number_format((float) $note->amount, 2) }}
+                                                    · Cut ₹ {{ number_format((float) ($note->cut_amount ?? 0), 2) }}
+                                                    · Credit ₹ {{ number_format((float) ($note->earn_amount ?? 0), 2) }}</div>
                                             </div>
                                         @endforeach
                                     @endunless

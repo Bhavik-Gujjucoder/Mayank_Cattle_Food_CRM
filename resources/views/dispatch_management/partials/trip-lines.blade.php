@@ -45,6 +45,22 @@
                             <td class="text-end">₹ {{ number_format(LessFreight::gross($qty, $price), 2) }}</td>
                             <td>{!! $line->statusBadge() !!}</td>
                             <td class="text-center text-nowrap">
+                                @can('edit-dispatch')
+                                    @php
+                                        $returned = (int) (($returnedBags ?? collect())->get($line->id) ?? 0);
+                                        $returnable = max(0, $qty - $returned);
+                                    @endphp
+                                    @if (! $line->order?->isRetail() && $returnable > 0)
+                                        <button type="button" class="btn btn-sm btn-outline-primary return-bags-btn"
+                                            title="Return bags"
+                                            data-bs-toggle="modal" data-bs-target="#returnBagsModal"
+                                            data-action="{{ route('dispatch.returns.store', $line->id) }}"
+                                            data-max="{{ $returnable }}"
+                                            data-label="{{ $line->orderItem?->product?->name }} · {{ $trip->label() }}">
+                                            <i class="ti ti-arrow-back-up"></i>
+                                        </button>
+                                    @endif
+                                @endcan
                                 <a href="{{ route('dispatch.orderHistory', $line->order_id) }}"
                                     class="btn btn-sm btn-outline-success">
                                     <i class="ti ti-external-link me-1"></i>View dispatch

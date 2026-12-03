@@ -89,6 +89,128 @@
             font-weight: 600;
             line-height: 1.4;
         }
+        .sales-return-panel,
+        .sales-credit-panel {
+            margin-top: 0.85rem;
+            border: 1px solid #e7ddd4;
+            border-radius: 8px;
+            background: #fff;
+            overflow: hidden;
+        }
+        .sales-return-panel { border-left: 3px solid #c2410c; }
+        .sales-credit-panel { border-left: 3px solid #1d4ed8; }
+        .sales-return-head,
+        .sales-credit-head {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: baseline;
+            gap: 0.35rem 0.75rem;
+            padding: 0.55rem 0.75rem;
+            background: #faf7f4;
+            border-bottom: 1px solid #efe7df;
+        }
+        .sales-credit-head { background: #f5f8ff; border-bottom-color: #e4ebf8; }
+        .sales-return-title,
+        .sales-credit-title {
+            font-size: 13px;
+            font-weight: 700;
+            color: #1e293b;
+        }
+        .sales-return-title i,
+        .sales-credit-title i { margin-right: 0.25rem; }
+        .sales-return-note,
+        .sales-credit-note { font-size: 12px; color: #64748b; }
+        .sales-return-list { display: flex; flex-direction: column; }
+        .sales-return-card {
+            padding: 0.65rem 0.75rem;
+            border-top: 1px solid #f1ebe4;
+        }
+        .sales-return-card:first-child { border-top: 0; }
+        .sales-return-links {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.35rem;
+            margin-bottom: 0.2rem;
+        }
+        .sales-return-links a {
+            display: inline-flex;
+            align-items: center;
+            padding: 0.05rem 0.4rem;
+            border-radius: 4px;
+            background: #fff;
+            border: 1px solid #e2e8f0;
+            color: #1d4ed8;
+            font-size: 12px;
+            font-weight: 600;
+            text-decoration: none;
+        }
+        .sales-return-links a:hover { background: #eff6ff; }
+        .sales-return-product {
+            font-size: 13px;
+            font-weight: 600;
+            color: #0f172a;
+            margin-bottom: 0.4rem;
+        }
+        .sales-return-metrics,
+        .sales-credit-metrics {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.4rem;
+        }
+        .sales-return-metric,
+        .sales-credit-metric {
+            min-width: 108px;
+            padding: 0.3rem 0.45rem;
+            border-radius: 6px;
+            background: #f8fafc;
+            border: 1px solid #eef2f6;
+        }
+        .sales-return-metric span,
+        .sales-credit-metric span {
+            display: block;
+            font-size: 10px;
+            letter-spacing: 0.03em;
+            text-transform: uppercase;
+            color: #64748b;
+        }
+        .sales-return-metric strong,
+        .sales-credit-metric strong {
+            display: block;
+            font-size: 13px;
+            color: #0f172a;
+            font-weight: 600;
+        }
+        .sales-return-metric--due {
+            background: #fff7ed;
+            border-color: #fed7aa;
+        }
+        .sales-return-metric--due strong { color: #9a3412; }
+        .sales-credit-metrics { padding: 0.65rem 0.75rem; }
+        .sales-return-inline,
+        .sales-credit-inline {
+            margin-top: 0.35rem;
+            padding: 0.35rem 0.45rem;
+            border-radius: 6px;
+            background: #fff7ed;
+            border: 1px solid #fed7aa;
+            font-size: 12px;
+            line-height: 1.35;
+        }
+        .sales-credit-inline {
+            background: #f5f8ff;
+            border-color: #dbe4f5;
+        }
+        .sales-return-inline-label,
+        .sales-credit-inline-label {
+            display: block;
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 0.03em;
+            text-transform: uppercase;
+            color: #9a3412;
+        }
+        .sales-credit-inline-label { color: #1d4ed8; }
     </style>
 
 </head>
