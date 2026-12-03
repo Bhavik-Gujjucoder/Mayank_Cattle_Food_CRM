@@ -1562,10 +1562,8 @@ class WeeklyReportService
         if (array_key_exists('driver_contact', $data)) {
             $tripFields['driver_contact'] = $data['driver_contact'] ?: null;
         }
-        foreach (['bill_to_name', 'bill_to_city', 'bill_to_address'] as $billToField) {
-            if (array_key_exists($billToField, $data)) {
-                $tripFields[$billToField] = self::blankToNull($data[$billToField] ?? null);
-            }
+        if (array_key_exists('bill_to_dealer_id', $data)) {
+            $tripFields = array_merge($tripFields, self::billToSnapshot($data['bill_to_dealer_id'] ?? null));
         }
         $trip->update($tripFields);
         if (array_key_exists('transport_id', $tripFields) || array_key_exists('truck_number', $tripFields) || array_key_exists('driver_contact', $tripFields)) {
@@ -1720,13 +1718,42 @@ class WeeklyReportService
             'truck_number' => $data['truck_number'] ?? null,
             'driver_contact' => $data['driver_contact'] ?? null,
             'note' => $data['note'] ?? null,
-            'bill_to_name' => self::blankToNull($data['bill_to_name'] ?? null),
-            'bill_to_city' => self::blankToNull($data['bill_to_city'] ?? null),
-            'bill_to_address' => self::blankToNull($data['bill_to_address'] ?? null),
+            ...self::billToSnapshot($data['bill_to_dealer_id'] ?? null),
             'less_freight_per_qty' => $prepared['freight'],
             'accrued_late_fee' => $prepared['late_fee'],
             'late_fee_dispatch_id' => $prepared['late_fee_dispatch_id'],
         ]);
+    }
+
+    /** Copy the active dealer's name, city, and shop address onto the trip bill. */
+    private static function billToSnapshot(mixed $dealerId): array
+    {
+        $empty = [
+            'bill_to_name' => null,
+            'bill_to_city' => null,
+            'bill_to_address' => null,
+        ];
+        if ($dealerId === null || $dealerId === '') {
+            return $empty;
+        }
+
+        $dealer = \App\Models\DealerManagement::query()
+            ->with(['user:id,name,status', 'city:id,city_name'])
+            ->find((int) $dealerId);
+        if (! $dealer || (int) ($dealer->user?->status ?? 0) !== 1) {
+            throw ValidationException::withMessages([
+                'bill_to_dealer_id' => 'Choose an active dealer for Bill To.',
+            ]);
+        }
+
+        $name = trim((string) ($dealer->user?->name ?: $dealer->firm_shop_name ?: $dealer->applicant_name));
+        $address = trim((string) $dealer->firm_shop_address);
+
+        return [
+            'bill_to_name' => self::blankToNull($name),
+            'bill_to_city' => self::blankToNull($dealer->city?->city_name),
+            'bill_to_address' => self::blankToNull(mb_substr($address, 0, 500)),
+        ];
     }
 
     private static function blankToNull(mixed $value): ?string

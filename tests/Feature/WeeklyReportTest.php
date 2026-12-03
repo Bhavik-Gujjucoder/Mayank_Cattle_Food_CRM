@@ -965,15 +965,27 @@ it('puts several soda orders on one trip with one freight rate and can mark the 
         ],
     ])->assertStatus(422)->assertJsonValidationErrors(['less_freight_per_qty']);
 
+    $billUser = User::factory()->create(['name' => 'Homabhai', 'status' => 1]);
+    $billUser->assignRole('dealer');
+    $billState = \App\Models\StateManagement::create(['state_name' => 'Gujarat', 'status' => 1]);
+    $billCity = \App\Models\CityManagement::create(['state_id' => $billState->id, 'city_name' => 'Dhrrol', 'status' => 1]);
+    $billDealer = DealerManagement::create([
+        'broker_id' => $ctx['dealer']->broker_id,
+        'brand_id' => $ctx['product']->brand_id,
+        'user_id' => $billUser->id,
+        'city_id' => $billCity->id,
+        'code_no' => 'D-BILL-'.uniqid(),
+        'firm_shop_name' => 'Homabhai Firm',
+        'firm_shop_address' => 'Shop 2',
+    ]);
+
     $this->postJson(route('weekly-report.trips.store', $report), [
         'dealer_id' => $ctx['dealer']->id,
         'less_freight_per_qty' => 2,
         'transport_id' => $transporter->id,
         'truck_number' => 'GJ-23-AB-4410',
         'driver_contact' => '9876543210',
-        'bill_to_name' => 'Homabhai',
-        'bill_to_city' => 'Dhrrol',
-        'bill_to_address' => 'Shop 2',
+        'bill_to_dealer_id' => $billDealer->id,
         'lines' => [
             ['order_item_id' => $ctx['orderItem']->id, 'quantity' => 80],
             ['order_item_id' => $secondItem->id, 'quantity' => 30],

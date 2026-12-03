@@ -323,13 +323,12 @@
         margin-bottom: 0 !important;
         border: none !important;
         width: 100%;
-        min-width: 1280px;
+        min-width: 1240px;
         table-layout: auto;
     }
 
-    .weekly-report-module .weekly-report-items-table col.wr-col-order-no { width: 72px; }
-    .weekly-report-module .weekly-report-items-table col.wr-col-order-id { width: 148px; }
-    .weekly-report-module .weekly-report-items-table col.wr-col-product { width: 200px; }
+    .weekly-report-module .weekly-report-items-table col.wr-col-order-no { width: 168px; }
+    .weekly-report-module .weekly-report-items-table col.wr-col-type { width: 84px; }
     .weekly-report-module .weekly-report-items-table col.wr-col-dealer { width: 200px; }
     .weekly-report-module .weekly-report-items-table col.wr-col-city { width: 140px; }
     .weekly-report-module .weekly-report-items-table col.wr-col-qty { width: 96px; }
@@ -341,7 +340,7 @@
     .weekly-report-module .weekly-report-items-table col.wr-col-contact { width: 118px; }
     .weekly-report-module .weekly-report-items-table col.wr-col-note { width: 210px; }
     .weekly-report-module .weekly-report-items-table col.wr-col-status { width: 92px; }
-    .weekly-report-module .weekly-report-items-table col.wr-col-action { width: 220px; }
+    .weekly-report-module .weekly-report-items-table col.wr-col-action { width: 132px; }
 
     .weekly-report-module .weekly-report-items-table thead th {
         font-size: 11px;
@@ -485,11 +484,18 @@
 
     .weekly-report-module .wr-row-actions {
         display: flex;
-        flex-direction: row;
+        flex-direction: column;
         flex-wrap: nowrap;
         gap: 0.35rem;
-        align-items: center;
-        min-width: 200px;
+        align-items: stretch;
+        min-width: 0;
+    }
+
+    .weekly-report-module td.wr-cell-action .wr-row-actions .btn,
+    .weekly-report-module td.wr-cell-action .wr-row-actions form,
+    .weekly-report-module td.wr-cell-action .wr-row-actions a.btn {
+        width: 100%;
+        justify-content: center;
     }
 
     .weekly-report-module .wr-row-actions .btn {
@@ -532,6 +538,98 @@
         padding: 0.45rem 0.6rem;
         height: 100%;
         background: #fff;
+    }
+
+    .weekly-report-module .wr-dispatch-counts {
+        margin-top: 0.85rem;
+        padding-top: 0.75rem;
+        border-top: 1px dashed #e2e8f0;
+    }
+
+    .weekly-report-module .wr-count-card {
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 0.7rem 0.8rem;
+        background: #fff;
+    }
+
+    .weekly-report-module .wr-count-card--retail {
+        background: #fff8f1;
+        border-color: #f3d2b0;
+    }
+
+    .weekly-report-module .wr-count-card--soda {
+        background: #f4f8ff;
+        border-color: #d5e3f7;
+    }
+
+    .weekly-report-module .wr-count-kicker {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+    }
+
+    .weekly-report-module .wr-count-card--retail .wr-count-kicker { color: #b45309; }
+    .weekly-report-module .wr-count-card--soda .wr-count-kicker { color: #1d4ed8; }
+
+    .weekly-report-module .wr-count-title {
+        font-size: 14px;
+        font-weight: 700;
+        color: #1e293b;
+        margin-bottom: 0.15rem;
+    }
+
+    .weekly-report-module .wr-count-figure {
+        font-size: 1.35rem;
+        font-weight: 700;
+        color: #9a3412;
+        line-height: 1.2;
+        margin: 0.35rem 0;
+    }
+
+    .weekly-report-module .wr-count-empty {
+        color: #64748b;
+        font-size: 13px;
+        margin: 0.45rem 0;
+    }
+
+    .weekly-report-module .wr-soda-products {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 0.35rem;
+        margin-top: 0.55rem;
+    }
+
+    .weekly-report-module .wr-product-qty {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        background: #fff;
+        border: 1px solid #e2e8f0;
+        border-radius: 6px;
+        padding: 0.4rem 0.6rem;
+    }
+
+    .weekly-report-module .wr-product-qty-name {
+        font-size: 13px;
+        font-weight: 600;
+        color: #1e293b;
+        min-width: 0;
+    }
+
+    .weekly-report-module .wr-product-qty-value {
+        font-size: 14px;
+        font-weight: 700;
+        color: #1d4ed8;
+        white-space: nowrap;
+    }
+
+    @media (min-width: 768px) {
+        .weekly-report-module .wr-soda-products {
+            grid-template-columns: 1fr 1fr;
+        }
     }
 
     .weekly-report-module .wr-footer-label {
@@ -799,6 +897,36 @@
         border-top: 2px solid #d7dee8;
     }
 
+    .weekly-report-module .wr-drag-handle {
+        border: 0;
+        background: transparent;
+        color: #6c757d;
+        cursor: grab;
+        padding: 0;
+        line-height: 1;
+        flex: 0 0 auto;
+    }
+
+    .weekly-report-module .wr-drag-handle:active {
+        cursor: grabbing;
+    }
+
+    .weekly-report-module .wr-drag-handle i {
+        pointer-events: none;
+    }
+
+    .weekly-report-module .weekly-report-items-table tr.wr-row-dragging > td {
+        opacity: 0.45;
+    }
+
+    .weekly-report-module .weekly-report-items-table tr.wr-row-drop-before > td {
+        box-shadow: inset 0 2px 0 #0d6efd;
+    }
+
+    .weekly-report-module .weekly-report-items-table tr.wr-row-drop-after > td {
+        box-shadow: inset 0 -2px 0 #0d6efd;
+    }
+
     .weekly-report-module .wr-trip-expand {
         width: 32px;
         height: 32px;
@@ -823,6 +951,23 @@
         border-radius: 8px;
         padding: 10px 12px;
         margin: 4px 0 8px;
+    }
+
+    .weekly-report-module .wr-trip-charges-bar {
+        background: #fff;
+        border: 1px solid #e4e7ec;
+        border-radius: 6px;
+        padding: 0.55rem 0.65rem 0.45rem;
+        margin-bottom: 0.65rem;
+    }
+
+    .weekly-report-module .wr-trip-charges-bar .col-form-label {
+        display: block;
+        font-size: 12px;
+        font-weight: 500;
+        margin-bottom: 0.15rem;
+        padding: 0;
+        line-height: 1.3;
     }
 
     .weekly-report-module .wr-detail-head {
@@ -857,6 +1002,7 @@
         .weekly-report-module .modal,
         .weekly-report-module form[id$="FilterForm"],
         .weekly-report-module .wr-day-hint,
+        .weekly-report-module .wr-drag-handle,
         .weekly-report-module .wr-trip-expand {
             display: none !important;
         }

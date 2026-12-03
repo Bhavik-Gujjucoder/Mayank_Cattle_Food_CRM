@@ -84,6 +84,19 @@
 </div>
 
 @if (!empty($canUpdateDispatchPayment))
+    <style>
+        #dpp_bill_to.bill-to-mark {
+            display: block;
+            width: 100%;
+            margin-top: 0;
+            padding: 0.45rem 0.75rem;
+            font-size: 14px;
+            font-weight: 600;
+            line-height: 1.45;
+            white-space: normal;
+            height: auto;
+        }
+    </style>
     <div class="modal fade" id="dppDispatchPaymentModal" tabindex="-1" aria-labelledby="dppDispatchPaymentModalLabel"
         aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-scrollable">
@@ -105,6 +118,10 @@
                             <div class="col-md-6">
                                 <label class="col-form-label">Dealer</label>
                                 <input type="text" class="form-control" id="dpp_dealer_name" readonly>
+                            </div>
+                            <div class="col-12">
+                                <label class="col-form-label">Bill To</label>
+                                <div id="dpp_bill_to" class="form-control" style="height:auto; min-height:38px; white-space:normal;">—</div>
                             </div>
                             <div class="col-md-6">
                                 <label class="col-form-label">Brand</label>
@@ -276,6 +293,7 @@ $(document).ready(function () {
 
         $('#dpp_order_label, #dpp_dealer_name, #dpp_brand_name, #dpp_product_name, #dpp_no_of_bags, #dpp_dispatch_date, #dpp_truck_number')
             .val('Loading…');
+        $('#dpp_bill_to').text('Loading…').removeClass('bill-to-mark');
         dppSetStatus(0, '');
         dppSetReceivable({});
 
@@ -293,6 +311,8 @@ $(document).ready(function () {
 
                 $('#dpp_order_label').val(res.order.unique_order_id || '—');
                 $('#dpp_dealer_name').val(res.order.dealer_name || '—');
+                var billTo = (res.order && res.order.bill_to) ? res.order.bill_to : '';
+                $('#dpp_bill_to').text(billTo || '—').toggleClass('bill-to-mark', billTo !== '');
                 $('#dpp_brand_name').val(res.order.brand_name || '—');
                 $('#dpp_product_name').val((res.product.name || '—') + (res.product.unit ? (' (' + res.product.unit + ')') : ''));
                 $('#dpp_no_of_bags').val(res.dispatch.no_of_bags || '—');

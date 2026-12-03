@@ -406,9 +406,7 @@ class WeeklyReportController extends Controller
             'truck_number' => 'nullable|string|max:100',
             'driver_contact' => 'nullable|string|max:20',
             'note' => 'nullable|string|max:2000',
-            'bill_to_name' => 'nullable|string|max:255|required_with:bill_to_city,bill_to_address',
-            'bill_to_city' => 'nullable|string|max:255',
-            'bill_to_address' => 'nullable|string|max:500',
+            'bill_to_dealer_id' => 'nullable|integer|exists:dealer_management,id',
             'lines' => 'required|array|min:1',
             'lines.*.order_item_id' => ['required', Rule::exists('order_items', 'id')->whereNull('deleted_at')],
             'lines.*.quantity' => 'required|integer|min:1',
@@ -418,7 +416,7 @@ class WeeklyReportController extends Controller
             'lines.min' => 'Select at least one order and enter a quantity.',
             'less_freight_per_qty.numeric' => 'Please enter a valid less freight amount.',
             'less_freight_per_qty.min' => 'Less freight cannot be negative.',
-            'bill_to_name.required_with' => 'Enter the bill to name when a city or address is filled.',
+            'bill_to_dealer_id.exists' => 'Choose an active dealer for Bill To.',
         ]);
 
         if (! empty($validated['dealer_id']) && ! SalesScope::userCanFilterByDealer((int) $validated['dealer_id'])) {
@@ -551,9 +549,7 @@ class WeeklyReportController extends Controller
             'transport_id' => 'nullable|exists:users,id',
             'truck_number' => 'nullable|string|max:100',
             'driver_contact' => 'nullable|string|max:20',
-            'bill_to_name' => 'nullable|string|max:255|required_with:bill_to_city,bill_to_address',
-            'bill_to_city' => 'nullable|string|max:255',
-            'bill_to_address' => 'nullable|string|max:500',
+            'bill_to_dealer_id' => 'nullable|integer|exists:dealer_management,id',
         ]);
 
         try {

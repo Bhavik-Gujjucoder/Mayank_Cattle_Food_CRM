@@ -1069,7 +1069,8 @@ describe('paymentPopupData', function () {
                 'product' => ['name'],
             ]);
 
-        expect($response->json('success'))->toBeTrue();
+        expect($response->json('success'))->toBeTrue()
+            ->and($response->json('order.bill_to'))->toBe('');
     });
 
     it('returns correct base_amount based on unit_price and no_of_bags', function () {

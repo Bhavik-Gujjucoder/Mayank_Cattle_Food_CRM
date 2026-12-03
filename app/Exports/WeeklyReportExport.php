@@ -308,7 +308,7 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents
         $late = $retail ? 0.0 : round((float) ($lateFeeRow->accrued_late_fee ?? 0), 2);
 
         return [
-            (string) $item->sort_order,
+            $item->order?->unique_order_id ?? '—',
             $item->order?->unique_order_id ?? '—',
             $retail ? 'Retail order' : 'Soda order',
             $item->product?->name ?? '—',

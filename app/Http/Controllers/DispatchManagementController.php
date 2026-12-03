@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Exports\DispatchManagementExport;
 use App\Models\DealerManagement;
 use App\Models\DispatchManagement;
 use App\Models\DispatchTrip;
@@ -21,6 +22,7 @@ use App\Services\WeeklyReportService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Maatwebsite\Excel\Facades\Excel;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Yajra\DataTables\DataTables;
@@ -31,7 +33,7 @@ class DispatchManagementController extends Controller
         protected SequentialDispatchService $sequentialDispatch,
         protected WeeklyReportService $weeklyReports,
     ) {
-        $this->middleware('permission:view-dispatch')->only(['index', 'show', 'tripLines', 'rowDetail']);
+        $this->middleware('permission:view-dispatch')->only(['index', 'show', 'tripLines', 'rowDetail', 'export']);
         $this->middleware('permission:add-dispatch')->only(['create']);
         $this->middleware('permission:edit-dispatch')->only(['edit']);
     }
@@ -313,6 +315,66 @@ class DispatchManagementController extends Controller
         return view('dispatch_management.index', $data);
     }
 
+    public function export(Request $request)
+    {
+        $query = SalesScope::scopeDispatches(DispatchManagement::query());
+        $query = $this->applyDispatchIndexFilters($query, $request);
+        $query = $this->groupDispatchIndexByTrip($query);
+
+        $records = $query->with([
+            'order.dealer.user',
+            'order.dealer.city',
+            'orderItem.product',
+            'transporter',
+            'lateFeeDispatch.order:id,unique_order_id',
+            'trip.transporter',
+            'trip.lateFeeDispatch.order:id,unique_order_id',
+            'trip.dispatches.order',
+            'trip.dispatches.orderItem.product',
+        ])->reorder()->orderByDesc('dispatch_management.id')->get();
+
+        if ($records->isEmpty()) {
+            return redirect()
+                ->route('dispatch.index', $request->only(['date_from', 'date_to', 'dealer_id', 'order_type', 'order_id', 'product_id', 'trip_id']))
+                ->with('error', 'No records found to export for the current filters.');
+        }
+
+        return Excel::download(
+            new DispatchManagementExport($records, $this->dispatchExportFilterLabel($request), app(PaymentReceivableService::class)),
+            'dispatch-management-'.now()->format('Y-m-d').'.xlsx'
+        );
+    }
+
+    private function dispatchExportFilterLabel(Request $request): string
+    {
+        $parts = [];
+        if ($request->filled('date_from') || $request->filled('date_to')) {
+            $from = $request->filled('date_from') ? \Carbon\Carbon::parse($request->date_from)->format('d M Y') : '…';
+            $to = $request->filled('date_to') ? \Carbon\Carbon::parse($request->date_to)->format('d M Y') : '…';
+            $parts[] = 'Date '.$from.' to '.$to;
+        } else {
+            $parts[] = 'Current financial year, unpaid and partial';
+        }
+        if ($request->filled('order_type') && $request->order_type !== 'all') {
+            $parts[] = ucfirst($request->order_type);
+        }
+        if ($request->filled('dealer_id') && $request->dealer_id !== 'all') {
+            $dealer = DealerManagement::query()->with('user:id,name')->find($request->dealer_id);
+            $parts[] = 'Dealer '.($dealer?->user?->name ?? $dealer?->firm_shop_name ?? $request->dealer_id);
+        }
+        if ($request->filled('order_id') && $request->order_id !== 'all') {
+            $parts[] = 'Order '.(OrderManagement::query()->whereKey($request->order_id)->value('unique_order_id') ?? $request->order_id);
+        }
+        if ($request->filled('trip_id') && $request->trip_id !== 'all') {
+            $parts[] = 'Trip DD-'.$request->trip_id;
+        }
+        if ($request->filled('product_id') && $request->product_id !== 'all') {
+            $parts[] = 'Product '.(Product::query()->whereKey($request->product_id)->value('name') ?? $request->product_id);
+        }
+
+        return implode(' · ', $parts);
+    }
+
     /* ------------------------------------------------------------------ */
     /*  ORDER HISTORY  — dispatch history for one specific order          */
     /* ------------------------------------------------------------------ */
@@ -589,9 +651,7 @@ class DispatchManagementController extends Controller
             'truck_number' => 'required|string|max:100',
             'driver_contact' => 'required|string|max:20',
             'note' => 'nullable|string|max:2000',
-            'bill_to_name' => 'nullable|string|max:255|required_with:bill_to_city,bill_to_address',
-            'bill_to_city' => 'nullable|string|max:255',
-            'bill_to_address' => 'nullable|string|max:500',
+            'bill_to_dealer_id' => 'nullable|integer|exists:dealer_management,id',
             'mark_paid' => 'nullable|boolean',
             'status' => 'nullable|in:0,1,2',
             'partial_paid_amount' => 'nullable|numeric|min:0|required_if:status,2',
@@ -604,7 +664,7 @@ class DispatchManagementController extends Controller
             'transport_id.required' => 'Please select a transporter.',
             'truck_number.required' => 'Truck number is required.',
             'driver_contact.required' => 'Driver contact is required.',
-            'bill_to_name.required_with' => 'Enter the bill to name when a city or address is filled.',
+            'bill_to_dealer_id.exists' => 'Choose an active dealer for Bill To.',
             'status.required' => 'Choose a payment status for this trip.',
             'partial_paid_amount.required_if' => 'Please enter the paid amount.',
         ]);
@@ -716,6 +776,7 @@ class DispatchManagementController extends Controller
                 'unique_order_id' => $dispatchTrip->label(),
                 'brand_name' => $order?->brand?->name ?? '—',
                 'dealer_name' => $order?->dealer?->user?->name ?? $dispatchTrip->dealer?->user?->name ?? $dispatchTrip->dealer?->firm_shop_name ?? '—',
+                'bill_to' => $dispatchTrip->billToText() !== '' ? $dispatchTrip->billToText() : null,
                 'payment_type' => $receivableService->paymentTypeFor($order),
             ],
             'product' => [
@@ -839,6 +900,7 @@ class DispatchManagementController extends Controller
             'order.brand:id,name',
             'order.dealer:id,user_id,firm_shop_name',
             'order.dealer.user:id,name',
+            'trip:id,bill_to_name,bill_to_city,bill_to_address',
             'product:id,name,unit',
             'orderItem:id,unit_price',
             'transporter:id,name,phone_no',
@@ -882,6 +944,7 @@ class DispatchManagementController extends Controller
                 'unique_order_id' => $dispatch->order?->unique_order_id ?? '—',
                 'brand_name'    => $dispatch->order?->brand?->name ?? '—',
                 'dealer_name'   => $dispatch->order?->dealer?->user?->name ?? $dispatch->order?->dealer?->firm_shop_name ?? '—',
+                'bill_to'       => ($dispatch->trip && $dispatch->trip->billToText() !== '') ? $dispatch->trip->billToText() : null,
                 'payment_type'  => $receivableService->paymentTypeFor($dispatch),
             ],
             'product' => [

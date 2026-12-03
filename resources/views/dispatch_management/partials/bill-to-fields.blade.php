@@ -6,13 +6,22 @@
     $billToAddress = $billToAddress ?? '';
     $billToKey = $billToKey ?? 'bill-to';
     $billToSlot = $billToSlot ?? 'stack';
-    $billToOpen = trim((string) $billToName) !== '' || trim((string) $billToCity) !== '' || trim((string) $billToAddress) !== '';
-    $billToCities = once(fn () => \App\Models\CityManagement::query()
-        ->where('status', 1)
-        ->with('state:id,state_name')
-        ->orderBy('city_name')
-        ->get(['id', 'city_name', 'state_id']));
-    $knownCity = $billToCities->contains(fn ($city) => $city->city_name === $billToCity);
+    $billToDealerId = $billToDealerId ?? null;
+    $billToOpen = trim((string) $billToName) !== '' || trim((string) $billToCity) !== '' || trim((string) $billToAddress) !== '' || ! empty($billToDealerId);
+    $billToDealers = once(fn () => \App\Models\DealerManagement::query()
+        ->whereHas('user', fn ($query) => $query->where('status', 1)->whereHas('roles', fn ($roles) => $roles->where('name', 'dealer')))
+        ->with(['user:id,name,status', 'city:id,city_name'])
+        ->get()
+        ->sortBy(fn ($dealer) => strtolower($dealer->user?->name ?? $dealer->firm_shop_name ?? ''))
+        ->values());
+    if (! $billToDealerId && $billToName !== '') {
+        $billToDealerId = $billToDealers->first(function ($dealer) use ($billToName, $billToCity) {
+            $name = $dealer->user?->name ?: $dealer->firm_shop_name;
+
+            return strcasecmp((string) $name, (string) $billToName) === 0
+                && (string) ($dealer->city?->city_name ?? '') === (string) $billToCity;
+        })?->id;
+    }
     $showButton = in_array($billToSlot, ['button', 'stack'], true);
     $showPanel = in_array($billToSlot, ['panel', 'stack'], true);
 @endphp
@@ -30,47 +39,31 @@
         @unless ($billToOpen) hidden @endunless>
         <div class="bill-to-card">
             <div class="bill-to-card-title">Bill to</div>
-        @if ($billToSlot === 'stack')
-            <input type="text" name="bill_to_name" class="form-control {{ $billToSize }} {{ $billToPrefix }}bill-to-name mb-1" maxlength="255" placeholder="Name" value="{{ $billToName }}" @disabled(! $billToOpen)>
-            <select name="bill_to_city" class="form-select {{ $billToSize }} bill-to-city-select {{ $billToPrefix }}bill-to-city mb-1" @disabled(! $billToOpen)>
-                <option value="">— Select city —</option>
-                @if ($billToCity !== '' && ! $knownCity)
-                    <option value="{{ $billToCity }}" selected>{{ $billToCity }}</option>
-                @endif
-                @foreach ($billToCities as $city)
-                    <option value="{{ $city->city_name }}" @selected($billToCity === $city->city_name)>
-                        {{ $city->city_name }}{{ $city->state?->state_name ? ' — '.$city->state->state_name : '' }}
-                    </option>
-                @endforeach
-            </select>
-            <input type="text" name="bill_to_address" class="form-control {{ $billToSize }} {{ $billToPrefix }}bill-to-address" maxlength="500" placeholder="Address" value="{{ $billToAddress }}" @disabled(! $billToOpen)>
-        @else
-            <div class="row g-2">
-                <div class="col-12 col-md-4">
-                    <label class="col-form-label">Name</label>
-                    <input type="text" name="bill_to_name" class="form-control {{ $billToSize }} {{ $billToPrefix }}bill-to-name" maxlength="255" placeholder="Name" value="{{ $billToName }}" @disabled(! $billToOpen)>
-                </div>
-                <div class="col-12 col-md-4">
-                    <label class="col-form-label">City</label>
-                    <select name="bill_to_city" class="form-select {{ $billToSize }} bill-to-city-select {{ $billToPrefix }}bill-to-city" @disabled(! $billToOpen)>
-                        <option value="">— Select city —</option>
-                        @if ($billToCity !== '' && ! $knownCity)
-                            <option value="{{ $billToCity }}" selected>{{ $billToCity }}</option>
-                        @endif
-                        @foreach ($billToCities as $city)
-                            <option value="{{ $city->city_name }}" @selected($billToCity === $city->city_name)>
-                                {{ $city->city_name }}{{ $city->state?->state_name ? ' — '.$city->state->state_name : '' }}
+            <div class="{{ $billToSlot === 'stack' ? '' : 'row g-2' }}">
+                <div class="{{ $billToSlot === 'stack' ? '' : 'col-12 col-md-6' }}">
+                    <label class="col-form-label">Dealer</label>
+                    <select name="bill_to_dealer_id" class="form-select {{ $billToSize }} bill-to-dealer-select {{ $billToPrefix }}bill-to-dealer" @disabled(! $billToOpen)>
+                        <option value="">— Select dealer —</option>
+                        @foreach ($billToDealers as $dealer)
+                            @php
+                                $dealerLabel = $dealer->user?->name ?: $dealer->firm_shop_name;
+                                $dealerCity = $dealer->city?->city_name;
+                            @endphp
+                            <option value="{{ $dealer->id }}"
+                                data-city="{{ $dealerCity }}"
+                                data-address="{{ $dealer->firm_shop_address }}"
+                                @selected((int) $billToDealerId === (int) $dealer->id)>
+                                {{ $dealerCity ? $dealerLabel.' — '.$dealerCity : $dealerLabel }}
                             </option>
                         @endforeach
                     </select>
-                </div>
-                <div class="col-12 col-md-4">
-                    <label class="col-form-label">Address</label>
-                    <input type="text" name="bill_to_address" class="form-control {{ $billToSize }} {{ $billToPrefix }}bill-to-address" maxlength="500" placeholder="Address" value="{{ $billToAddress }}" @disabled(! $billToOpen)>
+                    <div class="small text-muted bill-to-preview mt-1"></div>
+                    @if ($billToOpen && ! $billToDealerId && $billToName !== '')
+                        <div class="small text-muted">Saved bill to {{ trim($billToName.($billToCity !== '' ? ', '.$billToCity : '')) }} is not an active dealer. Choose a dealer or close Bill To.</div>
+                    @endif
                 </div>
             </div>
-        @endif
-        <span class="text-danger small d-block bill_to_name_error"></span>
+        <span class="text-danger small d-block bill_to_dealer_id_error"></span>
         </div>
     </div>
 @endif
@@ -83,7 +76,7 @@
         .modal .bill-to-toggle { height: 38px; min-height: 38px; }
         .bill-to-panel[hidden] { display: none !important; }
         .bill-to-panel .select2-container { width: 100% !important; }
-        .bill-to-panel .bill_to_name_error:empty { display: none; }
+        .bill-to-panel .bill_to_dealer_id_error:empty { display: none; }
         .bill-to-panel--sm .form-control,
         .bill-to-panel--sm .form-select,
         .bill-to-panel--sm .select2-container--default .select2-selection--single { height: 32px !important; min-height: 32px !important; }
@@ -112,13 +105,31 @@
             field.disabled = !open;
         });
         if (open && window.jQuery) {
-            var $city = window.jQuery(panel).find('select.bill-to-city-select');
+            var $dealer = window.jQuery(panel).find('select.bill-to-dealer-select');
             if (window.enableWrSearch) {
-                window.enableWrSearch($city);
-            } else if (window.jQuery.fn.select2 && !$city.hasClass('select2-hidden-accessible')) {
-                $city.select2({ width: '100%', dropdownParent: window.jQuery(document.body) });
+                window.enableWrSearch($dealer);
+            } else if (window.jQuery.fn.select2 && !$dealer.hasClass('select2-hidden-accessible')) {
+                $dealer.select2({ width: '100%', dropdownParent: window.jQuery(document.body) });
             }
+            $dealer.off('change.billto').on('change.billto', function () {
+                wrBillToPreview(panel);
+            });
         }
+        wrBillToPreview(panel);
+    }
+    function wrBillToPreview(panel) {
+        var select = panel.querySelector('select.bill-to-dealer-select');
+        var preview = panel.querySelector('.bill-to-preview');
+        if (!select || !preview) return;
+        var option = select.options[select.selectedIndex];
+        if (!option || !option.value) {
+            preview.textContent = '';
+            return;
+        }
+        var parts = [option.getAttribute('data-city') || '', option.getAttribute('data-address') || ''].filter(function (part) {
+            return part !== '';
+        });
+        preview.textContent = parts.join(', ');
     }
     document.addEventListener('click', function (event) {
         var button = event.target.closest ? event.target.closest('.bill-to-toggle') : null;
