@@ -160,6 +160,10 @@
                                 <input type="text" class="form-control" id="dpp_less_freight" readonly>
                             </div>
                             <div class="col-md-4">
+                                <label class="col-form-label">Credit / return</label>
+                                <input type="text" class="form-control" id="dpp_credit_off" readonly>
+                            </div>
+                            <div class="col-md-4">
                                 <label class="col-form-label">Final Amount</label>
                                 <input type="text" class="form-control" id="dpp_base_amount" readonly>
                             </div>
@@ -254,6 +258,7 @@ $(document).ready(function () {
         receivable = receivable || {};
         $('#dpp_gross_amount').val(dppFormatMoney(receivable.gross_amount));
         $('#dpp_less_freight').val(dppFormatMoney(receivable.less_freight));
+        $('#dpp_credit_off').val(dppFormatMoney(receivable.credit_off));
         $('#dpp_base_amount').val(dppFormatMoney(receivable.base_amount));
         $('#dpp_accrued_late_fee').val(dppFormatMoney(receivable.accrued_late_fee));
         $('#dpp_total_receivable').val(dppFormatMoney(receivable.total_receivable));

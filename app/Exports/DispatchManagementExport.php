@@ -188,7 +188,7 @@ class DispatchManagementExport implements FromArray, WithStyles, WithEvents
             $this->money($summary['gross_amount']),
             $this->freightText($summary['less_freight'], $trip->less_freight_per_qty, $qty),
             $this->lateText($summary['accrued_late_fee'], $behalf),
-            $this->money($summary['total_receivable']),
+            $this->money($summary['total_receivable']).(((float) ($summary['credit_off'] ?? 0) > 0) ? ' after credit/return '.$this->money((float) $summary['credit_off']) : ''),
             $row->order?->partyLabel() ?? '—',
             $trip->billToText() !== '' ? $trip->billToText() : '—',
             $trip->dispatch_date?->format('d M Y') ?? '—',

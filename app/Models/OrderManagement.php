@@ -96,6 +96,16 @@ class OrderManagement extends Model
         return $this->hasMany(DispatchManagement::class, 'order_id');
     }
 
+    public function creditNotes()
+    {
+        return $this->hasMany(CreditNote::class, 'order_id');
+    }
+
+    public function creditAllocation()
+    {
+        return $this->hasOne(OrderCreditAllocation::class, 'order_id');
+    }
+
     /* ── Helpers ─────────────────────────────────────────────────── */
 
     /**

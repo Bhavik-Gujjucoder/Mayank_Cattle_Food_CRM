@@ -114,6 +114,7 @@
                             <div class="small text-muted mt-1" id="sodaDispatchTripSummary">No orders selected.</div>
                             <div class="small mt-1" id="sodaDispatchTripTotal"></div>
                             <div id="sodaDispatchTripLines" class="mt-2"></div>
+                            <div class="trip-credit-box mt-2"></div>
                             <span class="text-danger small d-block lines_error"></span>
                         </div>
                     </div>

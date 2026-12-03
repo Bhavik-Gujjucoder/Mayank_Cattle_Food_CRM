@@ -6,6 +6,7 @@ use App\Exports\DealersExport;
 use App\Http\Controllers\Concerns\ExportsExcel;
 use App\Models\BrandManagement;
 use App\Models\CityManagement;
+use App\Models\DealerCreditLedger;
 use App\Models\DealerManagement;
 use App\Models\StateManagement;
 use App\Models\User;
@@ -186,6 +187,7 @@ class DealerManagementController extends Controller
 
                     $action_btn = '<div class="dropdown table-action"><a href="#" class="action-icon" data-bs-toggle="dropdown"><i class="fa fa-ellipsis-v"></i></a><div class="dropdown-menu dropdown-menu-right">';
 
+                    $action_btn .= '<a href="' . route('dealer.credit-ledger', $row->id) . '" class="dropdown-item"><i class="ti ti-notebook text-primary"></i> Credit ledger</a>';
                     $action_btn .= $canEdit ? $edit_btn : '';
                     $action_btn .= $canDelete ? $delete_btn : '';
 
@@ -561,6 +563,36 @@ class DealerManagementController extends Controller
             ]);
 
         return response()->json($dealers);
+    }
+
+    public function creditLedger(DealerManagement $dealer, \App\Services\DealerCreditService $credits)
+    {
+        $dealer->load('user:id,name');
+        $entries = DealerCreditLedger::query()
+            ->with([
+                'fromOrder:id,unique_order_id',
+                'fromTrip:id',
+                'toOrder:id,unique_order_id',
+                'toTrip:id',
+                'creditNote:id,bags,amount,apply_as',
+            ])
+            ->where('dealer_id', $dealer->id)
+            ->latest('id')
+            ->get();
+
+        return view('dealer.credit-ledger', [
+            'page_title' => 'Credit ledger',
+            'dealer' => $dealer,
+            'entries' => $entries,
+            'free' => $credits->freeBalance((int) $dealer->id),
+        ]);
+    }
+
+    public function creditBalance(DealerManagement $dealer, \App\Services\DealerCreditService $credits)
+    {
+        return response()->json([
+            'free' => $credits->freeBalance((int) $dealer->id),
+        ]);
     }
 
     /* ------------------------------------------------------------------ */

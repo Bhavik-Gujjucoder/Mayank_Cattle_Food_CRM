@@ -373,6 +373,12 @@
                 {{-- Hidden fields for submission — always submitted regardless of visibility --}}
                 <input type="hidden" name="total_order_amount" id="total_order_amount">
                 <input type="hidden" name="grand_total"        id="grand_total">
+                <div class="soda-only mt-3">
+                    <label class="col-form-label" for="credit_amount">Use dealer credit</label>
+                    <input type="number" name="credit_amount" id="credit_amount" class="form-control" min="0" step="0.01" value="{{ old('credit_amount', 0) }}" placeholder="0.00">
+                    <span class="small text-muted" id="credit_amount_hint">Free credit is shown after you choose a dealer. It cannot be more than the order.</span>
+                    <span class="text-danger small d-block">@error('credit_amount'){{ $message }}@enderror</span>
+                </div>
             </div>
 
         </div>{{-- /row --}}
@@ -927,6 +933,17 @@ $(document).ready(function () {
     updateAddBrandLink();
 
     /* ── Auto-fill delivery address when dealer is selected ──── */
+    $(document).on('change', '#dealer_id', function () {
+        var dealerId = $(this).val();
+        $('#credit_amount_hint').text('Free credit is shown after you choose a dealer. It cannot be more than the order.');
+        if (!dealerId) return;
+        $.get("{{ url('dealer') }}/" + dealerId + "/credit-balance", function (res) {
+            var free = parseFloat(res.free) || 0;
+            $('#credit_amount').attr('max', free);
+            $('#credit_amount_hint').text('Free credit ₹ ' + free.toFixed(2) + '. You can use up to this amount, and not more than the order.');
+        });
+    });
+
     $(document).on('change', '#dealer_id', function () {
         var address = $('option:selected', this).data('address') || '';
         $('#delivery_address').val(address);

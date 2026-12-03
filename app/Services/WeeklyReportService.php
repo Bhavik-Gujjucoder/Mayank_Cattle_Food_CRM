@@ -1166,6 +1166,8 @@ class WeeklyReportService
                 ]);
             }
 
+            app(\App\Services\DealerCreditService::class)->applyTripCredits($trip, $data['credit_uses'] ?? []);
+
             return $trip->refresh();
         });
     }
@@ -1229,6 +1231,8 @@ class WeeklyReportService
                     'status' => WeeklyReportItem::STATUS_PENDING,
                 ]);
             }
+
+            app(\App\Services\DealerCreditService::class)->applyTripCredits($trip, []);
         });
     }
 
@@ -1290,6 +1294,8 @@ class WeeklyReportService
                 $order = OrderManagement::with(['items.dispatches'])->find($orderId);
                 $order?->syncPaymentStatusFromDispatches();
             }
+
+            app(\App\Services\DealerCreditService::class)->applyTripCredits($trip->fresh(), $data['credit_uses'] ?? []);
 
             return $trip->refresh();
         });

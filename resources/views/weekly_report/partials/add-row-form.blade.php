@@ -68,6 +68,7 @@
                 </button>
                 <div class="small text-muted wr-trip-summary">No orders selected.</div>
                 <div class="wr-trip-lines"></div>
+                <div class="trip-credit-box mt-2"></div>
                 <span class="text-danger small d-block lines_error"></span>
             </div>
             <div class="col-6 col-xl-2">

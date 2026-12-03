@@ -93,6 +93,12 @@
                 @endif
             </span>
         </div>
+        @if ((float) ($summary['credit_off'] ?? 0) > 0)
+            <div class="d-flex justify-content-between gap-3 py-1">
+                <span class="text-muted">Credit / return</span>
+                <span>{{ $money($summary['credit_off']) }}</span>
+            </div>
+        @endif
         <div class="d-flex justify-content-between gap-3 py-1 border-top mt-1 pt-2">
             <span class="fw-semibold">Final amount</span>
             <span class="fw-semibold">{{ $money($summary['total_receivable']) }}</span>
@@ -152,4 +158,10 @@
             </tbody>
         </table>
     </div>
+    @include('sales.partials.return-lines', [
+        'returns' => \App\Models\CreditNote::query()->forDisplay()
+            ->when($isTrip, fn ($query) => $query->where('dispatch_trip_id', $trip->id))
+            ->when(! $isTrip, fn ($query) => $query->where('dispatch_id', $dispatch->id))
+            ->get(),
+    ])
 </div>

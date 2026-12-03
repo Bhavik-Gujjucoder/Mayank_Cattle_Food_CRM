@@ -113,6 +113,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     /* ------------------------------------------------------------------ */
     Route::get('dealer/quick-create-form', [DealerManagementController::class, 'quickCreateForm'])
         ->name('dealer.quickCreateForm')->middleware('permission:add-dealer');
+    Route::get('dealer/{dealer}/credit-ledger', [DealerManagementController::class, 'creditLedger'])
+        ->name('dealer.credit-ledger');
+    Route::get('dealer/{dealer}/credit-balance', [DealerManagementController::class, 'creditBalance'])
+        ->name('dealer.credit-balance');
     Route::get('dealer/export', [DealerManagementController::class, 'export'])
         ->name('dealer.export')->middleware('permission:export-dealer');
     Route::resource('dealer', DealerManagementController::class)->except(['store', 'update', 'destroy']);
@@ -188,6 +192,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::match(['put', 'patch'], 'dispatch/{dispatch}/payment-status', [DispatchManagementController::class, 'updatePaymentStatus'])
         ->name('dispatch.updatePaymentStatus')->middleware('permission:edit-dispatch');
 
+    Route::post('dispatch/{dispatch}/returns', [DispatchManagementController::class, 'storeReturn'])
+        ->name('dispatch.returns.store')->middleware('permission:edit-dispatch');
+    Route::post('dispatch/trip-credit-preview', [DispatchManagementController::class, 'tripCreditPreview'])
+        ->name('dispatch.tripCreditPreview');
     Route::get('dispatch/export', [DispatchManagementController::class, 'export'])
         ->name('dispatch.export')->middleware('permission:view-dispatch');
     Route::get('dispatch/trips/{dispatchTrip}/lines', [DispatchManagementController::class, 'tripLines'])

@@ -165,6 +165,17 @@
                             @endforeach
                         </select>
                     </div>
+                    <div class="common-hed-form cls-form-select-input" id="dispatchBillToFilterWrap">
+                        <label class="col-form-label">Bill To</label>
+                        <select class="form-select select search-dropdown" id="billToFilter" name="bill_to_dealer_id">
+                            <option value="all">All Bill To</option>
+                            @foreach ($dealers as $dealer)
+                                <option value="{{ $dealer->id }}">
+                                    {{ $dealer->user?->name ?? $dealer->firm_shop_name ?? '—' }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
                 @endif
                 <div class="common-hed-form cls-form-select-input" id="dispatchOrderFilterWrap">
                     <label class="col-form-label">Order</label>
@@ -219,6 +230,7 @@
                         <th class="text-end">Amount</th>
                         <th class="text-end">Final amount</th>
                         <th>Dealer / Party</th>
+                        <th>Bill To</th>
                         <th style="width:130px;">Dispatch Date</th>
                         <th>Transport</th>
                         <th>Truck Number</th>
@@ -345,6 +357,7 @@ withDataTable(function () {
         date_from:  '#dateFrom',
         date_to:    '#dateTo',
         dealer_id:  '#dealerFilter',
+        bill_to_dealer_id: '#billToFilter',
         order_type: '#orderTypeFilter',
         order_id:   '#orderFilter',
         product_id: '#productFilter',
@@ -373,12 +386,15 @@ withDataTable(function () {
 
     function syncOrderTypeFilters() {
         var retail = ($('#orderTypeFilter').val() || 'all') === 'retail';
-        $('#dispatchDealerFilterWrap, #dispatchOrderFilterWrap').toggle(!retail);
+        $('#dispatchDealerFilterWrap, #dispatchBillToFilterWrap, #dispatchOrderFilterWrap').toggle(!retail);
         if (!retail) {
             return;
         }
         if ($('#dealerFilter').length) {
             $('#dealerFilter').val('all').trigger('change.select2');
+        }
+        if ($('#billToFilter').length) {
+            $('#billToFilter').val('all').trigger('change.select2');
         }
         $('#orderFilter').val('all').trigger('change.select2');
     }
@@ -480,6 +496,7 @@ withDataTable(function () {
             var orderType = $('#orderTypeFilter').val() || 'all';
             d.order_type = orderType;
             d.dealer_id  = orderType === 'retail' ? 'all' : ($('#dealerFilter').val() || 'all');
+            d.bill_to_dealer_id = orderType === 'retail' ? 'all' : ($('#billToFilter').val() || 'all');
             d.order_id   = orderType === 'retail' ? 'all' : ($('#orderFilter').val() || 'all');
             d.product_id = $('#productFilter').val() || 'all';
             d.trip_id    = $('#tripFilter').val() || 'all';
@@ -489,6 +506,7 @@ withDataTable(function () {
         { selector: '#dateFrom', key: 'date_from' },
         { selector: '#dateTo', key: 'date_to' },
         { selector: '#dealerFilter', key: 'dealer_id', select2: true },
+        { selector: '#billToFilter', key: 'bill_to_dealer_id', select2: true },
         { selector: '#orderTypeFilter', key: 'order_type', select2: true },
         { selector: '#orderFilter', key: 'order_id', select2: true },
         { selector: '#productFilter', key: 'product_id', select2: true },
@@ -515,6 +533,7 @@ withDataTable(function () {
             { data: 'dispatch_amount', name: 'dispatch_amount', className: 'text-end', orderable: false, searchable: false },
             { data: 'final_amount',    name: 'final_amount',    className: 'text-end', orderable: false, searchable: false },
             { data: 'dealer_name',     name: 'dealer_name',     className: 'dm-party-col', orderable: false, searchable: false },
+            { data: 'bill_to',         name: 'bill_to',                          orderable: false, searchable: false },
             { data: 'dispatch_date',   name: 'dispatch_date',                    orderable: false,  searchable: false },
             { data: 'transporter_name',name: 'transporter_name',                 orderable: false, searchable: false },
             { data: 'truck_number',    name: 'truck_number',                     orderable: false,  searchable: false },
@@ -570,7 +589,7 @@ withDataTable(function () {
     });
     keepDataTablePage(dispatch_table);
 
-    $('#dealerFilter, #orderTypeFilter, #orderFilter, #productFilter, #tripFilter').on('change', function () {
+    $('#dealerFilter, #billToFilter, #orderTypeFilter, #orderFilter, #productFilter, #tripFilter').on('change', function () {
         if (this.id === 'orderTypeFilter') {
             syncOrderTypeFilters();
         }
@@ -611,6 +630,7 @@ withDataTable(function () {
             date_to: $('#dateTo').val() || '',
             order_type: orderType,
             dealer_id: orderType === 'retail' ? 'all' : ($('#dealerFilter').val() || 'all'),
+            bill_to_dealer_id: orderType === 'retail' ? 'all' : ($('#billToFilter').val() || 'all'),
             order_id: orderType === 'retail' ? 'all' : ($('#orderFilter').val() || 'all'),
             product_id: $('#productFilter').val() || 'all',
             trip_id: $('#tripFilter').val() || 'all'
@@ -630,6 +650,9 @@ withDataTable(function () {
 
         if ($('#dealerFilter').length) {
             $('#dealerFilter').val('all');
+        }
+        if ($('#billToFilter').length) {
+            $('#billToFilter').val('all');
         }
         $('#orderTypeFilter, #orderFilter, #productFilter, #tripFilter').val('all');
         $('.search-dropdown').trigger('change.select2');
@@ -784,6 +807,9 @@ $(function () {
         var html = '';
         html = window.formatSodaTripLines ? window.formatSodaTripLines(lines, true) : '';
         $('#sodaDispatchTripLines').html(html);
+        if (window.renderTripCredit) {
+            window.renderTripCredit($('#sodaDispatchTripForm .trip-credit-box'), lines);
+        }
         var total = lines.reduce(function (sum, line) { return sum + (parseInt(line.quantity, 10) || 0); }, 0);
         $('#sodaDispatchTripSummary').text(lines.length ? (lines.length + ' orders · ' + total + ' qty') : 'No orders selected.');
         refreshSodaTripTotal();
@@ -795,11 +821,15 @@ $(function () {
         }
         var rate = parseFloat($('#sodaDispatchTripForm [name="less_freight_per_qty"]').val()) || 0;
         var late = parseFloat($('#sodaDispatchTripForm [name="accrued_late_fee"]').val()) || 0;
-        var totals = window.sodaTripTotals(lines, rate, late);
+        var credit = 0;
+        $('#sodaDispatchTripForm .trip-credit-box input').each(function () {
+            credit += parseFloat($(this).val()) || 0;
+        });
+        var totals = window.sodaTripTotals(lines, rate, late, credit);
         $('#sodaDispatchTripTotal').html(totals.qty ? window.sodaTripTotalHtml(totals) : '');
     }
 
-    $('#sodaDispatchTripForm').on('input change', '[name="less_freight_per_qty"], [name="accrued_late_fee"]', refreshSodaTripTotal);
+    $('#sodaDispatchTripForm').on('input change', '[name="less_freight_per_qty"], [name="accrued_late_fee"], .trip-credit-box input', refreshSodaTripTotal);
 
     var sodaPickerOpenedAt = 0;
     $('#sodaDispatchPickOrders').on('mouseup click', function () {
