@@ -82,6 +82,7 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
         });
         rate = parseFloat(rate) || 0;
         late = parseFloat(late) || 0;
+        var credit = parseFloat(arguments[3]) || 0;
         var freight = qty * rate;
         var unitKeys = Object.keys(units);
         return {
@@ -89,7 +90,8 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
             gross: gross,
             freight: freight,
             late: late,
-            finalAmt: Math.max(0, gross - freight) + late,
+            finalAmt: Math.max(0, gross - freight - credit) + late,
+            credit: credit,
             minPrice: minPrice,
             rateTooHigh: rate > 0 && minPrice !== null && rate > minPrice,
             qtyLabel: unitKeys.length === 1 ? (qty + ' ' + unitKeys[0]) : String(qty)
@@ -104,6 +106,9 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
         if (totals.freight > 0) {
             html += ' − freight ' + money(totals.freight);
         }
+        if (totals.credit > 0) {
+            html += ' − credit ' + money(totals.credit);
+        }
         if (totals.late > 0) {
             html += ' + late fee ' + money(totals.late);
         }
@@ -112,6 +117,37 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
             html += '<div class="text-danger">Freight cannot exceed ' + money(totals.minPrice) + ' per qty.</div>';
         }
         return html;
+    };
+
+    window.renderTripCredit = function ($box, lines) {
+        if (!$box || !$box.length) return;
+        $box.empty();
+        if (!lines || !lines.length) return;
+        $.ajax({
+            url: @json(route('dispatch.tripCreditPreview')),
+            method: 'POST',
+            data: { _token: $('meta[name="csrf-token"]').attr('content'), lines: lines },
+            success: function (res) {
+                var rows = res.rows || [];
+                if (!rows.length) return;
+                var html = '<div class="border rounded p-2"><div class="fw-medium mb-1">Credit reserved on these orders</div>';
+                rows.forEach(function (row) {
+                    html += '<div class="d-flex flex-wrap align-items-center gap-2 mb-1">'
+                        + '<span class="small">' + $('<div>').text(row.order_no).html() + '</span>'
+                        + '<span class="small text-muted">pending ₹ ' + Number(row.pending).toFixed(2) + '</span>';
+                    if (row.last) {
+                        html += '<span class="small">This trip finishes the order, so ₹ ' + Number(row.amount).toFixed(2) + ' is used.</span>';
+                        html += '<input type="hidden" name="credit_uses[' + row.order_id + ']" value="' + row.amount + '">';
+                    } else {
+                        html += '<input type="number" class="form-control form-control-sm" style="max-width:140px" min="0" max="' + row.max + '" step="0.01" name="credit_uses[' + row.order_id + ']" value="0" aria-label="Credit to use">';
+                    }
+                    html += '</div>';
+                });
+                html += '</div>';
+                $box.html(html);
+                $box.find('input').trigger('input');
+            }
+        });
     };
 
     var pendingItemsUrl = @json(route('weekly-report.pendingItems'));

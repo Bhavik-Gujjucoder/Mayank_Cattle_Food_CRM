@@ -407,6 +407,8 @@ class WeeklyReportController extends Controller
             'driver_contact' => 'nullable|string|max:20',
             'note' => 'nullable|string|max:2000',
             'bill_to_dealer_id' => 'nullable|integer|exists:dealer_management,id',
+            'credit_uses' => 'nullable|array',
+            'credit_uses.*' => 'nullable|numeric|min:0',
             'lines' => 'required|array|min:1',
             'lines.*.order_item_id' => ['required', Rule::exists('order_items', 'id')->whereNull('deleted_at')],
             'lines.*.quantity' => 'required|integer|min:1',

@@ -56,4 +56,7 @@
             </table>
         </div>
     @endif
+    @include('sales.partials.return-lines', [
+        'returns' => \App\Models\CreditNote::query()->forDisplay()->where('dispatch_trip_id', $trip->id)->get(),
+    ])
 </div>

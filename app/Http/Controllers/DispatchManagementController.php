@@ -201,21 +201,35 @@ class DispatchManagementController extends Controller
                 })
                 ->addColumn('final_amount', function ($row) use ($receivableService, $summaryFor) {
                     if ($summary = $summaryFor($row)) {
-                        return PaymentReceivableService::formatMoney($summary['total_receivable']);
+                        $html = PaymentReceivableService::formatMoney($summary['total_receivable']);
+                        if ((float) ($summary['credit_off'] ?? 0) > 0) {
+                            $html .= '<div class="small text-muted">after credit/return '.e(PaymentReceivableService::formatMoney($summary['credit_off'])).'</div>';
+                        }
+
+                        return $html;
                     }
 
-                    return PaymentReceivableService::formatMoney($receivableService->baseAmount($row));
+                    $cut = app(\App\Services\DealerCreditService::class)->dispatchCut($row);
+                    $amount = max(0, round($receivableService->baseAmount($row) - $cut, 2));
+                    $html = PaymentReceivableService::formatMoney($amount);
+                    if ($cut > 0) {
+                        $html .= '<div class="small text-muted">after return '.e(PaymentReceivableService::formatMoney($cut)).'</div>';
+                    }
+
+                    return $html;
                 })
                 ->addColumn('transporter_name',fn($row) => $row->transporter?->name ?? '—')
                 ->editColumn('dispatch_date',  fn($row) => $row->dispatch_date?->format('d M Y') ?? '—')
                 ->addColumn('dealer_name', function ($row) {
-                    $name = e($row->order?->partyLabel() ?? $row->orderItem?->order?->partyLabel() ?? '—');
+                    return e($row->order?->partyLabel() ?? $row->orderItem?->order?->partyLabel() ?? '—');
+                })
+                ->addColumn('bill_to', function ($row) {
                     $billTo = ($row->dispatch_trip_id && ! $row->order?->isRetail()) ? $row->trip?->billToText() : '';
-                    if ($billTo) {
-                        return '<div class="dm-party-cell"><div class="dm-party-name">'.$name.'</div><div class="bill-to-mark">Bill to '.e($billTo).'</div></div>';
+                    if ($billTo === '') {
+                        return '—';
                     }
 
-                    return $name;
+                    return '<div class="bill-to-mark">'.e($billTo).'</div>';
                 })
                 ->addColumn('late_fee', function ($row) use ($receivableService) {
                     if ($row->dispatch_trip_id && ! $row->order?->isRetail()) {
@@ -308,11 +322,37 @@ class DispatchManagementController extends Controller
                     return $btn;
                 })
 
-                ->rawColumns(['expand_control', 'unique_order_id', 'order_type', 'dealer_name', 'action', 'is_complete', 'status', 'late_fee'])
+                ->rawColumns(['expand_control', 'unique_order_id', 'order_type', 'dealer_name', 'bill_to', 'action', 'is_complete', 'status', 'late_fee', 'final_amount'])
                 ->make(true);
         }
 
         return view('dispatch_management.index', $data);
+    }
+
+    public function storeReturn(Request $request, DispatchManagement $dispatch, \App\Services\DealerCreditService $credits)
+    {
+        SalesScope::authorizeDispatchAccess($dispatch);
+        $validated = $request->validate([
+            'bags' => 'required|integer|min:1',
+            'note' => 'nullable|string|max:500',
+        ]);
+        $credits->recordReturn($dispatch, (int) $validated['bags'], $validated['note'] ?? null);
+
+        return back()->with('success', 'Bag return recorded on the dealer ledger.');
+    }
+
+    public function tripCreditPreview(Request $request, \App\Services\DealerCreditService $credits)
+    {
+        $lines = $request->validate([
+            'lines' => 'required|array|min:1',
+            'lines.*.order_id' => 'required|integer',
+            'lines.*.order_item_id' => 'required|integer',
+            'lines.*.quantity' => 'required|integer|min:1',
+            'lines.*.unit_price' => 'nullable|numeric|min:0',
+            'lines.*.unique_order_id' => 'nullable|string',
+        ])['lines'];
+
+        return response()->json(['rows' => $credits->previewTripCredits($lines)]);
     }
 
     public function export(Request $request)
@@ -335,7 +375,7 @@ class DispatchManagementController extends Controller
 
         if ($records->isEmpty()) {
             return redirect()
-                ->route('dispatch.index', $request->only(['date_from', 'date_to', 'dealer_id', 'order_type', 'order_id', 'product_id', 'trip_id']))
+                ->route('dispatch.index', $request->only(['date_from', 'date_to', 'dealer_id', 'bill_to_dealer_id', 'order_type', 'order_id', 'product_id', 'trip_id']))
                 ->with('error', 'No records found to export for the current filters.');
         }
 
@@ -362,6 +402,10 @@ class DispatchManagementController extends Controller
             $dealer = DealerManagement::query()->with('user:id,name')->find($request->dealer_id);
             $parts[] = 'Dealer '.($dealer?->user?->name ?? $dealer?->firm_shop_name ?? $request->dealer_id);
         }
+        if ($request->filled('bill_to_dealer_id') && $request->bill_to_dealer_id !== 'all') {
+            $dealer = DealerManagement::query()->with('user:id,name')->find($request->bill_to_dealer_id);
+            $parts[] = 'Bill To '.($dealer?->user?->name ?? $dealer?->firm_shop_name ?? $request->bill_to_dealer_id);
+        }
         if ($request->filled('order_id') && $request->order_id !== 'all') {
             $parts[] = 'Order '.(OrderManagement::query()->whereKey($request->order_id)->value('unique_order_id') ?? $request->order_id);
         }
@@ -383,6 +427,10 @@ class DispatchManagementController extends Controller
         SalesScope::authorizeOrderAccess($order);
 
         $data['page_title']   = 'Dispatch History';
+        $data['creditNotes'] = \App\Models\CreditNote::query()
+            ->forDisplay()
+            ->where('order_id', $order->id)
+            ->get();
         $data['order']        = $order->load([
             'broker',
             'brand',
@@ -393,6 +441,7 @@ class DispatchManagementController extends Controller
             'items.dispatches.transporter',
             'items.dispatches.trip',
             'items.dispatches.lateFeeDispatch.order:id,unique_order_id',
+            'creditAllocation',
         ]);
         $tripIds = $data['order']->items
             ->flatMap(fn ($item) => $item->dispatches->pluck('dispatch_trip_id'))
@@ -652,6 +701,8 @@ class DispatchManagementController extends Controller
             'driver_contact' => 'required|string|max:20',
             'note' => 'nullable|string|max:2000',
             'bill_to_dealer_id' => 'nullable|integer|exists:dealer_management,id',
+            'credit_uses' => 'nullable|array',
+            'credit_uses.*' => 'nullable|numeric|min:0',
             'mark_paid' => 'nullable|boolean',
             'status' => 'nullable|in:0,1,2',
             'partial_paid_amount' => 'nullable|numeric|min:0|required_if:status,2',
@@ -764,6 +815,7 @@ class DispatchManagementController extends Controller
                         ? 'for '.$behalf
                         : '',
                 ]))),
+                'credit_off' => $summary['credit_off'] ?? 0,
                 'total_receivable' => $summary['total_receivable'],
                 'amount_paid' => $summary['amount_paid'],
                 'balance_due' => $summary['balance_due'],
@@ -932,6 +984,7 @@ class DispatchManagementController extends Controller
                         ? 'for ' . $behalf
                         : '',
                 ]))),
+                'credit_off' => app(\App\Services\DealerCreditService::class)->dispatchCut($dispatch),
                 'total_receivable' => $summary['total_receivable'],
                 'amount_paid'      => $summary['amount_paid'],
                 'balance_due'      => $summary['balance_due'],
@@ -1506,6 +1559,19 @@ class DispatchManagementController extends Controller
         if ($request->filled('dealer_id') && $request->dealer_id !== 'all') {
             SalesScope::authorizeDealerId($request->dealer_id);
             $query->whereHas('order', fn (Builder $q) => $q->where('dealer_id', $request->dealer_id));
+        }
+
+        if ($request->filled('bill_to_dealer_id') && $request->bill_to_dealer_id !== 'all') {
+            SalesScope::authorizeDealerId($request->bill_to_dealer_id);
+            $billToName = DealerManagement::query()
+                ->with('user:id,name')
+                ->find($request->bill_to_dealer_id);
+            $name = trim((string) ($billToName?->user?->name ?: $billToName?->firm_shop_name ?: $billToName?->applicant_name));
+            if ($name === '') {
+                $query->whereRaw('0 = 1');
+            } else {
+                $query->whereHas('trip', fn (Builder $q) => $q->where('bill_to_name', $name));
+            }
         }
 
         if ($request->filled('order_id') && $request->order_id !== 'all') {

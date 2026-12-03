@@ -610,6 +610,7 @@
                         <th scope="col" class="no-sort">Amount</th>
                         <th scope="col" class="no-sort">Dispatch</th>
                         <th scope="col" class="no-sort">Due Charges</th>
+                        <th scope="col" class="no-sort">Returns</th>
                         <th scope="col">Payment Status</th>
                         {{-- <th scope="col">Order Status</th> --}}
                         <th scope="col" @unless(auth()->user()->canAny(['edit-order', 'delete-order', 'view-dispatch'])) hidden @endunless>Action</th>
@@ -874,6 +875,12 @@
                     orderable: false,
                     searchable: false,
                     className: 'text-end'
+                },
+                {
+                    data: 'return_summary',
+                    name: 'return_summary',
+                    orderable: false,
+                    searchable: false
                 },
                 {
                     data: 'payment_status',

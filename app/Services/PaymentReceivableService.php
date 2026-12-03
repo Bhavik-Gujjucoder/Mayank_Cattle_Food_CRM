@@ -454,7 +454,9 @@ class PaymentReceivableService
 
     public function totalReceivable(DispatchManagement $dispatch): float
     {
-        return round($this->baseAmount($dispatch) + $this->accruedLateFee($dispatch), 2);
+        $cut = app(\App\Services\DealerCreditService::class)->dispatchCut($dispatch);
+
+        return round(max(0, $this->baseAmount($dispatch) + $this->accruedLateFee($dispatch) - $cut), 2);
     }
 
     public function amountPaid(DispatchManagement $dispatch): float
@@ -507,6 +509,7 @@ class PaymentReceivableService
             'less_freight'          => $this->lessFreightTotal($dispatch),
             'base_amount'           => $this->baseAmount($dispatch),
             'accrued_late_fee'      => $this->accruedLateFee($dispatch),
+            'credit_off'            => app(\App\Services\DealerCreditService::class)->dispatchCut($dispatch),
             'total_receivable'      => $this->totalReceivable($dispatch),
             'amount_paid'           => $this->amountPaid($dispatch),
             'balance_due'           => $this->balanceDue($dispatch),
@@ -554,7 +557,8 @@ class PaymentReceivableService
 
         $gross = round($gross, 2);
         $freight = LessFreight::deduction($quantity, $trip->less_freight_per_qty);
-        $base = round(max(0, $gross - $freight), 2);
+        $creditOff = app(\App\Services\DealerCreditService::class)->tripReduction((int) $trip->id);
+        $base = round(max(0, $gross - $freight - $creditOff), 2);
         $lateFee = round((float) ($trip->accrued_late_fee ?? 0), 2);
         $total = round($base + $lateFee, 2);
         $status = (int) ($trip->status ?? DispatchManagement::STATUS_UNPAID);
@@ -578,6 +582,7 @@ class PaymentReceivableService
             'total_receivable' => $total,
             'amount_paid' => $paid,
             'balance_due' => $status === DispatchManagement::STATUS_PAID ? 0.0 : max(0, round($total - $paid, 2)),
+            'credit_off' => $creditOff,
             'quantity' => $quantity,
             'overdue_days' => max(0, $days - $dueDays),
             'days_since_dispatch' => $days,

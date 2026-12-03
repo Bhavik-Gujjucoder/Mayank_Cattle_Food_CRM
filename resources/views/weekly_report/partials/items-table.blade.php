@@ -4,6 +4,24 @@
 
     $plannedItems = $plannedItems ?? $report->items;
     $orderTypeFilter = $orderTypeFilter ?? null;
+    $returnsByTrip = collect();
+    $returnsByDispatch = collect();
+    $tripIds = $plannedItems->pluck('dispatch_trip_id')->filter()->unique()->values();
+    $dispatchIds = $plannedItems->pluck('dispatch_id')->filter()->unique()->values();
+    if ($tripIds->isNotEmpty() || $dispatchIds->isNotEmpty()) {
+        $dayReturns = \App\Models\CreditNote::query()->forDisplay()
+            ->where(function ($query) use ($tripIds, $dispatchIds) {
+                if ($tripIds->isNotEmpty()) {
+                    $query->whereIn('dispatch_trip_id', $tripIds);
+                }
+                if ($dispatchIds->isNotEmpty()) {
+                    $query->{$tripIds->isNotEmpty() ? 'orWhereIn' : 'whereIn'}('dispatch_id', $dispatchIds);
+                }
+            })
+            ->get();
+        $returnsByTrip = $dayReturns->whereNotNull('dispatch_trip_id')->groupBy('dispatch_trip_id');
+        $returnsByDispatch = $dayReturns->groupBy('dispatch_id');
+    }
 @endphp
 
 <div class="wr-listing-wrap">
@@ -180,7 +198,10 @@
                                         ? \App\Services\PaymentReceivableService::lateFeeSourceLabel($item->dispatch?->late_fee_source)
                                         : ($wrLate > 0 ? 'Manual' : '');
                                     $wrBehalf = \App\Services\PaymentReceivableService::lateFeeBehalfLabel($wrFeeRow->lateFeeDispatch);
-                                    $wrPayable = round($wrFinal + $wrLate, 2);
+                                    $wrCut = (! $wrOnTrip && $item->dispatch)
+                                        ? (float) ($returnsByDispatch->get($item->dispatch_id, collect())->sum('cut_amount'))
+                                        : 0.0;
+                                    $wrPayable = round(max(0, $wrFinal + $wrLate - $wrCut), 2);
                                     $rowLateFee = $locked && $item->dispatch ? $item->dispatch : $item;
                                     $rowLateAmount = round((float) ($rowLateFee->accrued_late_fee ?? 0), 2);
                                     $rowLateBehalf = \App\Services\PaymentReceivableService::lateFeeBehalfLabel($rowLateFee->lateFeeDispatch);
@@ -216,7 +237,23 @@
                                     @if ($wrLate > 0)
                                         <div>+ ₹{{ number_format($wrLate, 2) }} late{{ $wrLateLabel !== '' ? ' (' . $wrLateLabel . ')' : '' }}{{ $wrBehalf !== '' ? ' for ' . $wrBehalf : '' }}</div>
                                     @endif
+                                    @if ($wrCut > 0)
+                                        <div>− ₹{{ number_format($wrCut, 2) }} return</div>
+                                    @endif
                                     <div class="wr-final-figure">₹{{ number_format($wrPayable, 2) }}</div>
+                                    @unless ($wrOnTrip)
+                                        @foreach ($returnsByDispatch->get($item->dispatch_id, collect()) as $note)
+                                            <div class="small mt-1">
+                                                @if ($note->order_id)
+                                                    <a href="{{ route('dispatch.orderHistory', $note->order_id) }}">{{ $note->order?->unique_order_id }}</a>
+                                                @endif
+                                                · {{ $note->product?->name ?? 'Product' }}
+                                                · {{ (int) $note->bags }} bags
+                                                · cut ₹{{ number_format((float) ($note->cut_amount ?? 0), 2) }}
+                                                · credit ₹{{ number_format((float) ($note->earn_amount ?? 0), 2) }}
+                                            </div>
+                                        @endforeach
+                                    @endunless
                                 </div>
                             </td>
                             @if ($isTrip)
@@ -331,6 +368,9 @@
                                                 </tbody>
                                             </table>
                                         </div>
+                                        @include('sales.partials.return-lines', [
+                                            'returns' => $returnsByTrip->get($bucket->first()->dispatch_trip_id, collect()),
+                                        ])
                                     </div>
                                 </td>
                             </tr>

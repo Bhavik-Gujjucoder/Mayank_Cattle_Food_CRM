@@ -235,7 +235,8 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents
         }), 2);
         $freight = $trip ? LessFreight::deduction($qty, $trip->less_freight_per_qty) : 0.0;
         $late = round((float) ($trip?->accrued_late_fee ?? 0), 2);
-        $final = round(max(0, $goods - $freight) + $late, 2);
+        $creditOff = $trip ? app(\App\Services\DealerCreditService::class)->tripReduction((int) $trip->id) : 0.0;
+        $final = round(max(0, $goods - $freight - $creditOff) + $late, 2);
         $units = $rows->map(fn (WeeklyReportItem $row) => $row->product?->unit)->filter()->unique()->values();
         $qtyLabel = $units->count() === 1
             ? ProductUnit::formatWithUnit($qty, $units->first())

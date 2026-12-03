@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\DealerManagement;
 use App\Models\DispatchManagement;
 use App\Models\DispatchTrip;
 use App\Models\OrderManagement;
@@ -191,6 +192,8 @@ class DeliveryPendingPaymentsReportService
             ])
             ->get();
 
+        $billToDealers = $this->dealersByBillToName();
+
         foreach ($trips as $trip) {
             $order = $trip->dispatches->first(fn ($dispatch) => $dispatch->order !== null)?->order;
             if ($order?->isRetail()) {
@@ -201,8 +204,9 @@ class DeliveryPendingPaymentsReportService
                 continue;
             }
 
-            $key = $this->partyGroupKey($order);
-            $row = $rows->get($key) ?? $this->emptyPartyRow($order);
+            $billToDealer = $this->billToDealer($trip, $billToDealers);
+            $key = $this->tripListGroupKey($order, $trip, $billToDealer);
+            $row = $rows->get($key) ?? $this->emptyPartyRow($order, $billToDealer, $trip);
             $row['pending_days_items'][] = $item;
 
             $orderIds = collect($row['orders'])->pluck('order_id');
@@ -228,18 +232,87 @@ class DeliveryPendingPaymentsReportService
     /**
      * @return array<string, mixed>
      */
-    protected function emptyPartyRow(OrderManagement $order): array
+    protected function emptyPartyRow(OrderManagement $order, ?DealerManagement $listDealer = null, ?DispatchTrip $trip = null): array
     {
-        $dealer = $order->dealer;
+        $dealer = $listDealer ?? $order->dealer;
+        $billToName = trim((string) ($trip?->bill_to_name ?? ''));
+        if ($listDealer) {
+            $dealerName = trim((string) ($listDealer->user?->name ?: $listDealer->firm_shop_name ?: $listDealer->applicant_name));
+            $cityName = $listDealer->city?->city_name ?? '—';
+        } elseif ($billToName !== '') {
+            $dealerName = $billToName;
+            $cityName = trim((string) ($trip?->bill_to_city ?? '')) ?: '—';
+        } else {
+            $dealerName = $order->partyLabel();
+            $cityName = $dealer?->city?->city_name ?? '—';
+        }
 
         return [
             'brand_id' => (int) $order->brand_id,
             'brand_name' => $order->brand?->name ?? '—',
-            'city_name' => $dealer?->city?->city_name ?? '—',
-            'dealer_name' => $order->partyLabel(),
+            'city_name' => $cityName !== '' ? $cityName : '—',
+            'dealer_name' => $dealerName !== '' ? $dealerName : '—',
             'orders' => [],
             'pending_days_items' => [],
         ];
+    }
+
+    /**
+     * A trip with Bill To is listed under that dealer. The trip amounts stay as they are.
+     *
+     * @param  array<string, DealerManagement>  $billToDealers
+     */
+    protected function tripListGroupKey(OrderManagement $order, DispatchTrip $trip, ?DealerManagement $billToDealer): string
+    {
+        $brandId = (int) $order->brand_id;
+        if (trim((string) $trip->bill_to_name) === '') {
+            return $this->partyGroupKey($order);
+        }
+        if ($billToDealer) {
+            return $brandId.'|dealer|'.(int) $billToDealer->id;
+        }
+
+        return $brandId.'|billto|'.mb_strtolower(trim((string) $trip->bill_to_name));
+    }
+
+    /**
+     * @return array<string, DealerManagement>
+     */
+    protected function dealersByBillToName(): array
+    {
+        $indexed = [];
+        $dealers = DealerManagement::query()
+            ->with(['user:id,name', 'city:id,city_name'])
+            ->get();
+
+        foreach (['user', 'firm', 'applicant'] as $source) {
+            foreach ($dealers as $dealer) {
+                $label = match ($source) {
+                    'user' => $dealer->user?->name,
+                    'firm' => $dealer->firm_shop_name,
+                    default => $dealer->applicant_name,
+                };
+                $key = mb_strtolower(trim((string) $label));
+                if ($key !== '' && ! isset($indexed[$key])) {
+                    $indexed[$key] = $dealer;
+                }
+            }
+        }
+
+        return $indexed;
+    }
+
+    /**
+     * @param  array<string, DealerManagement>  $billToDealers
+     */
+    protected function billToDealer(DispatchTrip $trip, array $billToDealers): ?DealerManagement
+    {
+        $key = mb_strtolower(trim((string) $trip->bill_to_name));
+        if ($key === '') {
+            return null;
+        }
+
+        return $billToDealers[$key] ?? null;
     }
 
     /**

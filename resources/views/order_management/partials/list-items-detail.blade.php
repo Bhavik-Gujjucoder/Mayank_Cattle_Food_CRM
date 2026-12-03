@@ -19,7 +19,14 @@
         </span>
         <span class="ol-detail-meta">
             {{ $lineCount }} product{{ $lineCount !== 1 ? 's' : '' }}
-            · Order total <strong>₹ {{ number_format($order->grand_total, 2) }}</strong>
+            @php
+                $reservedCredit = (float) ($order->creditAllocation->amount ?? 0);
+                $orderFinal = max(0, round((float) $order->grand_total - $order->lessFreightTotal() - $reservedCredit, 2));
+            @endphp
+            · Order total <strong>₹ {{ number_format($reservedCredit > 0 ? $orderFinal : $order->grand_total, 2) }}</strong>
+            @if ($reservedCredit > 0)
+                · ₹ {{ number_format($order->grand_total, 2) }} − reserved <strong>₹ {{ number_format($reservedCredit, 2) }}</strong>
+            @endif
             @if ($order->lessFreightTotal() > 0)
                 · Less freight <strong>₹ {{ number_format($order->lessFreightTotal(), 2) }}</strong>
                 · Net <strong>₹ {{ number_format($order->netAmount(), 2) }}</strong>
@@ -150,5 +157,9 @@
                 </div>
             </div>
         @endif
+        @include('sales.partials.reserved-credit', ['allocation' => $order->creditAllocation])
+        @include('sales.partials.return-lines', [
+            'returns' => \App\Models\CreditNote::query()->forDisplay()->where('order_id', $order->id)->get(),
+        ])
     @endif
 </div>

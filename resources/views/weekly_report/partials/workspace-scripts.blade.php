@@ -462,12 +462,16 @@
             var $charges = $header.closest('tbody').find('tr.wr-trip-detail[data-trip-detail="' + tripId + '"]');
             var rate = parseFloat($charges.find('.trip-less-freight').val()) || 0;
             var late = parseFloat($charges.find('.trip-late-fee').val()) || 0;
-            var totals = window.sodaTripTotals(tripLinesFromRows($rows), rate, late);
+            var credit = parseFloat($header.attr('data-credit-off')) || 0;
+            var totals = window.sodaTripTotals(tripLinesFromRows($rows), rate, late, credit);
             $header.find('.trip-qty-figure').text(totals.qtyLabel);
             $header.find('.trip-total-figure').text(wrMoney(totals.finalAmt));
             var breakdown = 'Goods ' + wrMoney(totals.gross);
             if (totals.freight > 0) {
                 breakdown += ' − freight ' + wrMoney(totals.freight);
+            }
+            if (totals.credit > 0) {
+                breakdown += ' − credit ' + wrMoney(totals.credit);
             }
             if (totals.late > 0) {
                 breakdown += ' + late fee ' + wrMoney(totals.late);
@@ -488,7 +492,11 @@
                 }
                 var rate = parseFloat($form.find('.wr-add-less-freight').val()) || 0;
                 var late = parseFloat($form.find('.wr-add-late-fee').val()) || 0;
-                $preview.html(window.sodaTripTotalHtml(window.sodaTripTotals(lines, rate, late)));
+                var credit = 0;
+                $form.find('.trip-credit-box input').each(function () {
+                    credit += parseFloat($(this).val()) || 0;
+                });
+                $preview.html(window.sodaTripTotalHtml(window.sodaTripTotals(lines, rate, late, credit)));
                 return;
             }
             var qty = parseFloat($form.find('.wr-add-quantity').val()) || 0;
@@ -513,6 +521,9 @@
             var html = '';
             html = window.formatSodaTripLines ? window.formatSodaTripLines(lines, false) : '';
             $form.find('.wr-trip-lines').html(html);
+            if (window.renderTripCredit) {
+                window.renderTripCredit($form.find('.trip-credit-box'), lines || []);
+            }
             var total = (lines || []).reduce(function (sum, line) {
                 return sum + (parseInt(line.quantity, 10) || 0);
             }, 0);
@@ -541,7 +552,7 @@
             var tripId = $(this).closest('tr.wr-trip-detail').data('trip-detail');
             refreshTripHeader($block.find('tr[data-trip-header="' + tripId + '"]'));
         });
-        $block.on('input change', '.wr-add-quantity, .wr-add-less-freight, .wr-add-late-fee, .wr-add-order-item', function () {
+        $block.on('input change', '.wr-add-quantity, .wr-add-less-freight, .wr-add-late-fee, .wr-add-order-item, .trip-credit-box input', function () {
             refreshAddFreight($(this).closest('.wr-add-item-form'));
         });
 

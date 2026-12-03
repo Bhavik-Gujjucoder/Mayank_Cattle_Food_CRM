@@ -59,6 +59,8 @@ class OrderManagementController extends Controller
                 'broker', 'brand', 'dealer.user',
                 'items.product', 'items.dispatches',
                 'dispatches.orderItem',
+                'creditNotes' => fn ($notes) => $notes->forDisplay(),
+                'creditAllocation',
             ]);
 
             $receivableService = app(PaymentReceivableService::class);
@@ -72,23 +74,41 @@ class OrderManagementController extends Controller
                         . '<i class="ti ti-chevron-down"></i></button>';
                 })
                 ->addColumn('amount_summary', function ($row) {
-                    $total = '₹ ' . number_format((float) $row->grand_total, 2);
+                    $goods = (float) $row->grand_total;
+                    $reserved = (float) ($row->creditAllocation->amount ?? 0);
+                    $lessFreight = $row->lessFreightTotal();
+                    $final = max(0, round($goods - $lessFreight - $reserved, 2));
                     $avg   = $row->totalOrderedQty() > 0
                         ? 'Avg ₹ ' . number_format($row->weightedAvgUnitPrice(), 2) . ' / bag'
                         : '—';
-                    $lessFreight = $row->lessFreightTotal();
                     $freightLine = '';
-                    if ($lessFreight > 0) {
+                    if ($lessFreight > 0 && $reserved <= 0) {
                         $freightLine = '<div class="ol-amount-avg text-muted">Less freight ₹ '
                             . number_format($lessFreight, 2)
                             . '</div><div class="ol-amount-total">Net ₹ '
                             . number_format($row->netAmount(), 2)
                             . '</div>';
                     }
+                    $creditLine = '';
+                    $shown = $goods;
+                    if ($reserved > 0) {
+                        $shown = $final;
+                        $creditLine = '<div class="ol-amount-avg text-muted">₹ '
+                            . number_format($goods, 2)
+                            . ' − reserved ₹ '
+                            . number_format($reserved, 2)
+                            . '</div>';
+                        if ($lessFreight > 0) {
+                            $creditLine .= '<div class="ol-amount-avg text-muted">Less freight ₹ '
+                                . number_format($lessFreight, 2)
+                                . '</div>';
+                        }
+                    }
 
                     return '<div class="ol-amount-cell">'
-                        . '<div class="ol-amount-total fw-semibold">' . $total . '</div>'
+                        . '<div class="ol-amount-total fw-semibold">₹ ' . number_format($shown, 2) . '</div>'
                         . $freightLine
+                        . $creditLine
                         . '<div class="ol-amount-avg text-muted">' . e($avg) . '</div>'
                         . '</div>';
                 })
@@ -134,6 +154,35 @@ class OrderManagementController extends Controller
                 ->addColumn('order_type_label', fn ($row) => $row->orderTypeLabel())
                 ->addColumn('dealer_name', fn ($row) => $row->partyLabel())
                 ->editColumn('order_date',  fn($row) => $row->order_date?->format('d M Y') ?? '—')
+                ->addColumn('return_summary', function ($row) {
+                    $html = '';
+                    $allocation = $row->creditAllocation;
+                    if ($allocation && (float) $allocation->amount > 0) {
+                        $html .= '<div class="small mb-1"><span class="fw-medium">Credit reserved</span> ₹ '
+                            .number_format((float) $allocation->amount, 2)
+                            .'<div class="text-muted">Used on trips ₹ '.number_format((float) $allocation->amount_used, 2)
+                            .' · Pending ₹ '.number_format($allocation->pending(), 2).'</div></div>';
+                    }
+                    if ($row->isRetail() || ($row->creditNotes->isEmpty() && $html === '')) {
+                        return '—';
+                    }
+                    foreach ($row->creditNotes as $note) {
+                        $trip = $note->trip?->label();
+                        $tripLink = $note->dispatch_trip_id
+                            ? '<a href="'.route('dispatch.index', ['trip_id' => $note->dispatch_trip_id]).'">'.e($trip ?: 'DD-'.$note->dispatch_trip_id).'</a>'
+                            : '—';
+                        $html .= '<div class="small mb-1">'
+                            .$tripLink
+                            .' · '.e($note->product?->name ?? 'Product')
+                            .' · '.(int) $note->bags.' bags'
+                            .' · ₹ '.number_format((float) $note->amount, 2)
+                            .'<div class="text-muted">Cut ₹ '.number_format((float) ($note->cut_amount ?? 0), 2)
+                            .' · Credit ₹ '.number_format((float) ($note->earn_amount ?? 0), 2).'</div>'
+                            .'</div>';
+                    }
+
+                    return $html.'<a class="small" href="'.route('dispatch.orderHistory', $row->id).'">Open dispatch</a>';
+                })
                 ->addColumn('payment_status', fn($row) => $row->paymentBadge())
                 // ->addColumn('order_status', fn($row) => '<span class="badge badge-pill badge-status bg-secondary">Pending</span>')
                 ->addColumn('action', function ($row) use ($canDispatch, $canEdit, $canDelete) {
@@ -169,7 +218,7 @@ class OrderManagementController extends Controller
                     return $btn;
                 })
                 ->rawColumns([
-                    'expand_control', 'amount_summary', 'dispatch_summary', 'receivable_summary',
+                    'expand_control', 'amount_summary', 'dispatch_summary', 'receivable_summary', 'return_summary',
                     'checkbox', 'payment_status', 'order_status', 'action',
                 ])
                 ->with('bag_summary', $bagSummary)
@@ -186,7 +235,7 @@ class OrderManagementController extends Controller
 
     public function listItemsDetail(OrderManagement $order)
     {
-        $query = OrderManagement::with(['items.product', 'items.dispatches.trip'])
+        $query = OrderManagement::with(['items.product', 'items.dispatches.trip', 'creditAllocation'])
             ->whereKey($order->id);
         SalesScope::scopeOrders($query);
         $order = $query->firstOrFail();
@@ -334,6 +383,10 @@ class OrderManagementController extends Controller
             ]);
 
             $order->items()->createMany($items);
+
+            if (! $isRetail && (float) ($validated['credit_amount'] ?? 0) > 0) {
+                app(\App\Services\DealerCreditService::class)->reserveForOrder($order, (float) $validated['credit_amount']);
+            }
 
             return $order;
         });
@@ -823,6 +876,7 @@ class OrderManagementController extends Controller
             'brand_id'            => ActiveDropdownValidation::brandId(),
             'order_date'          => 'required|date',
             'payment_status'      => 'required|in:unpaid,paid,partial',
+            'credit_amount'       => 'nullable|numeric|min:0',
             'payment_type'        => 'required|in:cash,credit',
             'partial_paid_amount' => 'nullable|numeric|min:0|required_if:payment_status,partial',
             'product_id'          => $type === OrderManagement::TYPE_RETAIL

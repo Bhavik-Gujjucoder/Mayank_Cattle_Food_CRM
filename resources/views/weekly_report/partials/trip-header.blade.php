@@ -26,13 +26,14 @@
         ? \App\Support\LessFreight::deduction($tripQty, $trip->less_freight_per_qty)
         : 0.0;
     $tripLate = round((float) ($trip->accrued_late_fee ?? 0), 2);
-    $tripTotal = round(max(0, $tripGoods - $tripFreight) + $tripLate, 2);
+    $tripCreditOff = $trip ? app(\App\Services\DealerCreditService::class)->tripReduction((int) $trip->id) : 0.0;
+    $tripTotal = round(max(0, $tripGoods - $tripFreight - $tripCreditOff) + $tripLate, 2);
     $qtyUnits = $tripRows->map(fn ($row) => $row->product?->unit)->filter()->unique()->values();
     $tripQtyLabel = $qtyUnits->count() === 1
         ? \App\Support\ProductUnit::formatWithUnit($tripQty, $qtyUnits->first())
         : (string) $tripQty;
 @endphp
-<tr class="table-light wr-trip-header" data-trip-header="{{ $trip?->id }}">
+<tr class="table-light wr-trip-header" data-trip-header="{{ $trip?->id }}" data-credit-off="{{ number_format($tripCreditOff, 2, '.', '') }}">
     <td>
         <div class="d-flex flex-wrap align-items-center gap-2">
             @if (! empty($canEdit))
@@ -79,6 +80,9 @@
             Goods ₹{{ number_format($tripGoods, 2) }}
             @if ($tripFreight > 0)
                 − freight ₹{{ number_format($tripFreight, 2) }}
+            @endif
+            @if ($tripCreditOff > 0)
+                − credit ₹{{ number_format($tripCreditOff, 2) }}
             @endif
             @if ($tripLate > 0)
                 + late fee ₹{{ number_format($tripLate, 2) }}
