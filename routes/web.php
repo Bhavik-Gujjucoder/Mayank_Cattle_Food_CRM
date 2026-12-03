@@ -188,6 +188,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::match(['put', 'patch'], 'dispatch/{dispatch}/payment-status', [DispatchManagementController::class, 'updatePaymentStatus'])
         ->name('dispatch.updatePaymentStatus')->middleware('permission:edit-dispatch');
 
+    Route::get('dispatch/export', [DispatchManagementController::class, 'export'])
+        ->name('dispatch.export')->middleware('permission:view-dispatch');
     Route::get('dispatch/trips/{dispatchTrip}/lines', [DispatchManagementController::class, 'tripLines'])
         ->name('dispatch.trips.lines');
     Route::get('dispatch/{dispatch}/detail', [DispatchManagementController::class, 'rowDetail'])

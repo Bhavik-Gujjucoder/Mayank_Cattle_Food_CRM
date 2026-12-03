@@ -61,4 +61,84 @@
             </div>
         </div>
     </div>
+
+    @php
+        $plannedItems = $plannedItems ?? collect();
+        $countItems = ($report && $report->relationLoaded('items')) ? $report->items : collect();
+        $retailByUnit = [];
+        $sodaByProduct = [];
+        foreach ($countItems as $countItem) {
+            $countType = $countItem->order?->order_type ?: 'soda';
+            $countQty = (float) $countItem->quantity;
+            $countUnit = (string) ($countItem->product?->unit ?? '');
+            if ($countType === 'retail') {
+                $retailByUnit[$countUnit] = ($retailByUnit[$countUnit] ?? 0) + $countQty;
+                continue;
+            }
+            $countKey = (int) $countItem->product_id.'|'.$countUnit;
+            if (! isset($sodaByProduct[$countKey])) {
+                $sodaByProduct[$countKey] = [
+                    'name' => $countItem->product?->name ?: 'Unknown product',
+                    'unit' => $countUnit,
+                    'qty' => 0,
+                ];
+            }
+            $sodaByProduct[$countKey]['qty'] += $countQty;
+        }
+        uasort($sodaByProduct, fn ($a, $b) => strcasecmp($a['name'], $b['name']));
+        $formatCount = function (float $qty, string $unit): string {
+            $text = fmod($qty, 1.0) === 0.0 ? (string) (int) $qty : number_format($qty, 2, '.', '');
+
+            return trim($text.' '.$unit);
+        };
+        $hiddenQty = $countItems
+            ->reject(fn ($countItem) => $plannedItems->contains('id', $countItem->id))
+            ->map(fn ($countItem) => [
+                'type' => $countItem->order?->order_type ?: 'soda',
+                'product_id' => (int) $countItem->product_id,
+                'name' => $countItem->product?->name ?: 'Unknown product',
+                'unit' => (string) ($countItem->product?->unit ?? ''),
+                'qty' => (float) $countItem->quantity,
+            ])
+            ->values();
+    @endphp
+    <div class="wr-dispatch-counts">
+        <div class="wr-section-label">
+            <i class="ti ti-sum"></i> Dispatch quantities
+        </div>
+        <div class="row g-3">
+            <div class="col-12 col-lg-4">
+                <div class="wr-count-card wr-count-card--retail h-100">
+                    <div class="wr-count-kicker">Retail</div>
+                    <div class="wr-count-title">Total quantity</div>
+                    <div class="wr-retail-figures">
+                        @forelse ($retailByUnit as $unit => $qty)
+                            <div class="wr-count-figure">{{ $formatCount($qty, $unit) }}</div>
+                        @empty
+                            <div class="wr-count-empty">No retail orders on this date.</div>
+                        @endforelse
+                    </div>
+                    <span class="wr-footer-hint">Every retail order added for this date.</span>
+                </div>
+            </div>
+            <div class="col-12 col-lg-8">
+                <div class="wr-count-card wr-count-card--soda h-100">
+                    <div class="wr-count-kicker">Soda</div>
+                    <div class="wr-count-title">Quantity by product</div>
+                    <span class="wr-footer-hint">Trips and single soda orders on this date. Only products added to the dispatch.</span>
+                    <div class="wr-soda-products">
+                        @forelse ($sodaByProduct as $product)
+                            <div class="wr-product-qty">
+                                <span class="wr-product-qty-name">{{ $product['name'] }}</span>
+                                <span class="wr-product-qty-value">{{ $formatCount($product['qty'], $product['unit']) }}</span>
+                            </div>
+                        @empty
+                            <div class="wr-count-empty">No soda orders on this date.</div>
+                        @endforelse
+                    </div>
+                </div>
+            </div>
+        </div>
+        <script type="application/json" class="wr-hidden-qty">@json($hiddenQty)</script>
+    </div>
 </div>

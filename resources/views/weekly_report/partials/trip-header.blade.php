@@ -35,6 +35,11 @@
 <tr class="table-light wr-trip-header" data-trip-header="{{ $trip?->id }}">
     <td>
         <div class="d-flex flex-wrap align-items-center gap-2">
+            @if (! empty($canEdit))
+                <button type="button" class="wr-drag-handle" draggable="true" title="Drag to change order" aria-label="Drag to change order">
+                    <i class="ti ti-grip-vertical"></i>
+                </button>
+            @endif
             <button type="button" class="btn btn-sm btn-light border wr-trip-expand"
                 data-trip-id="{{ $trip?->id }}" aria-expanded="false" title="Show trip orders">
                 <i class="ti ti-chevron-down"></i>

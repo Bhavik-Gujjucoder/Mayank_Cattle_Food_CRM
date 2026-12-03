@@ -113,7 +113,10 @@
                     </div>
                 </div>
             </div>
-            <div class="col-12 col-sm-auto">
+            <div class="col-12 col-sm-auto d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-outline-primary" id="exportDispatch">
+                    <i class="ti ti-file-export me-1"></i>Export Excel
+                </button>
                 @can('add-dispatch')
                     <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#sodaDispatchTripModal">
                         <i class="ti ti-plus me-1"></i>New soda dispatch
@@ -598,6 +601,27 @@ withDataTable(function () {
             syncFilterUrl();
             dispatch_table.draw();
         },
+    });
+
+    $('#exportDispatch').on('click', function () {
+        var params = new URLSearchParams();
+        var orderType = $('#orderTypeFilter').val() || 'all';
+        var values = {
+            date_from: $('#dateFrom').val() || '',
+            date_to: $('#dateTo').val() || '',
+            order_type: orderType,
+            dealer_id: orderType === 'retail' ? 'all' : ($('#dealerFilter').val() || 'all'),
+            order_id: orderType === 'retail' ? 'all' : ($('#orderFilter').val() || 'all'),
+            product_id: $('#productFilter').val() || 'all',
+            trip_id: $('#tripFilter').val() || 'all'
+        };
+        Object.keys(values).forEach(function (key) {
+            if (values[key] && values[key] !== 'all') {
+                params.set(key, values[key]);
+            }
+        });
+        var qs = params.toString();
+        window.location = "{{ route('dispatch.export') }}" + (qs ? ('?' + qs) : '');
     });
 
     $('#resetDispatchFilters').on('click', function () {

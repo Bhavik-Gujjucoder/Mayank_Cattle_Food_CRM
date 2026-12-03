@@ -86,6 +86,73 @@
         $block.find('.footer-hours-label').text('Production hours (÷ ' + display + ')');
     }
 
+    function formatDispatchQty(qty, unit) {
+        var n = Math.round((parseFloat(qty) || 0) * 100) / 100;
+        var text = (n % 1 === 0) ? String(n) : n.toFixed(2);
+        return unit ? (text + ' ' + unit) : text;
+    }
+
+    function refreshDispatchCounts($block) {
+        var $retail = $block.find('.wr-retail-figures');
+        var $soda = $block.find('.wr-soda-products');
+        if (!$retail.length || !$soda.length) return;
+
+        var retail = {};
+        var soda = {};
+
+        function addLine(type, productId, name, unit, qty) {
+            qty = parseFloat(qty) || 0;
+            unit = unit || '';
+            if (type === 'retail') {
+                retail[unit] = (retail[unit] || 0) + qty;
+                return;
+            }
+            var key = String(productId || 0) + '|' + unit;
+            if (!soda[key]) soda[key] = { name: name || 'Unknown product', unit: unit, qty: 0 };
+            soda[key].qty += qty;
+        }
+
+        $block.find('.weekly-report-items-body tr[data-item-id]').each(function () {
+            var $row = $(this);
+            var qty = parseFloat($row.find('.item-qty').val());
+            if (isNaN(qty)) qty = parseFloat($row.data('qty')) || 0;
+            addLine($row.data('order-type') || 'soda', $row.data('product-id'), $row.data('product-name'), $row.data('unit'), qty);
+        });
+
+        var hidden = [];
+        try {
+            hidden = JSON.parse($block.find('.wr-hidden-qty').text() || '[]');
+        } catch (err) {
+            hidden = [];
+        }
+        hidden.forEach(function (line) {
+            addLine(line.type, line.product_id, line.name, line.unit, line.qty);
+        });
+
+        var retailUnits = Object.keys(retail);
+        if (!retailUnits.length) {
+            $retail.html('<div class="wr-count-empty">No retail orders on this date.</div>');
+        } else {
+            $retail.html(retailUnits.map(function (unit) {
+                return '<div class="wr-count-figure">' + $('<div>').text(formatDispatchQty(retail[unit], unit)).html() + '</div>';
+            }).join(''));
+        }
+
+        var products = Object.keys(soda).map(function (key) { return soda[key]; });
+        products.sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
+        if (!products.length) {
+            $soda.html('<div class="wr-count-empty">No soda orders on this date.</div>');
+        } else {
+            $soda.html(products.map(function (product) {
+                return '<div class="wr-product-qty"><span class="wr-product-qty-name">'
+                    + $('<div>').text(product.name).html()
+                    + '</span><span class="wr-product-qty-value">'
+                    + $('<div>').text(formatDispatchQty(product.qty, product.unit)).html()
+                    + '</span></div>';
+            }).join(''));
+        }
+    }
+
     function recalcFooter($block, opts) {
         opts = opts || {};
         var total = 0;
@@ -111,6 +178,7 @@
             : (diff / bagsPerHour);
         $block.find('.footer-total').val(total.toFixed(2));
         $block.find('.footer-difference').val(diff.toFixed(2));
+        refreshDispatchCounts($block);
         if (!opts.preserveHours) {
             $block.find('.footer-hours').val(hours.toFixed(2));
         }
@@ -205,6 +273,111 @@
         });
     }
 
+    function saveDispatchOrder($body, reorderUrl) {
+        var n = 0;
+        var orders = [];
+        $body.children('tr').each(function () {
+            var $tr = $(this);
+            var $items = $tr.hasClass('wr-trip-detail')
+                ? $tr.find('tr[data-item-id]')
+                : ($tr.is('[data-item-id]') ? $tr : $());
+            $items.each(function () {
+                $(this).find('.item-sort-order').val(n);
+                orders.push({ id: $(this).data('item-id'), sort_order: n });
+                n += 1;
+            });
+        });
+        if (!orders.length) return;
+        $.ajax({
+            url: reorderUrl,
+            method: 'POST',
+            data: { _token: csrf, _method: 'PUT', orders: orders },
+            headers: { 'Accept': 'application/json' },
+            error: function () {
+                if (typeof show_error === 'function') show_error('Could not save the new order.');
+                window.location.reload();
+            }
+        });
+    }
+
+    function bindDispatchSort($block, reorderUrl) {
+        var $body = $block.find('tbody.weekly-report-items-body');
+        if (!$body.length || $body.data('sort-ready')) return;
+        $body.data('sort-ready', 1);
+        var drag = null;
+
+        function unitFrom(node) {
+            var tr = node && node.closest ? node.closest('tr') : null;
+            if (!tr || !$body[0].contains(tr)) return null;
+            var nestedDetail = tr.closest('tr.wr-trip-detail');
+            if (nestedDetail && nestedDetail !== tr) tr = nestedDetail;
+            if (tr.classList.contains('wr-trip-detail')) {
+                var id = tr.getAttribute('data-trip-detail');
+                var header = $body.children('tr.wr-trip-header[data-trip-header="' + id + '"]')[0];
+                return header ? { header: header, detail: tr } : null;
+            }
+            if (tr.classList.contains('wr-trip-header')) {
+                var headerId = tr.getAttribute('data-trip-header');
+                var detail = $body.children('tr.wr-trip-detail[data-trip-detail="' + headerId + '"]')[0] || null;
+                return { header: tr, detail: detail };
+            }
+            if (tr.hasAttribute('data-item-id') && tr.parentElement === $body[0]) {
+                return { header: tr, detail: null };
+            }
+            return null;
+        }
+
+        $body.on('dragstart', '.wr-drag-handle', function (e) {
+            drag = unitFrom(this);
+            if (!drag) {
+                e.preventDefault();
+                return;
+            }
+            drag.dropOn = null;
+            e.originalEvent.dataTransfer.effectAllowed = 'move';
+            e.originalEvent.dataTransfer.setData('text/plain', 'dispatch-row');
+            $(drag.header).addClass('wr-row-dragging');
+            if (drag.detail) $(drag.detail).addClass('wr-row-dragging');
+        });
+
+        $body.on('dragend', '.wr-drag-handle', function () {
+            $body.find('.wr-row-dragging, .wr-row-drop-before, .wr-row-drop-after')
+                .removeClass('wr-row-dragging wr-row-drop-before wr-row-drop-after');
+            drag = null;
+        });
+
+        $body.on('dragover', 'tr', function (e) {
+            if (!drag) return;
+            var target = unitFrom(this);
+            if (!target || target.header === drag.header) return;
+            e.preventDefault();
+            e.originalEvent.dataTransfer.dropEffect = 'move';
+            var top = target.header.getBoundingClientRect().top;
+            var bottom = (target.detail && target.detail.classList.contains('is-open'))
+                ? target.detail.getBoundingClientRect().bottom
+                : target.header.getBoundingClientRect().bottom;
+            var after = e.originalEvent.clientY > (top + bottom) / 2;
+            $body.children('tr').removeClass('wr-row-drop-before wr-row-drop-after');
+            var mark = after ? (target.detail || target.header) : target.header;
+            $(mark).addClass(after ? 'wr-row-drop-after' : 'wr-row-drop-before');
+            target.after = after;
+            drag.dropOn = target;
+        });
+
+        $body.on('drop', 'tr', function (e) {
+            if (!drag || !drag.dropOn || drag.dropOn.header === drag.header) return;
+            e.preventDefault();
+            var target = drag.dropOn;
+            var parent = drag.header.parentNode;
+            var ref = target.after ? (target.detail || target.header).nextSibling : target.header;
+            if (ref === drag.header) return;
+            parent.insertBefore(drag.header, ref);
+            if (drag.detail) parent.insertBefore(drag.detail, drag.header.nextSibling);
+            $body.find('.wr-row-drop-before, .wr-row-drop-after').removeClass('wr-row-drop-before wr-row-drop-after');
+            saveDispatchOrder($body, reorderUrl);
+        });
+    }
+
     function initDayBlock($block) {
         var reportId = $block.data('report-id');
         if (!reportId) return;
@@ -214,6 +387,8 @@
         var alreadyProducedUrl = reportUrl(alreadyProducedUrlTemplate, reportId);
 
         window.enableWrSearch($block.find('.wr-transport-select, .wr-truck-select, .wr-add-dealer'));
+        bindDispatchSort($block, reorderUrl);
+        refreshDispatchCounts($block);
 
         $block.find('.weekly-report-items-body tr[data-locked="0"]').each(function () {
             var $row = $(this);
@@ -400,6 +575,11 @@
         });
 
         $block.on('input change', '.item-qty', function () {
+            var $row = $(this).closest('tr[data-item-id]');
+            if ($row.length) {
+                $row.attr('data-qty', $(this).val());
+                $row.data('qty', $(this).val());
+            }
             recalcFooter($block);
         });
 
@@ -670,6 +850,7 @@
                         window.location.reload();
                         return;
                     }
+                    $row.attr('data-qty', payload.quantity);
                     $row.data('qty', payload.quantity);
                     $row.data('late-fee', payload.accrued_late_fee || 0);
                     refreshRowFinal($row);
@@ -677,6 +858,7 @@
                         $block.find('.footer-total').val(parseFloat(res.total).toFixed(2));
                         $block.find('.footer-difference').val(parseFloat(res.difference).toFixed(2));
                         $block.find('.footer-hours').val(parseFloat(res.hours).toFixed(2));
+                        refreshDispatchCounts($block);
                     } else {
                         recalcFooter($block);
                     }
@@ -924,9 +1106,7 @@
                 transport_id: tripTransport,
                 truck_number: tripTruck,
                 driver_contact: tripContact !== undefined ? (tripContact || null) : null,
-                bill_to_name: $header.find('.bill-to-panel').is(':visible') ? ($header.find('.trip-bill-to-name').val() || '') : '',
-                bill_to_city: $header.find('.bill-to-panel').is(':visible') ? ($header.find('.trip-bill-to-city').val() || '') : '',
-                bill_to_address: $header.find('.bill-to-panel').is(':visible') ? ($header.find('.trip-bill-to-address').val() || '') : ''
+                bill_to_dealer_id: $header.find('.bill-to-panel').is(':visible') ? ($header.find('.trip-bill-to-dealer').val() || '') : ''
             },
             headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
             success: function () {

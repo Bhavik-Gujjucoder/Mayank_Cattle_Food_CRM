@@ -110,6 +110,9 @@
                             data-production="{{ $report->itemCountsTowardProduction($item) ? '1' : '0' }}"
                             data-unit="{{ $item->product?->unit }}"
                             data-qty="{{ $item->quantity }}"
+                            data-order-type="{{ $item->order?->order_type ?: 'soda' }}"
+                            data-product-id="{{ $item->product_id }}"
+                            data-product-name="{{ $item->product?->name }}"
                             data-order-id="{{ $item->order_id }}"
                             data-unit-price="{{ $item->orderItem?->unit_price ?? 0 }}"
                             data-late-fee="{{ $locked && $item->dispatch ? $item->dispatch->accrued_late_fee : $item->accrued_late_fee }}"
@@ -118,18 +121,15 @@
                                 <input type="hidden" class="item-sort-order" value="{{ $item->sort_order }}">
                             @else
                                 <td data-label="Order No">
-                                    @if ($item->order?->isRetail())
+                                    <div class="d-flex align-items-center gap-1">
+                                        @if (! empty($canEdit))
+                                            <button type="button" class="wr-drag-handle" draggable="true" title="Drag to change order" aria-label="Drag to change order">
+                                                <i class="ti ti-grip-vertical"></i>
+                                            </button>
+                                        @endif
                                         <div class="wr-readonly-value wr-cell-order">{{ $item->order?->unique_order_id ?? '—' }}</div>
-                                        <input type="hidden" class="item-sort-order" value="{{ $item->sort_order }}">
-                                    @elseif ($canEdit && ! $locked)
-                                        <input type="number" class="form-control form-control-sm item-sort-order text-center"
-                                            value="{{ $item->sort_order }}" min="0" title="Confirmation order">
-                                    @elseif ($canEdit && $locked)
-                                        <input type="number" class="form-control form-control-sm item-sort-order wr-confirmed-sort-order text-center"
-                                            value="{{ $item->sort_order }}" min="0" title="Confirmation order (editable)">
-                                    @else
-                                        <div class="wr-readonly-value wr-readonly-value--center">{{ $item->sort_order }}</div>
-                                    @endif
+                                    </div>
+                                    <input type="hidden" class="item-sort-order" value="{{ $item->sort_order }}">
                                 </td>
                             @endif
                             @if ($isTrip)
