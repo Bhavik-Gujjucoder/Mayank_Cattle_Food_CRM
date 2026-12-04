@@ -2,11 +2,14 @@
 
 namespace App\Exports;
 
+use App\Models\CreditNote;
 use App\Models\DispatchManagement;
 use App\Models\DispatchTrip;
+use App\Models\OrderCreditAllocation;
 use App\Services\PaymentReceivableService;
 use App\Support\LessFreight;
 use App\Support\ProductUnit;
+use App\Support\SalesCreditExportRows;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\WithEvents;
@@ -79,11 +82,15 @@ class DispatchManagementExport implements FromArray, WithStyles, WithEvents
                 foreach ($row->trip->dispatches as $dispatch) {
                     $this->pushRow($this->tripLine($row->trip, $dispatch), $line++, 'row-trip-line');
                 }
+                $this->pushCreditAndReturns($line, $row->trip->dispatches->pluck('order')->filter(), $this->notesForTrip((int) $row->trip->id));
                 continue;
             }
 
             $retail = (bool) $row->order?->isRetail();
             $this->pushRow($this->singleRow($row), $line++, $retail ? 'row-retail' : 'row-soda');
+            if (! $retail) {
+                $this->pushCreditAndReturns($line, collect([$row->order])->filter(), $this->notesForDispatch((int) $row->id));
+            }
         }
 
         return $this->rows;
@@ -128,12 +135,24 @@ class DispatchManagementExport implements FromArray, WithStyles, WithEvents
                         ]),
                         'row-trip' => $this->paint($sheet, $range, 'DBEAFE', '1E3A5F', true),
                         'row-trip-line' => $this->paint($sheet, $range, 'F8FBFF', '334155', false),
+                        'credit-section' => (function () use ($sheet, $range) {
+                            $sheet->mergeCells($range);
+                            $this->paint($sheet, $range, 'DBEAFE', '1E3A5F', true);
+                        })(),
+                        'credit-head' => $this->paint($sheet, $range, 'E8F1FB', '1E3A5F', true),
+                        'credit-row' => $this->paint($sheet, $range, 'F8FBFF', '1E293B', false),
+                        'return-section' => (function () use ($sheet, $range) {
+                            $sheet->mergeCells($range);
+                            $this->paint($sheet, $range, 'FFEDD5', '9A3412', true);
+                        })(),
+                        'return-head' => $this->paint($sheet, $range, 'FFF7ED', '9A3412', true),
+                        'return-row' => $this->paint($sheet, $range, 'FFFBF7', '1E293B', false),
                         'row-soda' => $this->paint($sheet, $range, 'E0F2FE', '0C4A6E', false),
                         'row-retail' => $this->paint($sheet, $range, 'FFEDD5', '9A3412', false),
                         default => null,
                     };
 
-                    if (str_starts_with($type, 'row-') || $type === 'table-header') {
+                    if (str_starts_with($type, 'row-') || in_array($type, ['table-header', 'credit-head', 'credit-row', 'return-head', 'return-row'], true)) {
                         $sheet->getStyle($range)->getBorders()->getAllBorders()->applyFromArray([
                             'borderStyle' => Border::BORDER_THIN,
                             'color' => ['rgb' => 'E2E8F0'],
@@ -297,6 +316,54 @@ class DispatchManagementExport implements FromArray, WithStyles, WithEvents
                 .($partial !== null && $partial !== '' ? ' (Paid '.$this->money((float) $partial).')' : ''),
             default => 'Unpaid',
         };
+    }
+
+    /**
+     * @param  \Illuminate\Support\Collection<int, mixed>  $orders
+     * @param  \Illuminate\Support\Collection<int, CreditNote>  $notes
+     */
+    private function pushCreditAndReturns(int &$line, $orders, $notes): void
+    {
+        $orderIds = collect($orders)->pluck('id')->filter()->unique()->values();
+        $loaded = $orderIds->isEmpty()
+            ? collect()
+            : OrderCreditAllocation::query()
+                ->with('order:id,unique_order_id,grand_total,order_type')
+                ->whereIn('order_id', $orderIds)
+                ->where('amount', '>', 0)
+                ->get()
+                ->pluck('order');
+
+        SalesCreditExportRows::pushBlocks(
+            function (array $row, string $kind) use (&$line) {
+                $this->pushRow($row, $line++, $kind);
+            },
+            $loaded,
+            $notes
+        );
+    }
+
+    /** @return \Illuminate\Support\Collection<int, CreditNote> */
+    private function notesForTrip(int $tripId): \Illuminate\Support\Collection
+    {
+        if ($tripId <= 0) {
+            return collect();
+        }
+
+        return CreditNote::query()->forDisplay()->where('dispatch_trip_id', $tripId)->get();
+    }
+
+    /** @return \Illuminate\Support\Collection<int, CreditNote> */
+    private function notesForDispatch(int $dispatchId): \Illuminate\Support\Collection
+    {
+        if ($dispatchId <= 0) {
+            return collect();
+        }
+
+        return CreditNote::query()->forDisplay()
+            ->where('dispatch_id', $dispatchId)
+            ->whereNull('dispatch_trip_id')
+            ->get();
     }
 
     private function money(float $amount): string

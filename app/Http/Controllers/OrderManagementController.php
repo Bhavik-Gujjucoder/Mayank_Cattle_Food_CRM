@@ -997,7 +997,9 @@ class OrderManagementController extends Controller
      */
     private function downloadOrderPdf($summary, $orders, string $title, string $filename)
     {
+        ini_set('memory_limit', '512M');
         $rows = SodaOrderExportRows::build($summary, $orders);
+        $orders->each(fn ($order) => $order->unsetRelations());
 
         return Pdf::loadView('order_management.pdf_export', [
             'title' => $title,
@@ -1026,6 +1028,8 @@ class OrderManagementController extends Controller
                 'dispatches.product',
                 'dispatches.transporter',
                 'dispatches.trip',
+                'creditAllocation',
+                'creditNotes' => fn ($notes) => $notes->forDisplay(),
             ])
             ->orderByDesc('order_management.id')
             ->get();
