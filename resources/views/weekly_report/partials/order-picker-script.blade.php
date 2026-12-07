@@ -159,10 +159,37 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
     var modal = null;
     var fallbackBackdrop = null;
 
+    function coveredModals() {
+        return Array.prototype.filter.call(document.querySelectorAll('.modal.show'), function (openModal) {
+            return openModal !== pickerModal;
+        });
+    }
+
+    function pauseCoveredModalFocus() {
+        coveredModals().forEach(function (openModal) {
+            openModal.classList.add('soda-picker-covered');
+            var instance = window.bootstrap && bootstrap.Modal ? bootstrap.Modal.getInstance(openModal) : null;
+            if (instance && instance._focustrap) {
+                instance._focustrap.deactivate();
+            }
+        });
+    }
+
+    function resumeCoveredModalFocus() {
+        document.querySelectorAll('.modal.soda-picker-covered').forEach(function (openModal) {
+            openModal.classList.remove('soda-picker-covered');
+            var instance = window.bootstrap && bootstrap.Modal ? bootstrap.Modal.getInstance(openModal) : null;
+            if (instance && instance._focustrap) {
+                instance._focustrap.activate();
+            }
+        });
+    }
+
     function showPickerModal() {
         if (pickerModal.parentNode !== document.body) {
             document.body.appendChild(pickerModal);
         }
+        pauseCoveredModalFocus();
         pickerModal.style.display = 'block';
         pickerModal.classList.add('show');
         pickerModal.removeAttribute('aria-hidden');
@@ -174,6 +201,7 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
         pickerModal.style.setProperty('opacity', '1', 'important');
         pickerModal.style.setProperty('visibility', 'visible', 'important');
         pickerModal.style.setProperty('overflow', 'auto');
+        pickerModal.style.setProperty('pointer-events', 'auto', 'important');
         document.body.classList.add('modal-open');
         if (!fallbackBackdrop) {
             fallbackBackdrop = document.createElement('div');
@@ -195,7 +223,10 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
         pickerModal.classList.remove('show');
         pickerModal.style.display = 'none';
         pickerModal.setAttribute('aria-hidden', 'true');
-        document.body.classList.remove('modal-open');
+        resumeCoveredModalFocus();
+        if (!document.querySelector('.modal.show')) {
+            document.body.classList.remove('modal-open');
+        }
         if (fallbackBackdrop) {
             fallbackBackdrop.remove();
             fallbackBackdrop = null;

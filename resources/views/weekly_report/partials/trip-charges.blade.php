@@ -46,7 +46,7 @@
                     <select class="form-select form-select-sm trip-late-fee-dispatch"
                         data-order-id="{{ $lead?->order_id }}"
                         data-selected="{{ $trip->late_fee_dispatch_id }}">
-                        <option value="">— Select an unpaid or partial dispatch —</option>
+                        <option value="">— Select a paid dispatch —</option>
                         @if ($trip->late_fee_dispatch_id)
                             <option value="{{ $trip->late_fee_dispatch_id }}" selected>
                                 {{ $behalf !== '' ? $behalf : 'Selected dispatch' }}

@@ -296,7 +296,7 @@
                             <select name="late_fee_dispatch_id" id="addLateFeeDispatch" class="form-select" disabled>
                                 <option value="">— Select an order line first —</option>
                             </select>
-                            <small class="text-muted">Same dealer, unpaid or partial. Used only on the first entry.</small>
+                            <small class="text-muted">Paid dispatches of this dealer. Used only on the first entry.</small>
                             <span class="text-danger small d-block late_fee_dispatch_id_error"></span>
                         </div>
                         <div class="col-md-3">

@@ -88,7 +88,7 @@
                 <select name="late_fee_dispatch_id" class="form-select form-select-sm wr-add-late-fee-dispatch" disabled>
                     <option value="">— Select orders first —</option>
                 </select>
-                <small class="text-muted">Same dealer, unpaid or partial. Charged once for this trip.</small>
+                <small class="text-muted">Paid dispatches of this dealer. Charged once for this trip.</small>
                 <span class="text-danger small d-block late_fee_dispatch_id_error"></span>
             </div>
             @include('dispatch_management.partials.bill-to-fields', [

@@ -1273,8 +1273,13 @@ class DispatchManagementController extends Controller
         $order = OrderManagement::query()->findOrFail($request->integer('order_id'));
         SalesScope::authorizeOrderAccess($order);
 
+        $retail = $order->isRetail();
+
         return response()->json([
-            'results' => $order->isRetail()
+            'placeholder' => $retail
+                ? '— Select an unpaid or partial dispatch —'
+                : '— Select a paid dispatch —',
+            'results' => $retail
                 ? $receivableService->lateFeeDispatchOptionsForOrder(
                     (int) $order->id,
                     $request->integer('exclude_id') ?: null

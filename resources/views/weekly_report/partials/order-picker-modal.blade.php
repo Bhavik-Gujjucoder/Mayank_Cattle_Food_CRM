@@ -25,4 +25,9 @@
     .modal.soda-picker-covered { visibility: hidden; }
     .soda-order-card { background: #fff; }
     .soda-order-card.is-picked { border-color: #0d6efd !important; background: #f4f8ff; }
+    #sodaOrderPickerModal .soda-order-qty {
+        pointer-events: auto;
+        position: relative;
+        z-index: 1;
+    }
 </style>

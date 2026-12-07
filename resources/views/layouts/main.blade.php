@@ -77,6 +77,32 @@
             border-color: #e08a00;
             color: #8a5a00;
         }
+        select.wr-add-late-fee-dispatch.select2-hidden-accessible,
+        select.trip-late-fee-dispatch.select2-hidden-accessible,
+        select.item-late-fee-dispatch.select2-hidden-accessible,
+        select.soda-trip-late-fee.select2-hidden-accessible,
+        select.late-fee-dispatch-select.select2-hidden-accessible {
+            min-height: 0 !important;
+            height: 1px !important;
+            width: 1px !important;
+            padding: 0 !important;
+            position: absolute !important;
+        }
+        select.wr-add-late-fee-dispatch + .select2-container,
+        select.trip-late-fee-dispatch + .select2-container,
+        select.item-late-fee-dispatch + .select2-container,
+        select.soda-trip-late-fee + .select2-container,
+        select.late-fee-dispatch-select + .select2-container {
+            display: block !important;
+            width: 100% !important;
+        }
+        body > .select2-container.late-fee-search {
+            z-index: 20050;
+        }
+        body > .select2-container.late-fee-search .select2-search--dropdown {
+            display: block;
+            padding: 6px;
+        }
         .bill-to-mark {
             display: inline-block;
             margin-top: 0.2rem;

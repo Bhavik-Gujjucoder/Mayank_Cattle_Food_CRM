@@ -129,7 +129,7 @@ class PaymentReceivableService
     }
 
     /**
-     * Unpaid or partial dispatches for this dealer. The new row is not included.
+     * Paid dispatches for this dealer. The new row is not included.
      *
      * @return list<array{id: int, label: string}>
      */
@@ -147,13 +147,17 @@ class PaymentReceivableService
                             ->groupBy('dispatch_trip_id');
                     });
             })
-            ->whereIn('status', DispatchManagement::pendingPaymentStatuses())
+            ->where('status', DispatchManagement::STATUS_PAID)
             ->whereNotNull('dispatch_date')
             ->whereHas('order', fn ($q) => $q->where('dealer_id', $dealerId)->whereNull('deleted_at'))
             ->with([
                 'order:id,unique_order_id,dealer_id',
                 'product:id,name',
                 'orderItem:id,unit_price',
+                'trip:id,dispatch_date',
+                'trip.dispatches:id,dispatch_trip_id,order_id,product_id,no_of_bags',
+                'trip.dispatches.order:id,unique_order_id',
+                'trip.dispatches.product:id,name',
             ])
             ->orderByDesc('dispatch_date')
             ->orderByDesc('id');
@@ -163,7 +167,25 @@ class PaymentReceivableService
         }
 
         return $query->get()->map(function (DispatchManagement $dispatch) {
-            $summary = $this->summarizeDispatch($dispatch);
+            $trip = $dispatch->dispatch_trip_id ? $dispatch->trip : null;
+            if ($trip) {
+                $orders = $trip->dispatches
+                    ->map(fn (DispatchManagement $line) => $line->order?->unique_order_id)
+                    ->filter()
+                    ->unique()
+                    ->implode(', ');
+                $date = $trip->dispatch_date?->format('d M Y') ?? $dispatch->dispatch_date?->format('d M Y');
+
+                return [
+                    'id' => (int) $dispatch->id,
+                    'label' => trim(implode(' · ', array_filter([
+                        $trip->label(),
+                        $date,
+                        $orders !== '' ? $orders : null,
+                        'Paid',
+                    ]))),
+                ];
+            }
 
             return [
                 'id'    => (int) $dispatch->id,
@@ -172,7 +194,7 @@ class PaymentReceivableService
                     $dispatch->dispatch_date?->format('d M Y'),
                     $dispatch->product?->name,
                     (string) (int) $dispatch->no_of_bags,
-                    'Due ' . self::formatMoney($summary['balance_due']),
+                    'Paid',
                 ]))),
             ];
         })->all();
@@ -191,7 +213,7 @@ class PaymentReceivableService
 
         $allowed = collect($this->lateFeeDispatchOptions($dealerId, $excludeDispatchId))->pluck('id');
         if (! $allowed->contains($id)) {
-            return 'Select an unpaid or partial dispatch for this dealer.';
+            return 'Select a paid dispatch for this dealer.';
         }
 
         return null;

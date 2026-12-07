@@ -1,11 +1,45 @@
 <script>
-    window.loadLateFeeDispatches = window.loadLateFeeDispatches || function ($select, orderId, selectedId, excludeId) {
+    window.enableLateFeeSearch = function ($select) {
+        if (!$select || !$select.length || typeof $.fn.select2 !== 'function') {
+            return;
+        }
+        $select.each(function () {
+            var $el = $(this);
+            if ($el.hasClass('select2-hidden-accessible')) {
+                try { $el.select2('destroy'); } catch (err) {}
+            }
+            $el.siblings('.select2-container').remove();
+            $el.select2({
+                width: '100%',
+                dropdownParent: $(document.body),
+                minimumResultsForSearch: 0
+            });
+            var $box = $el.next('.select2-container');
+            $box.removeClass('select2').addClass('wr-search-dropdown late-fee-search');
+            $el.off('select2:open.latefee').on('select2:open.latefee', function () {
+                window.setTimeout(function () {
+                    var fieldWidth = $box.outerWidth() || 220;
+                    var width = Math.max(fieldWidth, 280);
+                    var $open = $('body > .select2-container.select2-container--open');
+                    $open.addClass('wr-search-dropdown late-fee-search').css({ width: width, minWidth: 0, zIndex: 20050 });
+                    $open.find('.select2-dropdown').css({ width: width, minWidth: 0 });
+                    $open.find('.select2-search__field').trigger('focus');
+                }, 0);
+            });
+        });
+    };
+
+    window.loadLateFeeDispatches = function ($select, orderId, selectedId, excludeId) {
         if (!$select || !$select.length) {
             return;
         }
 
         selectedId = selectedId || $select.attr('data-selected') || '';
         excludeId = excludeId || '';
+
+        if ($select.hasClass('select2-hidden-accessible')) {
+            try { $select.select2('destroy'); } catch (err) {}
+        }
 
         if (!orderId) {
             $select.prop('disabled', true).html('<option value="">— Select an order first —</option>');
@@ -17,7 +51,7 @@
             order_id: orderId,
             exclude_id: excludeId
         }, function (res) {
-            var html = '<option value="">— Select an unpaid or partial dispatch —</option>';
+            var html = '<option value="">' + (res.placeholder || '— Select a dispatch —') + '</option>';
             (res.results || []).forEach(function (row) {
                 var selected = String(row.id) === String(selectedId) ? ' selected' : '';
                 html += '<option value="' + row.id + '"' + selected + '>'
@@ -27,6 +61,7 @@
             if (selectedId) {
                 $select.val(String(selectedId));
             }
+            window.enableLateFeeSearch($select);
             $select.trigger('change');
         }).fail(function () {
             $select.html('<option value="">Failed to load dispatches</option>').prop('disabled', false);
