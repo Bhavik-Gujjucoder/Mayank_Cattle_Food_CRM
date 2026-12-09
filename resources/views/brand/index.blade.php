@@ -12,7 +12,17 @@
                     <input type="text" class="form-control" id="customSearch" placeholder="Search">
                 </div>
             </div>
-            <div class="col-sm-8">
+            <div class="col-sm-3">
+                <div class="d-flex align-items-center gap-2 mb-3 mb-sm-0">
+                    <label class="col-form-label mb-0" for="statusFilter">Status</label>
+                    <select class="form-select" id="statusFilter">
+                        <option value="all">All</option>
+                        <option value="1">Active</option>
+                        <option value="0">Inactive</option>
+                    </select>
+                </div>
+            </div>
+            <div class="col-sm-5">
                 <div class="d-flex align-items-center flex-wrap row-gap-2 justify-content-sm-end">
                     @can('add-brand')
                     <a href="javascript:void(0);" class="btn btn-primary" id="openModal" data-bs-toggle="modal"
@@ -114,8 +124,14 @@ withDataTable(function () {
     const isShowAction = {{ auth()->user()->canAny(['edit-brand', 'delete-brand']) ? 'true' : 'false' }};
     const isShowCheckbox = {{ auth()->user()->can('delete-brand') ? 'true' : 'false' }};
 
-    var brandAjax = buildDataTableAjax("{{ route('brand.index') }}");
-    var brand_table = $('#brand_table').DataTable($.extend({}, dataTablePageMemory('#brand_table', [], '#customSearch'), {
+    var brandAjax = buildDataTableAjax("{{ route('brand.index') }}", {
+        data: function (d) {
+            d.status = $('#statusFilter').val();
+        }
+    });
+    var brand_table = $('#brand_table').DataTable($.extend({}, dataTablePageMemory('#brand_table', [
+        { selector: '#statusFilter', key: 'status' }
+    ], '#customSearch'), {
         pageLength: 10,
         deferRender: true,
         processing: true,
@@ -137,6 +153,10 @@ withDataTable(function () {
     keepDataTablePage(brand_table);
 
     bindDebouncedDataTableSearch('#customSearch', brand_table);
+
+    $('#statusFilter').on('change', function () {
+        brand_table.draw();
+    });
 
     $('#openModal').click(function() {
         $('#brandForm')[0].reset();

@@ -60,7 +60,7 @@ class RawMaterialOrder extends Model
             1 => '<span class="badge badge-pill badge-status bg-info">Partially Received</span>',
             2 => '<span class="badge badge-pill badge-status bg-success">Received</span>',
             3 => '<span class="badge badge-pill badge-status bg-danger">Cancelled</span>',
-            4 => '<span class="badge badge-pill badge-status bg-secondary">Written Off</span>',
+            4 => '<span class="badge badge-pill badge-status badge-tertiary">Written Off</span>',
             default => '<span class="badge badge-pill badge-status bg-warning">Pending</span>',
         };
     }

@@ -168,6 +168,92 @@ describe('index', function () {
         expect($names)->toContain('AjaxBrand');
     });
 
+    it('filters the brand list by search text', function () {
+        mkBrand(['name' => 'Searchable Brand']);
+        mkBrand(['name' => 'Other Brand']);
+        $user = brandActor(['view-brand']);
+
+        $response = $this->actingAs($user)
+            ->getJson(route('brand.index', [
+                'search' => ['value' => 'Searchable'],
+                'columns' => [
+                    ['data' => 'id', 'name' => 'id', 'searchable' => 'false'],
+                    ['data' => 'checkbox', 'name' => 'checkbox', 'searchable' => 'false'],
+                    ['data' => 'DT_RowIndex', 'name' => 'DT_RowIndex', 'searchable' => 'false'],
+                    ['data' => 'name', 'name' => 'name', 'searchable' => 'true'],
+                    ['data' => 'status', 'name' => 'status', 'searchable' => 'true'],
+                    ['data' => 'action', 'name' => 'action', 'searchable' => 'false'],
+                ],
+            ]), ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertOk();
+
+        $names = collect($response->json('data'))->pluck('name');
+        expect($names)->toContain('Searchable Brand')
+            ->and($names)->not->toContain('Other Brand');
+    });
+
+    it('sorts brands by name instead of id', function () {
+        mkBrand(['name' => 'Zulu Brand']);
+        mkBrand(['name' => 'Alpha Brand']);
+        $user = brandActor(['view-brand']);
+
+        $names = $this->actingAs($user)
+            ->getJson(route('brand.index', [
+                'columns' => [
+                    ['data' => 'id', 'name' => 'id', 'orderable' => 'true'],
+                    ['data' => 'name', 'name' => 'name', 'orderable' => 'true'],
+                ],
+                'order' => [['column' => 1, 'dir' => 'asc']],
+            ]), ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertOk()
+            ->json('data');
+
+        expect(collect($names)->pluck('name')->all())->toBe(['Alpha Brand', 'Zulu Brand']);
+    });
+
+    it('filters the brand list by status', function () {
+        mkBrand(['name' => 'Live Brand', 'status' => 1]);
+        mkBrand(['name' => 'Stopped Brand', 'status' => 0]);
+        $user = brandActor(['view-brand']);
+
+        $response = $this->actingAs($user)
+            ->getJson(route('brand.index', ['status' => 0]), ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertOk();
+
+        $names = collect($response->json('data'))->pluck('name');
+        expect($names)->toContain('Stopped Brand')
+            ->and($names)->not->toContain('Live Brand');
+    });
+
+    it('matches Active and Inactive in the brand search', function () {
+        mkBrand(['name' => 'Live Brand', 'status' => 1]);
+        mkBrand(['name' => 'Stopped Brand', 'status' => 0]);
+        $user = brandActor(['view-brand']);
+        $columns = [
+            ['data' => 'id', 'name' => 'id', 'searchable' => 'false'],
+            ['data' => 'name', 'name' => 'name', 'searchable' => 'true'],
+            ['data' => 'status', 'name' => 'status', 'searchable' => 'true'],
+        ];
+
+        $active = $this->actingAs($user)
+            ->getJson(route('brand.index', [
+                'search' => ['value' => 'Active'],
+                'columns' => $columns,
+            ]), ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertOk();
+
+        $inactive = $this->actingAs($user)
+            ->getJson(route('brand.index', [
+                'search' => ['value' => 'Inactive'],
+                'columns' => $columns,
+            ]), ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertOk();
+
+        expect(collect($active->json('data'))->pluck('name'))->toContain('Live Brand')
+            ->and(collect($inactive->json('data'))->pluck('name'))->toContain('Stopped Brand')
+            ->and(collect($inactive->json('data'))->pluck('name'))->not->toContain('Live Brand');
+    });
+
     it('shows edit-btn in action column when user has edit-brand permission', function () {
         mkBrand(['name' => 'EditableBrand']);
         $user = brandActor(['view-brand', 'edit-brand']);

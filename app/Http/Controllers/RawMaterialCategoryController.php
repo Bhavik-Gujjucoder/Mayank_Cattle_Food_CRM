@@ -26,7 +26,7 @@ class RawMaterialCategoryController extends Controller
             $canEdit   = auth()->user()->can('edit-raw-material-category');
             $canDelete = auth()->user()->can('delete-raw-material-category');
 
-            $query = RawMaterialFilterService::categories($request);
+            $query = RawMaterialFilterService::categories($request)->reorder();
 
             return DataTables::of($query)
                 ->skipAutoFilter()

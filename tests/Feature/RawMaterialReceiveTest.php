@@ -298,6 +298,47 @@ describe('index', function () {
 
         expect($response->json('recordsFiltered'))->toBe(1);
     });
+
+    it('sorts receives by quantity', function () {
+        $s = rmrSetup();
+        rmrReceive($s, ['qty' => 9]);
+        rmrReceive($s, ['qty' => 2]);
+
+        $qty = actingAs(rmrActor(['view-raw-material-receive']))
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.receive.index', [
+                'columns' => [
+                    4 => ['data' => 'qty', 'name' => 'qty', 'orderable' => 'true'],
+                ],
+                'order' => [['column' => 4, 'dir' => 'asc']],
+            ]))
+            ->assertOk()
+            ->json('data');
+
+        expect(collect($qty)->pluck('qty')->all())->toBe([rmQtyFormat(2), rmQtyFormat(9)]);
+    });
+
+    it('sorts receives by supplier name', function () {
+        $zulu = rmrSetup();
+        $zulu['supplier']->update(['name' => 'Zulu Supplier']);
+        rmrReceive($zulu);
+        $alpha = rmrSetup();
+        $alpha['supplier']->update(['name' => 'Alpha Supplier']);
+        rmrReceive($alpha);
+
+        $names = actingAs(rmrActor(['view-raw-material-receive']))
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.receive.index', [
+                'columns' => [
+                    2 => ['data' => 'supplier_name', 'name' => 'supplier_name', 'orderable' => 'true'],
+                ],
+                'order' => [['column' => 2, 'dir' => 'asc']],
+            ]))
+            ->assertOk()
+            ->json('data');
+
+        expect(collect($names)->pluck('supplier_name')->all())->toBe(['Alpha Supplier', 'Zulu Supplier']);
+    });
 });
 
 // ─────────────────────────────────────────────

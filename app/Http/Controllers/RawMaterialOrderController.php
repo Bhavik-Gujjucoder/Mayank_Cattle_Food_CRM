@@ -46,10 +46,35 @@ class RawMaterialOrderController extends Controller
                 ->withSum('items as received_qty_total', 'received_qty')
                 ->withSum('items as pending_qty_total', 'pending_qty')
                 ->withSum('items as write_off_qty_total', 'write_off_qty')
-                ->with(['items:id,raw_material_order_id,price']);
+                ->with(['items:id,raw_material_order_id,price'])
+                ->reorder();
 
             return DataTables::of($query)
                 ->skipAutoFilter()
+                ->orderColumn('supplier_broker_name', function ($query, $order) {
+                    $query->orderBy(
+                        SupplierBroker::query()->select('name')->whereColumn('supplier_brokers.id', 'raw_material_orders.supplier_broker_id'),
+                        $order
+                    );
+                })
+                ->orderColumn('supplier_name', function ($query, $order) {
+                    $query->orderBy(
+                        Supplier::query()->select('name')->whereColumn('suppliers.id', 'raw_material_orders.supplier_id'),
+                        $order
+                    );
+                })
+                ->orderColumn('received_qty', 'received_qty_total $1')
+                ->orderColumn('pending_qty', 'pending_qty_total $1')
+                ->orderColumn('write_off_qty', 'write_off_qty_total $1')
+                ->orderColumn('price_per_kg', function ($query, $order) {
+                    $aggregate = strtolower((string) $order) === 'desc' ? 'max(price)' : 'min(price)';
+                    $query->orderBy(
+                        RawMaterialOrderItem::query()
+                            ->selectRaw($aggregate)
+                            ->whereColumn('raw_material_order_items.raw_material_order_id', 'raw_material_orders.id'),
+                        $order
+                    );
+                })
                 ->addIndexColumn()
                 ->addColumn('supplier_broker_name', fn($row) => e($row->supplierBroker?->name ?? '—'))
                 ->addColumn('supplier_name', fn($row) => e($row->supplier?->name ?? '—'))
@@ -351,7 +376,7 @@ class RawMaterialOrderController extends Controller
         $qty = rmQty($validated['write_off_qty']);
         $max = RawMaterialCacheService::itemWriteOffMax($item);
         if ($qty > $max) {
-            $message = 'Write off cannot exceed ' . rmQtyFormat($max) . ' tons. On Road quantity has to be received, cancelled, or deleted first.';
+            $message = 'Write off cannot exceed ' . rmQtyFormat($max) . ' tons. Receive, cancel, or delete On Road quantity first.';
 
             return $request->expectsJson()
                 ? response()->json(['message' => $message, 'errors' => ['write_off_qty' => [$message]]], 422)

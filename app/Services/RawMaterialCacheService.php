@@ -336,17 +336,17 @@ class RawMaterialCacheService
         );
         $order->total_freight = (float) $order->items->sum('total_freight');
 
-        $statuses = $order->items->pluck('status')->unique();
+        $statuses = $order->items->pluck('status')->map(fn ($s) => (int) $s)->unique();
         if ($statuses->isEmpty()) {
             $order->status = 0;
-        } elseif ($statuses->every(fn ($s) => (int) $s === 3)) {
+        } elseif ($statuses->every(fn ($s) => $s === 3)) {
             $order->status = 3;
-        } elseif ($statuses->every(fn ($s) => (int) $s === 0)) {
-            $order->status = 0;
-        } elseif ($statuses->every(fn ($s) => (int) $s === 2)) {
-            $order->status = 2;
-        } elseif ($statuses->every(fn ($s) => (int) $s === 4)) {
+        } elseif ($statuses->contains(4)) {
             $order->status = 4;
+        } elseif ($statuses->every(fn ($s) => $s === 0)) {
+            $order->status = 0;
+        } elseif ($statuses->every(fn ($s) => $s === 2)) {
+            $order->status = 2;
         } else {
             $order->status = 1;
         }
@@ -364,7 +364,7 @@ class RawMaterialCacheService
         $totalQty    = rmQty($item->total_qty);
         $writeOffQty = rmQty($item->write_off_qty);
 
-        if ($receivedQty <= 0 && $writeOffQty >= $totalQty && $totalQty > 0 && self::itemOnRoadQty($item) <= 0) {
+        if ($writeOffQty > 0) {
             $item->status = 4;
         } elseif ($receivedQty <= 0) {
             $item->status = 0;

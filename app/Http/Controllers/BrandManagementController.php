@@ -24,7 +24,20 @@ class BrandManagementController extends Controller
             $canEdit   = auth()->user()->can('edit-brand');
             $canDelete = auth()->user()->can('delete-brand');
 
-            return DataTables::of(BrandManagement::query()->ordered())
+            $query = BrandManagement::query();
+            if ($request->filled('status') && $request->status !== 'all') {
+                $query->where('status', (int) $request->status);
+            }
+
+            return DataTables::of($query)
+                ->filterColumn('status', function ($query, $keyword) {
+                    $keyword = strtolower(trim((string) $keyword));
+                    if (in_array($keyword, ['active', '1'], true)) {
+                        $query->where('status', 1);
+                    } elseif (in_array($keyword, ['inactive', '0'], true)) {
+                        $query->where('status', 0);
+                    }
+                })
                 ->addIndexColumn()
                 ->addColumn('checkbox', function ($row) {
                     return '<label class="checkboxs">

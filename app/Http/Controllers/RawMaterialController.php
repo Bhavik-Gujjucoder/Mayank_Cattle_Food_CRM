@@ -27,10 +27,18 @@ class RawMaterialController extends Controller
             $canEdit   = auth()->user()->can('edit-raw-material-inventory');
             $canDelete = auth()->user()->can('delete-raw-material-inventory');
 
-            $query = RawMaterialFilterService::materials($request);
+            $query = RawMaterialFilterService::materials($request)->reorder();
 
             return DataTables::of($query)
                 ->skipAutoFilter()
+                ->orderColumn('category_name', function ($query, $order) {
+                    $query->orderBy(
+                        RawMaterialCategory::query()
+                            ->select('name')
+                            ->whereColumn('raw_material_categories.id', 'raw_materials.raw_material_category_id'),
+                        $order
+                    );
+                })
                 ->addIndexColumn()
                 ->addColumn('category_name', fn($row) => e($row->category?->name ?? '—'))
                 ->editColumn('raw_material_unique_id', fn($row) => e($row->raw_material_unique_id))

@@ -33,10 +33,38 @@ class RawMaterialReceiveController extends Controller
             $canEdit   = auth()->user()->can('edit-raw-material-receive');
             $canDelete = auth()->user()->can('delete-raw-material-receive');
 
-            $query = RawMaterialFilterService::receives($request);
+            $query = RawMaterialFilterService::receives($request)->reorder();
 
             return DataTables::of($query)
                 ->skipAutoFilter()
+                ->orderColumn('supplier_name', function ($query, $order) {
+                    $query->orderBy(
+                        Supplier::query()
+                            ->select('suppliers.name')
+                            ->join('raw_material_orders', 'raw_material_orders.supplier_id', '=', 'suppliers.id')
+                            ->whereColumn('raw_material_orders.id', 'raw_material_receives.raw_material_order_id')
+                            ->limit(1),
+                        $order
+                    );
+                })
+                ->orderColumn('order_date', function ($query, $order) {
+                    $query->orderBy(
+                        RawMaterialOrder::query()->select('order_date')->whereColumn('raw_material_orders.id', 'raw_material_receives.raw_material_order_id'),
+                        $order
+                    );
+                })
+                ->orderColumn('material_name', function ($query, $order) {
+                    $query->orderBy(
+                        RawMaterial::query()->select('name')->whereColumn('raw_materials.id', 'raw_material_receives.raw_material_id'),
+                        $order
+                    );
+                })
+                ->orderColumn('price_amount', function ($query, $order) {
+                    $direction = strtolower((string) $order) === 'desc' ? 'desc' : 'asc';
+                    $query->orderByRaw(
+                        '(raw_material_receives.qty * (select price from raw_material_order_items where raw_material_order_items.id = raw_material_receives.raw_material_order_item_id)) '.$direction
+                    );
+                })
                 ->addIndexColumn()
                 ->addColumn('supplier_name', fn($row) => e($row->order?->supplier?->name ?? '—'))
                 ->addColumn('order_date', fn($row) => $row->order?->order_date?->format('d M Y') ?? '—')

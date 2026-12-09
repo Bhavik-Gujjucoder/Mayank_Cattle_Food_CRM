@@ -203,6 +203,24 @@ describe('index', function () {
 
         expect($response->json('recordsFiltered'))->toBe(1);
     });
+
+    it('sorts categories by name', function () {
+        mkRmCat(['name' => 'Zulu Category']);
+        mkRmCat(['name' => 'Alpha Category']);
+
+        $names = actingAs(rmcActor(['view-raw-material-category']))
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.category.index', [
+                'columns' => [
+                    3 => ['data' => 'name', 'name' => 'name', 'orderable' => 'true'],
+                ],
+                'order' => [['column' => 3, 'dir' => 'asc']],
+            ]))
+            ->assertOk()
+            ->json('data');
+
+        expect(collect($names)->pluck('name')->all())->toBe(['Alpha Category', 'Zulu Category']);
+    });
 });
 
 // ─────────────────────────────────────────────

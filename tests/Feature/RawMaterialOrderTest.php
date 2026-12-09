@@ -378,6 +378,27 @@ describe('index', function () {
 
         expect($response->json('recordsFiltered'))->toBe(1);
     });
+
+    it('sorts orders by supplier name', function () {
+        $first = rmoSetup();
+        $first['supplier']->update(['name' => 'Zulu Supplier']);
+        $broker = mkRmoBroker();
+        $supplier = mkRmoSupplier($broker->id, ['name' => 'Alpha Supplier']);
+        mkRmoOrder($broker->id, $supplier->id);
+
+        $names = actingAs(rmoActor(['view-raw-material-purchas-order']))
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.order.index', [
+                'columns' => [
+                    3 => ['data' => 'supplier_name', 'name' => 'supplier_name', 'orderable' => 'true'],
+                ],
+                'order' => [['column' => 3, 'dir' => 'asc']],
+            ]))
+            ->assertOk()
+            ->json('data');
+
+        expect(collect($names)->pluck('supplier_name')->all())->toBe(['Alpha Supplier', 'Zulu Supplier']);
+    });
 });
 
 // ─────────────────────────────────────────────
@@ -1395,7 +1416,7 @@ describe('write-off', function () {
             ->and((float) $s['material']->fresh()->total_stock)->toEqual(0);
     });
 
-    it('keeps a partly received line partially received when the rest is written off', function () {
+    it('marks a partly received line written off when the rest is written off', function () {
         $s = rmoSetup();
         RawMaterialReceive::create([
             'raw_material_id' => $s['material']->id,
@@ -1419,7 +1440,8 @@ describe('write-off', function () {
         expect((float) $item->received_qty)->toEqual(4)
             ->and((float) $item->pending_qty)->toEqual(0)
             ->and((float) $item->write_off_qty)->toEqual(6)
-            ->and((int) $item->status)->toBe(1)
+            ->and((int) $item->status)->toBe(4)
+            ->and((int) $s['order']->fresh()->status)->toBe(4)
             ->and((float) $s['material']->fresh()->total_stock)->toEqual(4);
     });
 

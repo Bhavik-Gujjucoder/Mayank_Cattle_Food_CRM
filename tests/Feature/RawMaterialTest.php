@@ -260,6 +260,45 @@ describe('index', function () {
 
         expect($response->json('recordsFiltered'))->toBe(1);
     });
+
+    it('sorts materials by name instead of newest first', function () {
+        $cat = mkRmCategory();
+        mkRm($cat->id, ['name' => 'Zeta Material']);
+        mkRm($cat->id, ['name' => 'Alpha Material']);
+
+        $names = actingAs(rmActor(['view-raw-material-inventory']))
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.index', [
+                'columns' => [
+                    4 => ['data' => 'name', 'name' => 'name', 'orderable' => 'true'],
+                ],
+                'order' => [['column' => 4, 'dir' => 'asc']],
+            ]))
+            ->assertOk()
+            ->json('data');
+
+        expect(collect($names)->pluck('name')->all())->toBe(['Alpha Material', 'Zeta Material']);
+    });
+
+    it('sorts materials by category name', function () {
+        $zulu = mkRmCategory(['name' => 'Zulu Category']);
+        $alpha = mkRmCategory(['name' => 'Alpha Category']);
+        mkRm($zulu->id, ['name' => 'From Zulu']);
+        mkRm($alpha->id, ['name' => 'From Alpha']);
+
+        $names = actingAs(rmActor(['view-raw-material-inventory']))
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.index', [
+                'columns' => [
+                    3 => ['data' => 'category_name', 'name' => 'category_name', 'orderable' => 'true'],
+                ],
+                'order' => [['column' => 3, 'dir' => 'asc']],
+            ]))
+            ->assertOk()
+            ->json('data');
+
+        expect(collect($names)->pluck('category_name')->all())->toBe(['Alpha Category', 'Zulu Category']);
+    });
 });
 
 // ─────────────────────────────────────────────
