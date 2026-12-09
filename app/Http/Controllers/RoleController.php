@@ -66,6 +66,15 @@ class RoleController extends Controller
                         $q->where('name', 'like', "%{$keyword}%");
                     });
                 })
+                ->orderColumn('permission_name', function ($query, $order) {
+                    $direction = strtolower((string) $order) === 'asc' ? 'asc' : 'desc';
+                    $query->orderByRaw(
+                        "(SELECT GROUP_CONCAT(permissions.name ORDER BY permissions.name SEPARATOR ',')
+                          FROM role_has_permissions
+                          INNER JOIN permissions ON permissions.id = role_has_permissions.permission_id
+                          WHERE role_has_permissions.role_id = roles.id) {$direction}"
+                    );
+                })
 
                 ->rawColumns(['action', 'permission_name'])
                 ->make(true);

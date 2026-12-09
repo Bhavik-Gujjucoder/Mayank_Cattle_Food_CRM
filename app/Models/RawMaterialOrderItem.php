@@ -17,7 +17,8 @@ class RawMaterialOrderItem extends Model
         'total_qty'    => 'float',
         'pending_qty'  => 'float',
         'received_qty' => 'float',
-        'extra_qty'    => 'float',
+        'extra_qty'     => 'float',
+        'write_off_qty' => 'float',
     ];
 
     public function rawMaterial(): BelongsTo
@@ -41,6 +42,7 @@ class RawMaterialOrderItem extends Model
             1 => '<span class="badge badge-pill badge-status bg-info">Partially Received</span>',
             2 => '<span class="badge badge-pill badge-status bg-success">Received</span>',
             3 => '<span class="badge badge-pill badge-status bg-danger">Cancelled</span>',
+            4 => '<span class="badge badge-pill badge-status bg-secondary">Written Off</span>',
             default => '<span class="badge badge-pill badge-status bg-warning">Pending</span>',
         };
     }

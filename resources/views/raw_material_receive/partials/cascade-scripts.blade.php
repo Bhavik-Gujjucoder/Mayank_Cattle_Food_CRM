@@ -214,9 +214,20 @@ function initReceiveCascadeForm(options) {
         $('.received_date_error').text('');
     });
 
+    function syncReceivedDateRequirement() {
+        var received = $('input[name="status"]:checked').val() === '1';
+        $('.received-date-required').toggleClass('d-none', !received);
+        if (!received) {
+            $('.received_date_error').text('');
+            rmSetInvalid($('#received_date'), false);
+        }
+    }
+
     $('input[name="status"]').on('change', function () {
         $('.status_error').text('');
+        syncReceivedDateRequirement();
     });
+    syncReceivedDateRequirement();
 
     function validateForm() {
         clearFieldErrors();
@@ -264,7 +275,7 @@ function initReceiveCascadeForm(options) {
             isValid = false;
         }
 
-        if (!$.trim($('#received_date').val())) {
+        if ($('input[name="status"]:checked').val() === '1' && !$.trim($('#received_date').val())) {
             $('.received_date_error').text('Please select received date.');
             rmSetInvalid($('#received_date'), true);
             isValid = false;

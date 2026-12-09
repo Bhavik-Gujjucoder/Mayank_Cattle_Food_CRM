@@ -36,8 +36,8 @@ class RawMaterialController extends Controller
                 ->editColumn('raw_material_unique_id', fn($row) => e($row->raw_material_unique_id))
                 ->editColumn('total_stock', fn($row) => rmQtyFormat($row->total_stock) . ' ' . $row->unit)
                 ->editColumn('available_stock', fn($row) => rmQtyFormat($row->available_stock) . ' ' . $row->unit)
-                ->editColumn('last_purchase_price', fn($row) => '₹ ' . number_format($row->last_purchase_price, 2))
-                ->editColumn('average_price', fn($row) => '₹ ' . number_format($row->average_price, 2))
+                ->editColumn('last_purchase_price', fn($row) => '₹ ' . number_format($row->last_purchase_price, 3))
+                ->editColumn('average_price', fn($row) => '₹ ' . number_format($row->average_price, 3))
                 ->editColumn('status', fn($row) => $row->statusBadge())
                 ->addColumn('action', function ($row) use ($canView, $canEdit, $canDelete) {
                     $view = $canView

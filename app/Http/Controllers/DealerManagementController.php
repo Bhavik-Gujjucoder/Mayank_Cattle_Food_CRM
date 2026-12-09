@@ -246,6 +246,43 @@ class DealerManagementController extends Controller
                         $q->where('phone_no', 'like', "%{$keyword}%");
                     });
                 })
+                ->orderColumn('applicant_name', function ($query, $order) {
+                    $query->orderBy(
+                        User::select('name')->whereColumn('users.id', 'dealer_management.user_id')->limit(1),
+                        strtolower((string) $order) === 'asc' ? 'asc' : 'desc'
+                    );
+                })
+                ->orderColumn('broker_id', function ($query, $order) {
+                    $query->orderBy(
+                        User::select('name')->whereColumn('users.id', 'dealer_management.broker_id')->limit(1),
+                        strtolower((string) $order) === 'asc' ? 'asc' : 'desc'
+                    );
+                })
+                ->orderColumn('city_id', function ($query, $order) {
+                    $query->orderBy(
+                        CityManagement::select('city_name')->whereColumn('city_management.id', 'dealer_management.city_id')->limit(1),
+                        strtolower((string) $order) === 'asc' ? 'asc' : 'desc'
+                    );
+                })
+                ->orderColumn('brand_id', function ($query, $order) {
+                    $direction = strtolower((string) $order) === 'asc' ? 'asc' : 'desc';
+                    $query->orderByRaw(
+                        "COALESCE(
+                            (SELECT GROUP_CONCAT(bm.name ORDER BY bm.name SEPARATOR ', ')
+                             FROM dealer_brand db
+                             INNER JOIN brand_management bm ON bm.id = db.brand_id
+                             WHERE db.dealer_id = dealer_management.id),
+                            (SELECT bm2.name FROM brand_management bm2 WHERE bm2.id = dealer_management.brand_id LIMIT 1),
+                            ''
+                        ) {$direction}"
+                    );
+                })
+                ->orderColumn('mobile_no', function ($query, $order) {
+                    $query->orderBy(
+                        User::select('phone_no')->whereColumn('users.id', 'dealer_management.user_id')->limit(1),
+                        strtolower((string) $order) === 'asc' ? 'asc' : 'desc'
+                    );
+                })
                 ->rawColumns(['applicant_name', 'firm_shop_name', 'action', 'checkbox'])
                 ->make(true);
         }

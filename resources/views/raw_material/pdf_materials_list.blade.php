@@ -40,8 +40,8 @@
                     <td>{{ $material->unit }}</td>
                     <td class="text-right">{{ rmQtyFormat($material->total_stock) }}</td>
                     <td class="text-right">{{ rmQtyFormat($material->available_stock) }}</td>
-                    <td class="text-right">{{ number_format((float) $material->last_purchase_price, 2) }}</td>
-                    <td class="text-right">{{ number_format((float) $material->average_price, 2) }}</td>
+                    <td class="text-right">{{ number_format((float) $material->last_purchase_price, 3) }}</td>
+                    <td class="text-right">{{ number_format((float) $material->average_price, 3) }}</td>
                     <td>{{ \App\Services\RawMaterial\RawMaterialFilterService::materialStatusLabel((int) $material->status) }}</td>
                 </tr>
             @endforeach

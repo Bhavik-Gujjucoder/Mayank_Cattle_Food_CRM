@@ -25,9 +25,11 @@
         color: #262A2A;
         background-color: #f8f9fa;
         border-bottom: 1px solid #E8E8E8;
-        padding: 10px 15px;
+        padding: 10px 28px 10px 15px;
         white-space: nowrap;
         vertical-align: middle;
+        position: relative;
+        overflow: visible;
     }
 
     .recent-cards .custom-table table.dashboard-recent-table tbody td {
@@ -102,9 +104,11 @@
         border-top: none;
         border-left: none;
         border-right: none;
-        padding: 10px 15px;
+        padding: 10px 28px 10px 15px;
         white-space: nowrap;
         vertical-align: middle;
+        position: relative;
+        overflow: visible;
     }
 
     .rm-daily-summary-module table.dashboard-rm-summary-table tbody td {
@@ -535,7 +539,7 @@ withDataTable(function($) {
         info: false,
         lengthChange: false,
         searching: false,
-        ordering: false,
+        ordering: true,
         responsive: false,
         autoWidth: false,
         order: [],
@@ -546,6 +550,20 @@ withDataTable(function($) {
             processing: ''
         }
     };
+
+    function dashboardTextSort(data, type) {
+        if (type === 'sort' || type === 'type') {
+            return $('<div>').html(data || '').text().trim().toLowerCase();
+        }
+        return data;
+    }
+
+    function dashboardKeySort(data, type, row, key) {
+        if (type === 'sort' || type === 'type') {
+            return row && row[key] != null ? row[key] : '';
+        }
+        return data;
+    }
 
     function initDashboardRecentTable(selector, url, columns) {
         if (!$(selector).length) {
@@ -568,50 +586,64 @@ withDataTable(function($) {
     @can('recent-dealers')
     initDashboardRecentTable('#dashboard_dealers_table', @json(route('dashboard.data.dealers')), [
         { data: 'DT_RowIndex', title: 'Sr', name: 'DT_RowIndex', orderable: false, searchable: false },
-        { data: 'dealer_name', title: 'Dealer', name: 'dealer_name', orderable: false },
-        { data: 'city_name', title: 'City', name: 'city_name', orderable: false }
+        { data: 'dealer_name', title: 'Dealer', name: 'dealer_name', render: dashboardTextSort },
+        { data: 'city_name', title: 'City', name: 'city_name', render: dashboardTextSort }
     ]);
     @endcan
 
     @can('recent-soda-orders')
     initDashboardRecentTable('#dashboard_soda_orders_table', @json(route('dashboard.data.soda-orders')), [
         { data: 'DT_RowIndex', title: 'Sr', name: 'DT_RowIndex', orderable: false, searchable: false },
-        { data: 'order_ref', title: 'Order ID', name: 'unique_order_id', orderable: false },
-        { data: 'dealer_name', title: 'Dealer', name: 'dealer_name', orderable: false },
-        { data: 'order_date', title: 'Date', name: 'order_date', orderable: false }
+        { data: 'order_ref', title: 'Order ID', name: 'unique_order_id', render: dashboardTextSort },
+        { data: 'dealer_name', title: 'Dealer', name: 'dealer_name', render: dashboardTextSort },
+        { data: 'order_date', title: 'Date', name: 'order_date', render: function (data, type, row) {
+            return dashboardKeySort(data, type, row, 'order_date_sort');
+        } }
     ]);
     @endcan
 
     @can('recent-dispatch-request')
     initDashboardRecentTable('#dashboard_dispatches_table', @json(route('dashboard.data.dispatches')), [
         { data: 'DT_RowIndex', title: 'Sr', name: 'DT_RowIndex', orderable: false, searchable: false },
-        { data: 'product_info', title: 'Product', name: 'product_info', orderable: false },
-        { data: 'order_ref', title: 'Order ID', name: 'order_ref', orderable: false },
-        { data: 'dispatch_date', title: 'Date', name: 'dispatch_date', orderable: false }
+        { data: 'product_info', title: 'Product', name: 'product_info', render: dashboardTextSort },
+        { data: 'order_ref', title: 'Order ID', name: 'order_ref', render: dashboardTextSort },
+        { data: 'dispatch_date', title: 'Date', name: 'dispatch_date', render: function (data, type, row) {
+            return dashboardKeySort(data, type, row, 'dispatch_date_sort');
+        } }
     ]);
     @endcan
 
     @can('raw-material-orders')
     initDashboardRecentTable('#dashboard_rm_orders_table', @json(route('dashboard.data.raw-material-orders')), [
         { data: 'DT_RowIndex', title: 'Sr', name: 'DT_RowIndex', orderable: false, searchable: false },
-        { data: 'order_ref', title: 'Order ID', name: 'order_unique_id', orderable: false },
-        { data: 'supplier_broker_name', title: 'Supplier Broker', name: 'supplier_broker_name', orderable: false },
-        { data: 'supplier_name', title: 'Supplier', name: 'supplier_name', orderable: false },
-        { data: 'order_date', title: 'Order Date', name: 'order_date', orderable: false },
-        { data: 'total_qty', title: 'Total Qty', name: 'total_qty', orderable: false, className: 'text-end' }
+        { data: 'order_ref', title: 'Order ID', name: 'order_unique_id', render: dashboardTextSort },
+        { data: 'supplier_broker_name', title: 'Supplier Broker', name: 'supplier_broker_name', render: dashboardTextSort },
+        { data: 'supplier_name', title: 'Supplier', name: 'supplier_name', render: dashboardTextSort },
+        { data: 'order_date', title: 'Order Date', name: 'order_date', render: function (data, type, row) {
+            return dashboardKeySort(data, type, row, 'order_date_sort');
+        } },
+        { data: 'total_qty', title: 'Total Qty', name: 'total_qty', className: 'text-end', render: function (data, type, row) {
+            return dashboardKeySort(data, type, row, 'total_qty_sort');
+        } }
     ]);
     @endcan
 
     @can('raw-material-received-onroad')
     initDashboardRecentTable('#dashboard_rm_receives_table', @json(route('dashboard.data.raw-material-receives')), [
         { data: 'DT_RowIndex', title: 'Sr', name: 'DT_RowIndex', orderable: false, searchable: false },
-        { data: 'order_ref', title: 'Order ID', name: 'order_ref', orderable: false },
-        { data: 'supplier_order_id', title: 'Supplier Order ID', name: 'supplier_order_id', orderable: false },
-        { data: 'category_name', title: 'Category', name: 'category_name', orderable: false },
-        { data: 'material_name', title: 'Material', name: 'material_name', orderable: false },
-        { data: 'qty', title: 'Qty (tons)', name: 'qty', orderable: false, className: 'text-end' },
-        { data: 'freight_html', title: 'Freight', name: 'freight_html', orderable: false },
-        { data: 'received_date', title: 'Received Date', name: 'received_date', orderable: false }
+        { data: 'order_ref', title: 'Order ID', name: 'order_ref', render: dashboardTextSort },
+        { data: 'supplier_order_id', title: 'Supplier Order ID', name: 'supplier_order_id', render: dashboardTextSort },
+        { data: 'category_name', title: 'Category', name: 'category_name', render: dashboardTextSort },
+        { data: 'material_name', title: 'Material', name: 'material_name', render: dashboardTextSort },
+        { data: 'qty', title: 'Qty (tons)', name: 'qty', className: 'text-end', render: function (data, type, row) {
+            return dashboardKeySort(data, type, row, 'qty_sort');
+        } },
+        { data: 'freight_html', title: 'Freight', name: 'freight_html', render: function (data, type, row) {
+            return dashboardKeySort(data, type, row, 'freight_sort');
+        } },
+        { data: 'received_date', title: 'Received Date', name: 'received_date', render: function (data, type, row) {
+            return dashboardKeySort(data, type, row, 'received_date_sort');
+        } }
     ]);
     @endcan
 
@@ -708,7 +740,7 @@ withDataTable(function($) {
         },
         columns: [
             { data: 'DT_RowIndex', title: 'Sr', name: 'DT_RowIndex', orderable: false, searchable: false },
-            { data: 'order_date', title: 'Date', name: 'order_date' },
+            { data: 'order_date', title: 'Date', name: 'order_date_sort' },
             { data: 'supplier_broker_name', title: 'Supplier Broker', name: 'supplier_broker_name' },
             { data: 'party_name', title: 'Party Name', name: 'party_name' },
             { data: 'material_name', title: 'Material', name: 'material_name' },

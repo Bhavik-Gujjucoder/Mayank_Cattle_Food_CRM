@@ -102,8 +102,8 @@
                         <td class="text-right">{{ rmQtyFormat($item->extra_qty) }}</td>
                         <td class="text-right">{{ rmQtyFormat($item->pending_qty) }}</td>
                         <td class="text-right">{{ rmQtyFormat($item->received_qty) }}</td>
-                        <td class="text-right">{{ number_format($item->price, 2) }}</td>
-                        <td class="text-right">{{ number_format($item->price_avg, 2) }}</td>
+                        <td class="text-right">{{ number_format($item->price, 3) }}</td>
+                        <td class="text-right">{{ number_format($item->price_avg, 3) }}</td>
                         <td class="text-right">{{ number_format((float) $item->tax_percent, 2) }}</td>
                         <td class="text-right">{{ number_format(\App\Services\RawMaterialCacheService::itemTaxAmount($item), 2) }}</td>
                         <td class="text-right">{{ number_format((float) $item->other_expense, 2) }}</td>

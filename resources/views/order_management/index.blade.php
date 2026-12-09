@@ -831,7 +831,6 @@
                 {
                     data: 'order_type_label',
                     name: 'order_type_label',
-                    orderable: false,
                     searchable: false
                 },
                 {
@@ -885,7 +884,6 @@
                 {
                     data: 'payment_status',
                     name: 'payment_status',
-                    orderable: false,
                     searchable: true
                 },
                 // { data: 'order_status',   name: 'order_status',   orderable: false, searchable: false },

@@ -182,7 +182,7 @@ class RawMaterialOrderBulkImportService
                 $lines[] = [
                     'raw_material_id' => $materialId,
                     'total_qty' => rmQty($line['qty']),
-                    'price' => round((float) $line['price'], 2),
+                    'price' => round((float) $line['price'], 3),
                     'tax_percent' => round((float) $line['tax'], 2),
                     'other_expense' => round((float) $line['other'], 2),
                     'tds_amount' => round((float) $line['tds'], 2),

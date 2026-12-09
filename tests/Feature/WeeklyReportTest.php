@@ -876,7 +876,7 @@ it('updates a late fee on a daily dispatch row after it is added', function () {
         'transport_id' => $transporter->id,
         'truck_number' => 'GJ01AA0001',
         'driver_contact' => '9876543210',
-        'status' => DispatchManagement::STATUS_UNPAID,
+        'status' => DispatchManagement::STATUS_PAID,
         'accrued_late_fee' => 0,
     ]);
 

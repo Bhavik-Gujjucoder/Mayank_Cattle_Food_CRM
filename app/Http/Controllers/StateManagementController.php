@@ -54,8 +54,8 @@ class StateManagementController extends Controller
                 ->addColumn('active_cities_count', function ($row) {
                     return $row->active_cities_count;   /*withCount('cities') => cities_count */
                 })
-                ->orderColumn('cities_count', function ($query, $order) {
-                    $query->orderBy('cities_count', $order);
+                ->orderColumn('active_cities_count', function ($query, $order) {
+                    $query->orderBy('active_cities_count', strtolower((string) $order) === 'asc' ? 'asc' : 'desc');
                 })
 
                 ->editColumn('status', function ($row) {

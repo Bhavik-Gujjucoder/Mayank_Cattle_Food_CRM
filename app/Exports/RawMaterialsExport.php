@@ -32,8 +32,8 @@ class RawMaterialsExport implements FromCollection, WithHeadings, WithStyles
             $row->unit,
             rmQtyFormat($row->total_stock),
             rmQtyFormat($row->available_stock),
-            number_format((float) $row->last_purchase_price, 2),
-            number_format((float) $row->average_price, 2),
+            number_format((float) $row->last_purchase_price, 3),
+            number_format((float) $row->average_price, 3),
             RawMaterialFilterService::materialStatusLabel((int) $row->status),
         ]);
     }

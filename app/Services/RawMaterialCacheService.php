@@ -90,6 +90,7 @@ class RawMaterialCacheService
         $item->tds_amount     = round((float) ($item->tds_amount ?? 0), 3);
         $item->total_price    = self::itemLineTotal($item);
         $item->pending_qty    = rmQty($item->total_qty);
+        $item->write_off_qty  = 0;
         $item->received_qty   = 0;
         $item->extra_qty      = 0;
         $item->pending_price  = $item->total_price;
@@ -168,10 +169,48 @@ class RawMaterialCacheService
         return round($materialTax + ($afterShare - $beforeShare), 3);
     }
 
-    /** Remaining payable: line total + extra with tax − received_price. */
+    /** Material + tax of tons that will not arrive. Other expense and TDS stay on the order. */
+    public static function itemWriteOffAmount(RawMaterialOrderItem $item): float
+    {
+        return self::qtyAmountWithTax(
+            rmQty($item->write_off_qty),
+            (float) $item->price,
+            (float) ($item->tax_percent ?? 0)
+        );
+    }
+
+    /** Remaining payable after received tons and written-off tons. */
     public static function itemPendingAmount(RawMaterialOrderItem $item): float
     {
-        return max(0, round(self::itemTotalAmount($item) - (float) $item->received_price, 3));
+        return max(0, round(
+            self::itemTotalAmount($item) - (float) $item->received_price - self::itemWriteOffAmount($item),
+            3
+        ));
+    }
+
+    /** Ordered tons not yet received and not written off. Includes tons still On Road. */
+    public static function itemPendingQty(RawMaterialOrderItem $item): float
+    {
+        return max(0, rmQty(
+            rmQty($item->total_qty) - rmQty($item->received_qty) - rmQty($item->write_off_qty)
+        ));
+    }
+
+    public static function itemOnRoadQty(RawMaterialOrderItem $item): float
+    {
+        if ($item->relationLoaded('receives')) {
+            return rmQty($item->receives->where('status', 0)->sum('qty'));
+        }
+
+        return rmQty($item->receives()->where('status', 0)->sum('qty'));
+    }
+
+    /** Largest write-off: ordered tons that are not received and not On Road. */
+    public static function itemWriteOffMax(RawMaterialOrderItem $item): float
+    {
+        return max(0, rmQty(
+            rmQty($item->total_qty) - rmQty($item->received_qty) - self::itemOnRoadQty($item)
+        ));
     }
 
     /** Material+tax of received qty (excludes other expense and TDS; used for avg price/kg). */
@@ -203,7 +242,7 @@ class RawMaterialCacheService
     {
         $pipelineQty = max(0, rmQty(self::itemPipelineQty($item) - max(0, rmQty($excludeReceiveQty))));
 
-        return max(0, rmQty(rmQty($item->total_qty) - $pipelineQty));
+        return max(0, rmQty(rmQty($item->total_qty) - $pipelineQty - rmQty($item->write_off_qty)));
     }
 
     public static function itemHasOrderedRemaining(RawMaterialOrderItem $item, float $excludeReceiveQty = 0): bool
@@ -252,7 +291,8 @@ class RawMaterialCacheService
                     (float) $item->price,
                     (float) ($item->tax_percent ?? 0)
                 )
-                - (float) $item->received_price,
+                - (float) $item->received_price
+                - self::itemWriteOffAmount($item),
                 3
             )
         );
@@ -305,6 +345,8 @@ class RawMaterialCacheService
             $order->status = 0;
         } elseif ($statuses->every(fn ($s) => (int) $s === 2)) {
             $order->status = 2;
+        } elseif ($statuses->every(fn ($s) => (int) $s === 4)) {
+            $order->status = 4;
         } else {
             $order->status = 1;
         }
@@ -320,8 +362,11 @@ class RawMaterialCacheService
 
         $receivedQty = rmQty($item->received_qty);
         $totalQty    = rmQty($item->total_qty);
+        $writeOffQty = rmQty($item->write_off_qty);
 
-        if ($receivedQty <= 0) {
+        if ($receivedQty <= 0 && $writeOffQty >= $totalQty && $totalQty > 0 && self::itemOnRoadQty($item) <= 0) {
+            $item->status = 4;
+        } elseif ($receivedQty <= 0) {
             $item->status = 0;
         } elseif ($receivedQty >= $totalQty) {
             $item->status = 2;
@@ -377,7 +422,7 @@ class RawMaterialCacheService
         $priceAmount = self::receivePayableAmount($item, $qty, rmQty($item->received_qty));
 
         $item->received_qty   = rmQty(rmQty($item->received_qty) + $qty);
-        $item->pending_qty    = max(0, rmQty(rmQty($item->total_qty) - rmQty($item->received_qty)));
+        $item->pending_qty    = self::itemPendingQty($item);
         $item->received_price = (float) $item->received_price + $priceAmount;
         $item->total_freight  = (float) $item->total_freight + self::receiveFreightAmount($receive);
         $item->saveQuietly();
@@ -423,7 +468,7 @@ class RawMaterialCacheService
         $priceAmount       = self::receivePayableAmount($item, $qty, $receivedQtyBefore);
 
         $item->received_qty   = max(0, rmQty(rmQty($item->received_qty) - $qty));
-        $item->pending_qty    = max(0, rmQty(rmQty($item->total_qty) - rmQty($item->received_qty)));
+        $item->pending_qty    = self::itemPendingQty($item);
         $item->received_price = max(0, (float) $item->received_price - $priceAmount);
         $item->total_freight  = max(0, (float) $item->total_freight - self::receiveFreightAmount($receive));
         $item->saveQuietly();

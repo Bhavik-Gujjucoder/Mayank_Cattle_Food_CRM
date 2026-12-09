@@ -18,17 +18,22 @@ class RawMaterialReceiveObserver
 
     public function updated(RawMaterialReceive $receive): void
     {
-        if ($receive->wasChanged('status')) {
-            $original = (int) $receive->getOriginal('status');
-            $current  = (int) $receive->status;
+        $wasReceived = (int) $receive->getOriginal('status') === 1;
+        $isReceived  = (int) $receive->status === 1;
+        $affectsStock = $receive->wasChanged([
+            'qty',
+            'freight',
+            'raw_material_id',
+            'raw_material_order_item_id',
+            'status',
+        ]);
 
-            if ($original !== 1 && $current === 1) {
-                RawMaterialCacheService::applyReceive($receive);
-            }
+        if ($wasReceived && $affectsStock) {
+            RawMaterialCacheService::reverseReceive($this->receiveBeforeUpdate($receive));
+        }
 
-            if ($original === 1 && $current !== 1) {
-                RawMaterialCacheService::reverseReceive($receive);
-            }
+        if ($isReceived && $affectsStock) {
+            RawMaterialCacheService::applyReceive($receive);
         }
 
         $itemIds = collect([
@@ -43,8 +48,27 @@ class RawMaterialReceiveObserver
         }
     }
 
+    /** Stock was applied against the values saved before this update. */
+    private function receiveBeforeUpdate(RawMaterialReceive $receive): RawMaterialReceive
+    {
+        $snapshot = $receive->newInstance([], true);
+        $snapshot->forceFill([
+            'qty'                        => $receive->getOriginal('qty'),
+            'freight'                    => $receive->getOriginal('freight'),
+            'raw_material_id'            => $receive->getOriginal('raw_material_id'),
+            'raw_material_order_item_id' => $receive->getOriginal('raw_material_order_item_id'),
+            'status'                     => $receive->getOriginal('status'),
+        ]);
+
+        return $snapshot;
+    }
+
     public function deleted(RawMaterialReceive $receive): void
     {
+        if ((int) $receive->status === 1) {
+            RawMaterialCacheService::reverseReceive($receive);
+        }
+
         RawMaterialCacheService::refreshItemExtraAndOrder((int) $receive->raw_material_order_item_id);
     }
 }

@@ -30,7 +30,7 @@ class StoreRawMaterialOrderRequest extends FormRequest
             'total_qty'           => 'required|array|min:1',
             'total_qty.*'         => 'required|numeric|min:0.001|decimal:0,3',
             'price'               => 'required|array|min:1',
-            'price.*'             => 'required|numeric|gt:0',
+            'price.*'             => 'required|numeric|gt:0|decimal:0,3',
             'tax_percent'         => 'required|array|min:1',
             'tax_percent.*'       => 'nullable|numeric|min:0|max:100',
             'other_expense'       => 'required|array|min:1',

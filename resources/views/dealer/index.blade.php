@@ -269,8 +269,7 @@
                 {
                     data: 'brand_id',
                     name: 'brand_id',
-                    searchable: false,
-                    orderable: false
+                    searchable: false
                 },
                 {
                     data: 'mobile_no',

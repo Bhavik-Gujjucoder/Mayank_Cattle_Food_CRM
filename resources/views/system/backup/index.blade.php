@@ -365,7 +365,6 @@
                     {
                         data: 'created_by_name',
                         name: 'created_by_name',
-                        orderable: false,
                         searchable: false
                     },
                     {

@@ -48,17 +48,17 @@
                 </colgroup>
                 <thead>
                     <tr>
-                        <th>Order No</th>
-                        <th>Type</th>
-                        <th>Dealer / Party</th>
-                        <th>City</th>
-                        <th>Qty</th>
-                        <th class="wr-th-final">Final amount</th>
-                        <th>Transport</th>
-                        <th>Truck No</th>
-                        <th>Contact</th>
-                        <th>Note</th>
-                        <th>Status</th>
+                        <th class="wr-col-sort">Order No</th>
+                        <th class="wr-col-sort">Type</th>
+                        <th class="wr-col-sort">Dealer / Party</th>
+                        <th class="wr-col-sort">City</th>
+                        <th class="wr-col-sort" data-sort-kind="number">Qty</th>
+                        <th class="wr-th-final wr-col-sort" data-sort-kind="number">Final amount</th>
+                        <th class="wr-col-sort">Transport</th>
+                        <th class="wr-col-sort">Truck No</th>
+                        <th class="wr-col-sort">Contact</th>
+                        <th class="wr-col-sort">Note</th>
+                        <th class="wr-col-sort">Status</th>
                         <th class="text-center">Action</th>
                     </tr>
                 </thead>
@@ -103,12 +103,12 @@
                                             <table class="table table-sm table-bordered align-middle mb-0 wr-detail-table">
                                                 <thead>
                                                     <tr>
-                                                        <th>Order ID</th>
-                                                        <th>Product</th>
-                                                        <th>Qty</th>
-                                                        <th>Amount</th>
-                                                        <th>Note</th>
-                                                        <th>Status</th>
+                                                        <th class="wr-detail-col-sort">Order ID</th>
+                                                        <th class="wr-detail-col-sort">Product</th>
+                                                        <th class="wr-detail-col-sort" data-sort-kind="number">Qty</th>
+                                                        <th class="wr-detail-col-sort" data-sort-kind="number">Amount</th>
+                                                        <th class="wr-detail-col-sort">Note</th>
+                                                        <th class="wr-detail-col-sort">Status</th>
                                                         <th>Action</th>
                                                     </tr>
                                                 </thead>
@@ -138,7 +138,7 @@
                             @if ($isTrip)
                                 <input type="hidden" class="item-sort-order" value="{{ $item->sort_order }}">
                             @else
-                                <td data-label="Order No">
+                                <td data-label="Order No" data-sort="{{ $item->order?->unique_order_id ?? '' }}">
                                     <div class="d-flex align-items-center gap-1">
                                         @if (! empty($canEdit))
                                             <button type="button" class="wr-drag-handle" draggable="true" title="Drag to change order" aria-label="Drag to change order">
@@ -151,31 +151,31 @@
                                 </td>
                             @endif
                             @if ($isTrip)
-                                <td data-label="Order ID">
+                                <td data-label="Order ID" data-sort="{{ $item->order?->unique_order_id ?? '' }}">
                                     <div class="wr-readonly-value wr-cell-order">{{ $item->order?->unique_order_id ?? '—' }}</div>
                                     @if ($item->order)
                                         <div class="mt-1">{!! $item->order->orderTypeBadge() !!}</div>
                                     @endif
                                 </td>
-                                <td data-label="Product">
+                                <td data-label="Product" data-sort="{{ $item->product?->name ?? '' }}">
                                     <div class="wr-readonly-value">{{ $item->product?->name ?? '—' }}</div>
                                 </td>
                             @else
-                                <td data-label="Type">
+                                <td data-label="Type" data-sort="{{ $item->order?->orderTypeLabel() ?? '' }}">
                                     @if ($item->order)
                                         {!! $item->order->orderTypeBadge() !!}
                                     @else
                                         —
                                     @endif
                                 </td>
-                                <td data-label="Dealer">
+                                <td data-label="Dealer" data-sort="{{ $item->order?->partyLabel() ?? '' }}">
                                     <div class="wr-readonly-value">{{ $item->order?->partyLabel() ?? '—' }}</div>
                                 </td>
-                                <td data-label="City">
+                                <td data-label="City" data-sort="{{ $dealer?->city?->city_name ?? '' }}">
                                     <div class="wr-readonly-value">{{ $dealer?->city?->city_name ?? '—' }}</div>
                                 </td>
                             @endif
-                            <td data-label="Qty">
+                            <td data-label="Qty" data-sort="{{ (int) $item->quantity }}" data-sort-kind="number">
                                 @if ($canEdit && ! $locked)
                                     <input type="number" class="form-control form-control-sm item-qty"
                                         value="{{ $item->quantity }}" min="1">
@@ -184,28 +184,28 @@
                                     <div class="wr-readonly-value">{{ ProductUnit::formatWithUnit($item->quantity, $item->product?->unit) }}</div>
                                 @endif
                             </td>
-                            <td data-label="Final amount" class="wr-cell-final">
-                                @php
-                                    $wrQty = (int) $item->quantity;
-                                    $wrPrice = (float) ($item->orderItem?->unit_price ?? 0);
-                                    $wrOnTrip = (bool) $sodaTrip;
-                                    $wrGross = \App\Support\LessFreight::gross($wrQty, $wrPrice);
-                                    $wrLess = $wrOnTrip ? 0 : \App\Support\LessFreight::deduction($wrQty, $item->less_freight_per_qty);
-                                    $wrFinal = $wrOnTrip ? $wrGross : \App\Support\LessFreight::finalAmount($wrQty, $wrPrice, $item->less_freight_per_qty);
-                                    $wrFeeRow = $locked && $item->dispatch ? $item->dispatch : $item;
-                                    $wrLate = $wrOnTrip ? 0 : round((float) ($wrFeeRow->accrued_late_fee ?? 0), 2);
-                                    $wrLateLabel = $locked
-                                        ? \App\Services\PaymentReceivableService::lateFeeSourceLabel($item->dispatch?->late_fee_source)
-                                        : ($wrLate > 0 ? 'Manual' : '');
-                                    $wrBehalf = \App\Services\PaymentReceivableService::lateFeeBehalfLabel($wrFeeRow->lateFeeDispatch);
-                                    $wrCut = (! $wrOnTrip && $item->dispatch)
-                                        ? (float) ($returnsByDispatch->get($item->dispatch_id, collect())->sum('cut_amount'))
-                                        : 0.0;
-                                    $wrPayable = round(max(0, $wrFinal + $wrLate - $wrCut), 2);
-                                    $rowLateFee = $locked && $item->dispatch ? $item->dispatch : $item;
-                                    $rowLateAmount = round((float) ($rowLateFee->accrued_late_fee ?? 0), 2);
-                                    $rowLateBehalf = \App\Services\PaymentReceivableService::lateFeeBehalfLabel($rowLateFee->lateFeeDispatch);
-                                @endphp
+                            @php
+                                $wrQty = (int) $item->quantity;
+                                $wrPrice = (float) ($item->orderItem?->unit_price ?? 0);
+                                $wrOnTrip = (bool) $sodaTrip;
+                                $wrGross = \App\Support\LessFreight::gross($wrQty, $wrPrice);
+                                $wrLess = $wrOnTrip ? 0 : \App\Support\LessFreight::deduction($wrQty, $item->less_freight_per_qty);
+                                $wrFinal = $wrOnTrip ? $wrGross : \App\Support\LessFreight::finalAmount($wrQty, $wrPrice, $item->less_freight_per_qty);
+                                $wrFeeRow = $locked && $item->dispatch ? $item->dispatch : $item;
+                                $wrLate = $wrOnTrip ? 0 : round((float) ($wrFeeRow->accrued_late_fee ?? 0), 2);
+                                $wrLateLabel = $locked
+                                    ? \App\Services\PaymentReceivableService::lateFeeSourceLabel($item->dispatch?->late_fee_source)
+                                    : ($wrLate > 0 ? 'Manual' : '');
+                                $wrBehalf = \App\Services\PaymentReceivableService::lateFeeBehalfLabel($wrFeeRow->lateFeeDispatch);
+                                $wrCut = (! $wrOnTrip && $item->dispatch)
+                                    ? (float) ($returnsByDispatch->get($item->dispatch_id, collect())->sum('cut_amount'))
+                                    : 0.0;
+                                $wrPayable = round(max(0, $wrFinal + $wrLate - $wrCut), 2);
+                                $rowLateFee = $locked && $item->dispatch ? $item->dispatch : $item;
+                                $rowLateAmount = round((float) ($rowLateFee->accrued_late_fee ?? 0), 2);
+                                $rowLateBehalf = \App\Services\PaymentReceivableService::lateFeeBehalfLabel($rowLateFee->lateFeeDispatch);
+                            @endphp
+                            <td data-label="Final amount" class="wr-cell-final" data-sort="{{ number_format($wrPayable, 2, '.', '') }}" data-sort-kind="number">
                                 @if (! $wrOnTrip && $canEdit && ! $locked)
                                     @unless ($item->order?->isRetail())
                                         <input type="number" class="form-control form-control-sm item-less-freight mb-1"
@@ -263,7 +263,7 @@
                                 <input type="hidden" class="item-transport-id" value="{{ $item->transport_id }}">
                                 <input type="hidden" class="item-truck-number" value="{{ $item->truck_number }}">
                             @else
-                                <td data-label="Transport" class="wr-cell-transport">
+                                <td data-label="Transport" class="wr-cell-transport" data-sort="{{ $item->order?->isRetail() ? '' : ($item->transporter?->name ?? '') }}">
                                     @if ($item->order?->isRetail())
                                         <div class="wr-readonly-value">—</div>
                                     @elseif ($canEdit && ! $locked)
@@ -278,7 +278,7 @@
                                         <div class="wr-readonly-value">{{ $item->transporter?->name ?? '—' }}</div>
                                     @endif
                                 </td>
-                                <td data-label="Truck No" class="wr-cell-truck">
+                                <td data-label="Truck No" class="wr-cell-truck" data-sort="{{ $item->order?->isRetail() ? '' : ($item->truck_number ?? '') }}">
                                     @if ($item->order?->isRetail())
                                         <div class="wr-readonly-value">—</div>
                                     @elseif ($canEdit && ! $locked)
@@ -295,7 +295,7 @@
                                 </td>
                             @endif
                             @unless ($isTrip)
-                                <td data-label="Contact">
+                                <td data-label="Contact" data-sort="{{ $item->driver_contact ?? '' }}">
                                     @if ($canEdit && ! $locked)
                                         <input type="text" class="form-control form-control-sm item-contact"
                                             value="{{ $item->driver_contact }}">
@@ -304,14 +304,14 @@
                                     @endif
                                 </td>
                             @endunless
-                            <td data-label="Note">
+                            <td data-label="Note" data-sort="{{ $item->note ?? '' }}">
                                 @if ($canEdit && ! $locked)
                                     <textarea class="form-control form-control-sm item-note" rows="2">{{ $item->note }}</textarea>
                                 @else
                                     <div class="wr-readonly-value wr-readonly-value--note">{{ $item->note ?: '—' }}</div>
                                 @endif
                             </td>
-                            <td data-label="Status" class="wr-cell-status">
+                            <td data-label="Status" class="wr-cell-status" data-sort="{{ $locked ? 'Confirmed' : 'Pending' }}">
                                 <div class="wr-readonly-value">{!! $item->statusBadge() !!}</div>
                             </td>
                             <td data-label="Action" class="wr-cell-action">

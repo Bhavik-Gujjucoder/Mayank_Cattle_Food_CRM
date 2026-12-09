@@ -13,8 +13,9 @@ class RawMaterialReceive extends Model
     protected $guarded = [];
 
     protected $casts = [
-        'received_date' => 'date',
-        'qty'           => 'float',
+        'received_date'  => 'date',
+        'qty'            => 'float',
+        'payment_status' => 'integer',
     ];
 
     public function rawMaterial(): BelongsTo
@@ -41,8 +42,21 @@ class RawMaterialReceive extends Model
         };
     }
 
-    public function isEditable(): bool
+    public function paymentStatusBadge(): string
+    {
+        return (int) $this->payment_status === 1
+            ? '<span class="badge badge-pill badge-status bg-success">Paid</span>'
+            : '<span class="badge badge-pill badge-status bg-warning">Unpaid</span>';
+    }
+
+    public function isOnRoad(): bool
     {
         return (int) $this->status === 0;
+    }
+
+    /** On-road and received entries can be edited. Cancelled entries cannot. */
+    public function isEditable(): bool
+    {
+        return in_array((int) $this->status, [0, 1], true);
     }
 }

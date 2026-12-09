@@ -62,6 +62,14 @@ class SystemBackupController extends Controller
             ->filterColumn('filename', function ($query, $keyword) {
                 $query->where('filename', 'like', '%'.$keyword.'%');
             })
+            ->orderColumn('size_label', 'file_size $1')
+            ->orderColumn('modified_at', 'created_at $1')
+            ->orderColumn('created_by_name', function ($query, $order) {
+                $query->orderBy(
+                    \App\Models\User::select('name')->whereColumn('users.id', 'system_backups.created_by')->limit(1),
+                    strtolower((string) $order) === 'asc' ? 'asc' : 'desc'
+                );
+            })
             ->rawColumns(['action'])
             ->make(true);
     }

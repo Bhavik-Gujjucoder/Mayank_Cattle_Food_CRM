@@ -54,6 +54,12 @@ class CityManagementController extends Controller
                 ->editColumn('state_id', function ($row) {
                     return $row->state->state_name;
                 })
+                ->orderColumn('state_id', function ($query, $order) {
+                    $query->orderBy(
+                        StateManagement::select('state_name')->whereColumn('state_management.id', 'city_management.state_id')->limit(1),
+                        strtolower((string) $order) === 'asc' ? 'asc' : 'desc'
+                    );
+                })
                 ->filterColumn('state_id', function ($query, $keyword) {
                     $query->whereHas('state', function ($q) use ($keyword) {
                         $q->where('state_name', 'like', "%{$keyword}%");

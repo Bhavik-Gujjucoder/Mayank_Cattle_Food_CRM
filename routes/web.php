@@ -405,6 +405,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
                 ->name('cancel')->middleware('permission:edit-raw-material-purchas-order');
             Route::patch('{raw_material_order}/advance-payment', [RawMaterialOrderController::class, 'updateAdvancePayment'])
                 ->name('update-advance-payment')->middleware('permission:edit-raw-material-purchas-order');
+            Route::get('{raw_material_order}/write-off-lines', [RawMaterialOrderController::class, 'writeOffLines'])
+                ->name('write-off-lines')->middleware('permission:edit-raw-material-purchas-order');
+            Route::patch('{raw_material_order}/write-off', [RawMaterialOrderController::class, 'writeOff'])
+                ->name('write-off')->middleware('permission:edit-raw-material-purchas-order');
             Route::get('/', [RawMaterialOrderController::class, 'index'])
                 ->name('index')->middleware('permission:view-raw-material-purchas-order');
             Route::get('import-sample', [RawMaterialOrderController::class, 'downloadImportSample'])

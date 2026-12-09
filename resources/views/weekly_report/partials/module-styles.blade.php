@@ -897,6 +897,46 @@
         border-top: 2px solid #d7dee8;
     }
 
+    .weekly-report-module th.wr-col-sort,
+    .weekly-report-module th.wr-detail-col-sort {
+        cursor: pointer;
+        user-select: none;
+        padding-right: 28px !important;
+    }
+
+    .weekly-report-module th.wr-detail-col-sort {
+        position: relative;
+    }
+
+    .weekly-report-module th.wr-col-sort::before,
+    .weekly-report-module th.wr-col-sort::after,
+    .weekly-report-module th.wr-detail-col-sort::before,
+    .weekly-report-module th.wr-detail-col-sort::after {
+        position: absolute;
+        color: #BABFC7;
+        font-family: "Font Awesome 5 Free";
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1px;
+        opacity: 1;
+        pointer-events: none;
+    }
+
+    .weekly-report-module th.wr-col-sort::before,
+    .weekly-report-module th.wr-detail-col-sort::before {
+        content: "\f176";
+        right: 13px;
+        top: 50%;
+        transform: translateY(-50%);
+    }
+
+    .weekly-report-module th.wr-col-sort::after,
+    .weekly-report-module th.wr-detail-col-sort::after {
+        content: "\f175";
+        right: 0.5em;
+        bottom: 12px;
+    }
+
     .weekly-report-module .wr-drag-handle {
         border: 0;
         background: transparent;

@@ -16,6 +16,7 @@ use App\Models\Supplier;
 use App\Models\SupplierBroker;
 use App\Support\RawMaterialOrderPriceBasis;
 use App\Services\RawMaterial\RawMaterialFilterService;
+use App\Services\RawMaterialCacheService;
 use App\Support\RawMaterialOrderExportRows;
 use App\Services\RawMaterialIdGenerator;
 use App\Services\RawMaterialOrderBulkImportService;
@@ -41,18 +42,24 @@ class RawMaterialOrderController extends Controller
             $canExport = auth()->user()->can('export-raw-material-purchas-order');
             $canDelete = auth()->user()->can('delete-raw-material-purchas-order');
 
-            $query = RawMaterialFilterService::orders($request);
+            $query = RawMaterialFilterService::orders($request)
+                ->withSum('items as received_qty_total', 'received_qty')
+                ->withSum('items as pending_qty_total', 'pending_qty')
+                ->withSum('items as write_off_qty_total', 'write_off_qty')
+                ->with(['items:id,raw_material_order_id,price']);
 
             return DataTables::of($query)
                 ->skipAutoFilter()
                 ->addIndexColumn()
-                ->editColumn('supplier_order_id', fn($row) => e($row->supplier_order_id ?: '—'))
                 ->addColumn('supplier_broker_name', fn($row) => e($row->supplierBroker?->name ?? '—'))
                 ->addColumn('supplier_name', fn($row) => e($row->supplier?->name ?? '—'))
                 ->editColumn('price_basis', fn($row) => e($row->price_basis ?: '—'))
                 ->editColumn('order_date', fn($row) => $row->order_date?->format('d M Y') ?? '—')
                 ->editColumn('total_qty', fn($row) => rmQtyFormat($row->total_qty) . ' tons')
-                ->editColumn('total_price', fn($row) => '₹ ' . number_format($row->total_price, 2))
+                ->addColumn('received_qty', fn($row) => rmQtyFormat($row->received_qty_total ?? 0) . ' tons')
+                ->addColumn('pending_qty', fn($row) => rmQtyFormat($row->pending_qty_total ?? 0) . ' tons')
+                ->addColumn('write_off_qty', fn($row) => rmQtyFormat($row->write_off_qty_total ?? 0) . ' tons')
+                ->addColumn('price_per_kg', fn($row) => $this->formatOrderPricePerKg($row))
                 ->editColumn('advance_payment', fn($row) => '₹ ' . number_format((float) $row->advance_payment, 2))
                 ->editColumn('total_freight', fn($row) => '₹ ' . number_format($row->total_freight, 2))
                 ->editColumn('status', fn($row) => $row->statusBadge())
@@ -70,6 +77,8 @@ class RawMaterialOrderController extends Controller
                         : '';
                     $edit   = ($row->isEditable() && $canEdit)
                         ? '<a href="' . route('raw-material.order.edit', $row->id) . '" class="dropdown-item"><i class="ti ti-edit text-warning"></i> Edit</a>' : '';
+                    $writeOff = ((int) $row->status !== 3 && $canEdit)
+                        ? '<a href="javascript:void(0)" class="dropdown-item write-off-btn" data-url="' . route('raw-material.order.write-off-lines', $row->id) . '" data-save-url="' . route('raw-material.order.write-off', $row->id) . '" data-label="' . e($row->order_unique_id) . '"><i class="ti ti-eraser text-secondary"></i> Write Off</a>' : '';
                     $cancel = (in_array((int) $row->status, [0, 1], true) && $canEdit)
                         ? '<a href="javascript:void(0)" class="dropdown-item cancel-order-btn" data-url="' . route('raw-material.order.cancel', $row->id) . '"><i class="ti ti-ban text-danger"></i> Cancel</a>' : '';
                     $exportExcel = $canExport
@@ -80,7 +89,7 @@ class RawMaterialOrderController extends Controller
                         ? '<a href="javascript:void(0)" class="dropdown-item delete-btn" data-id="' . $row->id . '"><i class="ti ti-trash text-danger"></i> Delete</a>
                            <form action="' . route('raw-material.order.destroy', $row->id) . '" method="POST" class="delete-form" id="delete-form-' . $row->id . '">' . csrf_field() . method_field('DELETE') . '</form>' : '';
 
-                    return '<div class="dropdown table-action"><a href="#" class="action-icon" data-bs-toggle="dropdown"><i class="fa fa-ellipsis-v"></i></a><div class="dropdown-menu dropdown-menu-right">' . $view . $edit . $cancel . $exportExcel . $exportPdf . $delete . '</div></div>';
+                    return '<div class="dropdown table-action"><a href="#" class="action-icon" data-bs-toggle="dropdown"><i class="fa fa-ellipsis-v"></i></a><div class="dropdown-menu dropdown-menu-right">' . $view . $edit . $writeOff . $cancel . $exportExcel . $exportPdf . $delete . '</div></div>';
                 })
                 ->rawColumns(['status', 'checkbox', 'action'])
                 ->make(true);
@@ -158,7 +167,7 @@ class RawMaterialOrderController extends Controller
     public function show(RawMaterialOrder $raw_material_order)
     {
         $data['page_title'] = 'View Raw Material Order';
-        $data['order']      = $raw_material_order->load(['supplier', 'supplierBroker', 'items.rawMaterial.category', 'receives.rawMaterial.category']);
+        $data['order']      = $raw_material_order->load(['supplier', 'supplierBroker', 'items.rawMaterial.category', 'items.receives', 'receives.rawMaterial.category']);
 
         return view('raw_material_order.show', $data);
     }
@@ -179,7 +188,7 @@ class RawMaterialOrderController extends Controller
                 'category_id'   => $item->rawMaterial?->raw_material_category_id,
                 'material_id'   => $item->raw_material_id,
                 'qty'           => rmQtyInput($item->total_qty),
-                'price'         => number_format((float) $item->price, 2, '.', ''),
+                'price'         => number_format((float) $item->price, 3, '.', ''),
                 'tax_percent'   => number_format((float) $item->tax_percent, 2, '.', ''),
                 'other_expense' => number_format((float) $item->other_expense, 2, '.', ''),
                 'tds_amount'    => number_format((float) $item->tds_amount, 2, '.', ''),
@@ -293,6 +302,103 @@ class RawMaterialOrderController extends Controller
         ]);
 
         return redirect()->back()->with('success', 'Advance payment updated successfully.');
+    }
+
+    public function writeOffLines(RawMaterialOrder $raw_material_order)
+    {
+        if ((int) $raw_material_order->status === 3) {
+            return response()->json([
+                'message' => 'Cannot write off a cancelled order.',
+                'lines' => [],
+            ], 422);
+        }
+
+        $items = $raw_material_order->items()
+            ->with(['rawMaterial:id,name', 'receives:id,raw_material_order_item_id,qty,status'])
+            ->orderBy('id')
+            ->get();
+
+        return response()->json([
+            'order_label' => $raw_material_order->order_unique_id,
+            'lines' => $items->map(fn (RawMaterialOrderItem $item) => $this->writeOffLinePayload($item))->values(),
+        ]);
+    }
+
+    public function writeOff(Request $request, RawMaterialOrder $raw_material_order)
+    {
+        if ((int) $raw_material_order->status === 3) {
+            $message = 'Cannot write off a cancelled order.';
+
+            return $request->expectsJson()
+                ? response()->json(['message' => $message], 422)
+                : redirect()->back()->with('error', $message);
+        }
+
+        $validated = $request->validate([
+            'raw_material_order_item_id' => 'required|integer',
+            'write_off_qty' => 'required|numeric|min:0|decimal:0,3',
+        ]);
+
+        $item = $raw_material_order->items()->whereKey($validated['raw_material_order_item_id'])->first();
+        if (! $item || (int) $item->status === 3) {
+            $message = 'That order line cannot be written off.';
+
+            return $request->expectsJson()
+                ? response()->json(['message' => $message], 422)
+                : redirect()->back()->with('error', $message);
+        }
+
+        $qty = rmQty($validated['write_off_qty']);
+        $max = RawMaterialCacheService::itemWriteOffMax($item);
+        if ($qty > $max) {
+            $message = 'Write off cannot exceed ' . rmQtyFormat($max) . ' tons. On Road quantity has to be received, cancelled, or deleted first.';
+
+            return $request->expectsJson()
+                ? response()->json(['message' => $message, 'errors' => ['write_off_qty' => [$message]]], 422)
+                : redirect()->back()->withInput()->withErrors(['write_off_qty' => $message]);
+        }
+
+        $item->write_off_qty = $qty;
+        $item->pending_qty = RawMaterialCacheService::itemPendingQty($item);
+        $item->save();
+
+        RawMaterialCacheService::syncItemStatus($item);
+        RawMaterialCacheService::syncItemExtraQty($item);
+        $item->load('order');
+        if ($item->order) {
+            RawMaterialCacheService::recalculateOrder($item->order);
+        }
+
+        if ($request->expectsJson()) {
+            $item->refresh()->load(['rawMaterial:id,name', 'receives:id,raw_material_order_item_id,qty,status']);
+
+            return response()->json([
+                'message' => 'Write off updated.',
+                'line' => $this->writeOffLinePayload($item),
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Write off updated.');
+    }
+
+    private function writeOffLinePayload(RawMaterialOrderItem $item): array
+    {
+        $max = RawMaterialCacheService::itemWriteOffMax($item);
+        $cancelled = (int) $item->status === 3;
+
+        return [
+            'id' => $item->id,
+            'material' => $item->rawMaterial?->name ?? '—',
+            'total_qty' => rmQtyFormat($item->total_qty),
+            'received_qty' => rmQtyFormat($item->received_qty),
+            'on_road_qty' => rmQtyFormat(RawMaterialCacheService::itemOnRoadQty($item)),
+            'pending_qty' => rmQtyFormat($item->pending_qty),
+            'write_off_qty' => rmQtyInput($item->write_off_qty),
+            'max' => rmQtyInput($max),
+            'max_label' => rmQtyFormat($max),
+            'editable' => ! $cancelled && ($max > 0 || rmQty($item->write_off_qty) > 0),
+            'cancelled' => $cancelled,
+        ];
     }
 
     public function orderItems(RawMaterialOrder $raw_material_order)
@@ -465,6 +571,23 @@ class RawMaterialOrderController extends Controller
             'receiveHeadings' => RawMaterialOrderExportRows::receiveHeadings(),
             'groups' => $built['groups'],
         ])->setPaper('a4', 'landscape')->download($filename);
+    }
+
+    protected function formatOrderPricePerKg(RawMaterialOrder $order): string
+    {
+        $prices = $order->items
+            ->pluck('price')
+            ->map(fn ($price) => round((float) $price, 3))
+            ->unique()
+            ->values();
+
+        if ($prices->isEmpty()) {
+            return '—';
+        }
+
+        return $prices
+            ->map(fn ($price) => '₹ ' . number_format($price, 3))
+            ->implode(', ');
     }
 
     protected static function normalizeSupplierOrderId(Request $request): ?string

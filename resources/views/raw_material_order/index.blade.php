@@ -4,6 +4,32 @@
 @endsection
 @section('styles')
     @include('raw_material.partials.module-responsive')
+    <style>
+        #orderWriteOffModal .write-off-row {
+            display: flex;
+            align-items: center;
+            gap: 0.35rem;
+        }
+        #orderWriteOffModal .write-off-input {
+            width: 6.5rem;
+            min-width: 6.5rem;
+            -moz-appearance: textfield;
+            appearance: textfield;
+        }
+        #orderWriteOffModal .write-off-input::-webkit-outer-spin-button,
+        #orderWriteOffModal .write-off-input::-webkit-inner-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+        #orderWriteOffModal .write-off-meta,
+        #orderWriteOffModal .write-off-feedback {
+            margin-top: 0.3rem;
+            font-size: 0.75rem;
+            line-height: 1.35;
+        }
+        #orderWriteOffModal .write-off-meta { color: #6c757d; }
+        #orderWriteOffModal .write-off-feedback { color: #dc3545; max-width: 14rem; }
+    </style>
 @endsection
 @section('content')
 
@@ -25,6 +51,7 @@
                         <option value="1">Partially Received</option>
                         <option value="2">Received</option>
                         <option value="3">Cancelled</option>
+                        <option value="4">Written Off</option>
                     </select>
                 </div>
                 <div class="common-hed-form cls-form-select-input">
@@ -138,14 +165,15 @@
                             </th>
                         @endcan
                         <th class="no-sort" scope="col">Sr No</th>
-                        <th scope="col">Order ID</th>
                         <th scope="col">Supplier Broker</th>
                         <th scope="col">Supplier</th>
-                        <th scope="col">Supplier Order ID</th>
                         <th scope="col">Price Basis</th>
                         <th scope="col">Order Date</th>
                         <th scope="col">Total Qty</th>
-                        <th scope="col">Total Price</th>
+                        <th scope="col">Received Qty</th>
+                        <th scope="col">Pending Qty</th>
+                        <th scope="col">Write Off</th>
+                        <th scope="col">Price/kg</th>
                         <th scope="col">Advance Payment</th>
                         <th scope="col">Total Freight</th>
                         <th scope="col">Status</th>
@@ -158,6 +186,21 @@
         </div>
     </div>
 </div>
+
+<div class="modal fade" id="orderWriteOffModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="orderWriteOffTitle">Write Off</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body" id="orderWriteOffBody">
+                <p class="text-muted mb-0">Loading order lines…</p>
+            </div>
+        </div>
+    </div>
+</div>
+<input type="hidden" id="orderWriteOffSaveUrl" value="">
 
 @endsection
 
@@ -216,14 +259,15 @@ withDataTable(function () {
             { data: 'id', name: 'id', visible: false, searchable: false },
             ...(isShowCheckbox ? [{ data: 'checkbox', name: 'checkbox', orderable: false, searchable: false }] : []),
             { data: 'DT_RowIndex', name: 'DT_RowIndex', orderable: false, searchable: false },
-            { data: 'order_unique_id', name: 'order_unique_id', searchable: true },
             { data: 'supplier_broker_name', name: 'supplier_broker_name', orderable: false, searchable: false },
             { data: 'supplier_name', name: 'supplier_name', orderable: false, searchable: false },
-            { data: 'supplier_order_id', name: 'supplier_order_id', searchable: true },
             { data: 'price_basis', name: 'price_basis', searchable: false },
             { data: 'order_date', name: 'order_date', searchable: false },
             { data: 'total_qty', name: 'total_qty', searchable: false },
-            { data: 'total_price', name: 'total_price', searchable: false },
+            { data: 'received_qty', name: 'received_qty', orderable: false, searchable: false },
+            { data: 'pending_qty', name: 'pending_qty', orderable: false, searchable: false },
+            { data: 'write_off_qty', name: 'write_off_qty', orderable: false, searchable: false },
+            { data: 'price_per_kg', name: 'price_per_kg', orderable: false, searchable: false },
             { data: 'advance_payment', name: 'advance_payment', searchable: false },
             { data: 'total_freight', name: 'total_freight', searchable: false },
             { data: 'status', name: 'status', orderable: false, searchable: false },
@@ -378,6 +422,144 @@ withDataTable(function () {
         $('body').append($form);
         $form.submit();
     }
+
+    function writeOffClientMessage(input) {
+        var raw = String(input.value).trim();
+        var value = raw === '' ? NaN : Number(raw);
+        var max = parseFloat(input.getAttribute('data-max'));
+        if (raw === '' || Number.isNaN(value) || value < 0) {
+            return 'Enter a quantity of 0 or more, with at most 3 decimal places.';
+        }
+        if ((raw.split('.')[1] || '').length > 3) {
+            return 'Use at most 3 decimal places.';
+        }
+        if (value > max + 0.0000001) {
+            return 'Cannot exceed ' + input.getAttribute('data-max') + ' tons. On Road quantity has to be received, cancelled, or deleted first.';
+        }
+        return '';
+    }
+
+    function listingWriteOffCell(line) {
+        if (!line.editable) {
+            var label = line.write_off_qty + (line.cancelled ? ' (cancelled)' : '');
+            return $('<td>').text(label);
+        }
+        var $form = $('<form>', { class: 'listing-write-off-form' }).attr('data-item-id', line.id);
+        var $input = $('<input>', {
+            type: 'number',
+            name: 'write_off_qty',
+            class: 'form-control form-control-sm write-off-input',
+            min: '0',
+            step: '0.001',
+            value: line.write_off_qty,
+            'aria-label': 'Write off quantity'
+        }).attr('data-max', line.max);
+        var $row = $('<div>', { class: 'write-off-row' }).append(
+            $input,
+            $('<button>', { type: 'submit', class: 'btn btn-sm btn-primary write-off-save', text: 'Save' })
+        );
+        $form.append(
+            $row,
+            $('<div>', { class: 'write-off-meta', text: 'Max ' + line.max_label + ' tons' }),
+            $('<div>', { class: 'write-off-feedback d-none' })
+        );
+        return $('<td>').append($form);
+    }
+
+    function renderWriteOffLines(lines) {
+        var $body = $('#orderWriteOffBody').empty();
+        if (!lines.length) {
+            $body.append($('<p>', { class: 'text-muted mb-0', text: 'This order has no lines to write off.' }));
+            return;
+        }
+        var $table = $('<table>', { class: 'table table-bordered align-middle mb-2' });
+        $table.append('<thead class="thead-light"><tr><th>Material</th><th>Ordered</th><th>Received</th><th>On Road</th><th>Pending</th><th>Write Off</th></tr></thead>');
+        var $tbody = $('<tbody>');
+        lines.forEach(function (line) {
+            $tbody.append($('<tr>').attr('data-item-id', line.id).append(
+                $('<td>').text(line.material),
+                $('<td>').text(line.total_qty),
+                $('<td>').text(line.received_qty),
+                $('<td>').text(line.on_road_qty),
+                $('<td>', { class: 'write-off-pending', text: line.pending_qty }),
+                listingWriteOffCell(line)
+            ));
+        });
+        $table.append($tbody);
+        $body.append($table);
+        $body.append($('<p>', {
+            class: 'text-muted small mb-0',
+            text: 'Write off covers tons that are not received and not On Road. Stock and received quantity stay unchanged.'
+        }));
+    }
+
+    function applyWriteOffLine(line) {
+        var $tr = $('#orderWriteOffBody tr[data-item-id="' + line.id + '"]');
+        if (!$tr.length) {
+            return;
+        }
+        $tr.find('.write-off-pending').text(line.pending_qty);
+        $tr.children('td').last().replaceWith(listingWriteOffCell(line));
+    }
+
+    $(document).on('click', '.write-off-btn', function (e) {
+        e.preventDefault();
+        var $btn = $(this);
+        $('#orderWriteOffTitle').text('Write Off — ' + ($btn.data('label') || ''));
+        $('#orderWriteOffSaveUrl').val($btn.data('save-url'));
+        $('#orderWriteOffBody').html('<p class="text-muted mb-0">Loading order lines…</p>');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('orderWriteOffModal')).show();
+        $.get($btn.data('url'))
+            .done(function (res) {
+                renderWriteOffLines(res.lines || []);
+            })
+            .fail(function (xhr) {
+                var res = xhr.responseJSON || {};
+                $('#orderWriteOffBody').empty().append($('<p>', {
+                    class: 'text-danger mb-0',
+                    text: res.message || 'Could not load order lines.'
+                }));
+            });
+    });
+
+    $(document).on('submit', '.listing-write-off-form', function (e) {
+        e.preventDefault();
+        var $form = $(this);
+        var input = $form.find('[name="write_off_qty"]').get(0);
+        var $feedback = $form.find('.write-off-feedback');
+        var message = writeOffClientMessage(input);
+        $(input).removeClass('is-invalid');
+        if (message) {
+            $(input).addClass('is-invalid');
+            $feedback.text(message).removeClass('d-none');
+            return;
+        }
+        $feedback.addClass('d-none').text('');
+        var $button = $form.find('button[type="submit"]').prop('disabled', true);
+        $.ajax({
+            url: $('#orderWriteOffSaveUrl').val(),
+            method: 'PATCH',
+            dataType: 'json',
+            headers: { 'Accept': 'application/json' },
+            data: {
+                _token: $('meta[name="csrf-token"]').attr('content'),
+                raw_material_order_item_id: $form.data('item-id'),
+                write_off_qty: input.value
+            }
+        }).done(function (res) {
+            show_success(res.message || 'Write off updated.');
+            if (res.line) {
+                applyWriteOffLine(res.line);
+            }
+            raw_material_order_table.ajax.reload(null, false);
+        }).fail(function (xhr) {
+            var res = xhr.responseJSON || {};
+            var err = (res.errors && res.errors.write_off_qty && res.errors.write_off_qty[0]) || res.message || 'Could not save write off.';
+            $(input).addClass('is-invalid');
+            $feedback.text(err).removeClass('d-none');
+            $button.prop('disabled', false);
+        });
+    });
 
     function confirmDeletion(callback, text) {
         Swal.fire({

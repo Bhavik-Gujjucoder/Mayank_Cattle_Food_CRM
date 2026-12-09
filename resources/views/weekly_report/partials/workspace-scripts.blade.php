@@ -376,6 +376,126 @@
             $body.find('.wr-row-drop-before, .wr-row-drop-after').removeClass('wr-row-drop-before wr-row-drop-after');
             saveDispatchOrder($body, reorderUrl);
         });
+
+        bindColumnSort($block, $body, reorderUrl);
+    }
+
+    function columnSortValue(cell) {
+        if (!cell) {
+            return '';
+        }
+        var qty = cell.querySelector('.item-qty');
+        if (qty) {
+            return parseFloat(qty.value) || 0;
+        }
+        if (cell.getAttribute('data-sort-kind') === 'number' && cell.hasAttribute('data-sort')) {
+            return parseFloat(cell.getAttribute('data-sort')) || 0;
+        }
+        var field = cell.querySelector('select, textarea, input:not([type="hidden"])');
+        if (field) {
+            if (field.tagName === 'SELECT') {
+                var option = field.options[field.selectedIndex];
+                return (option ? option.text : '').trim().toLowerCase();
+            }
+            return (field.value || '').trim().toLowerCase();
+        }
+        if (cell.hasAttribute('data-sort')) {
+            return (cell.getAttribute('data-sort') || '').trim().toLowerCase();
+        }
+        return (cell.innerText || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    }
+
+    function listingUnits($body) {
+        var units = [];
+        Array.prototype.forEach.call($body[0].children, function (tr) {
+            if (tr.classList.contains('wr-trip-detail')) {
+                return;
+            }
+            if (tr.classList.contains('wr-trip-header')) {
+                var id = tr.getAttribute('data-trip-header');
+                units.push({
+                    header: tr,
+                    detail: $body[0].querySelector(':scope > tr.wr-trip-detail[data-trip-detail="' + id + '"]')
+                });
+                return;
+            }
+            if (tr.hasAttribute('data-item-id')) {
+                units.push({ header: tr, detail: null });
+            }
+        });
+        return units;
+    }
+
+    function bindColumnSort($block, $body, reorderUrl) {
+        function markHeader(th, asc) {
+            var row = th.parentElement;
+            Array.prototype.forEach.call(row.children, function (other) {
+                other.classList.remove('wr-sort-asc', 'wr-sort-desc');
+                other.removeAttribute('data-dir');
+            });
+            th.setAttribute('data-dir', asc ? 'asc' : 'desc');
+            th.classList.add(asc ? 'wr-sort-asc' : 'wr-sort-desc');
+        }
+
+        $block.on('click', 'table.weekly-report-items-table > thead th.wr-col-sort', function () {
+            var th = this;
+            var index = th.cellIndex;
+            var asc = th.getAttribute('data-dir') !== 'asc';
+            var units = listingUnits($body);
+            units.sort(function (a, b) {
+                var av = columnSortValue(a.header.cells[index]);
+                var bv = columnSortValue(b.header.cells[index]);
+                if (typeof av === 'number' || typeof bv === 'number') {
+                    return (Number(av) || 0) - (Number(bv) || 0);
+                }
+                return String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: 'base' });
+            });
+            if (!asc) {
+                units.reverse();
+            }
+            units.forEach(function (unit) {
+                $body[0].appendChild(unit.header);
+                if (unit.detail) {
+                    $body[0].appendChild(unit.detail);
+                }
+            });
+            markHeader(th, asc);
+            if ($body.find('.wr-drag-handle').length) {
+                saveDispatchOrder($body, reorderUrl);
+            }
+        });
+
+        $block.on('click', 'table.wr-detail-table > thead th.wr-detail-col-sort', function (e) {
+            e.stopPropagation();
+            var th = this;
+            var table = th.closest('table');
+            var tbody = table ? table.tBodies[0] : null;
+            if (!tbody) {
+                return;
+            }
+            var index = th.cellIndex;
+            var numeric = th.getAttribute('data-sort-kind') === 'number';
+            var asc = th.getAttribute('data-dir') !== 'asc';
+            var rows = Array.prototype.slice.call(tbody.rows);
+            rows.sort(function (a, b) {
+                var av = columnSortValue(a.cells[index]);
+                var bv = columnSortValue(b.cells[index]);
+                if (numeric || typeof av === 'number' || typeof bv === 'number') {
+                    return (Number(av) || 0) - (Number(bv) || 0);
+                }
+                return String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: 'base' });
+            });
+            if (!asc) {
+                rows.reverse();
+            }
+            rows.forEach(function (row) {
+                tbody.appendChild(row);
+            });
+            markHeader(th, asc);
+            if ($body.find('.wr-drag-handle').length) {
+                saveDispatchOrder($body, reorderUrl);
+            }
+        });
     }
 
     function initDayBlock($block) {
@@ -436,6 +556,11 @@
             }
             html += '<div class="wr-final-figure">' + wrMoney(finalAmt + late) + '</div>';
             $row.find('.wr-final-amount').html(html);
+            $row.find('td.wr-cell-final').attr('data-sort', (finalAmt + late).toFixed(2));
+            var qtyCell = $row.find('.item-qty').closest('td');
+            if (qtyCell.length) {
+                qtyCell.attr('data-sort', qty);
+            }
         }
 
         function tripLinesFromRows($rows) {
@@ -465,7 +590,9 @@
             var credit = parseFloat($header.attr('data-credit-off')) || 0;
             var totals = window.sodaTripTotals(tripLinesFromRows($rows), rate, late, credit);
             $header.find('.trip-qty-figure').text(totals.qtyLabel);
+            $header.find('.trip-qty-figure').closest('td').attr('data-sort', totals.qty);
             $header.find('.trip-total-figure').text(wrMoney(totals.finalAmt));
+            $header.find('.trip-total-figure').closest('td').attr('data-sort', Number(totals.finalAmt || 0).toFixed(2));
             var breakdown = 'Goods ' + wrMoney(totals.gross);
             if (totals.freight > 0) {
                 breakdown += ' − freight ' + wrMoney(totals.freight);

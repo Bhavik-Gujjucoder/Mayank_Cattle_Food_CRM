@@ -31,7 +31,7 @@
                     <input type="number" name="total_qty[]" class="form-control qty-field" placeholder="0.000" min="0.001" step="0.001">
                 </td>
                 <td>
-                    <input type="number" name="price[]" class="form-control price-field" placeholder="0.00" min="0" step="0.001">
+                    <input type="number" name="price[]" class="form-control price-field" placeholder="0.000" min="0" step="0.001">
                 </td>
                 <td>
                     <input type="number" name="tax_percent[]" class="form-control tax-field" placeholder="0.00" min="0" max="100" step="0.01" value="0">
@@ -82,7 +82,7 @@
             <input type="number" name="total_qty[]" class="form-control qty-field" placeholder="0.000" min="0.001" step="0.001">
         </td>
         <td>
-            <input type="number" name="price[]" class="form-control price-field" placeholder="0.00" min="0" step="0.001">
+            <input type="number" name="price[]" class="form-control price-field" placeholder="0.000" min="0" step="0.001">
         </td>
         <td>
             <input type="number" name="tax_percent[]" class="form-control tax-field" placeholder="0.00" min="0" max="100" step="0.01" value="0">

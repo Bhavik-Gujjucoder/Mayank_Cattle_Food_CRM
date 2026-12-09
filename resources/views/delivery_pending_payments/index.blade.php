@@ -96,19 +96,62 @@
             white-space: normal;
             height: auto;
         }
+        #dppDispatchPaymentModal .modal-dialog {
+            max-height: calc(100vh - 2rem);
+            margin-top: 1rem;
+            margin-bottom: 1rem;
+        }
+        #dppDispatchPaymentModal form.modal-content {
+            max-height: calc(100vh - 2rem);
+        }
+        #dppDispatchPaymentModal .modal-body {
+            overflow-y: auto;
+        }
+        #dppDispatchPaymentModal .modal-footer {
+            flex-shrink: 0;
+            background: #fff;
+            border-top: 1px solid #e8e8e8;
+        }
+        .dpp-report-table th.dpp-sortable {
+            cursor: pointer;
+            user-select: none;
+            position: relative;
+            padding-right: 28px !important;
+        }
+        .dpp-report-table th.dpp-sortable::before,
+        .dpp-report-table th.dpp-sortable::after {
+            position: absolute;
+            color: #BABFC7;
+            font-family: "Font Awesome 5 Free";
+            font-size: 12px;
+            font-weight: 600;
+            line-height: 1px;
+            opacity: 1;
+            pointer-events: none;
+        }
+        .dpp-report-table th.dpp-sortable::before {
+            content: "\f176";
+            right: 13px;
+            top: 50%;
+            transform: translateY(-50%);
+        }
+        .dpp-report-table th.dpp-sortable::after {
+            content: "\f175";
+            right: 0.5em;
+            bottom: 12px;
+        }
     </style>
     <div class="modal fade" id="dppDispatchPaymentModal" tabindex="-1" aria-labelledby="dppDispatchPaymentModalLabel"
         aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-scrollable">
-            <div class="modal-content">
+            <form class="modal-content" id="dppDispatchPaymentForm">
+                @csrf
                 <div class="modal-header">
                     <h5 class="modal-title" id="dppDispatchPaymentModalLabel">
                         <i class="ti ti-report-money me-2"></i>Update Dispatch Payment
                     </h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
-                <form id="dppDispatchPaymentForm">
-                    @csrf
                     <div class="modal-body">
                         <div class="row g-3">
                             <div class="col-md-6">
@@ -201,14 +244,13 @@
                         </div>
                         <div class="text-danger small" id="dpp_form_error" style="display:none;"></div>
                     </div>
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
-                        <button type="submit" class="btn btn-primary" id="dppSavePaymentBtn">
-                            <i class="ti ti-check me-1"></i>Update Payment
-                        </button>
-                    </div>
-                </form>
-            </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="dppSavePaymentBtn">
+                        <i class="ti ti-check me-1"></i>Update Payment
+                    </button>
+                </div>
+            </form>
         </div>
     </div>
 @endif
@@ -220,6 +262,39 @@
 @section('script')
 <script>
 $(document).ready(function () {
+    $(document).on('click', '.dpp-report-table th.dpp-sortable', function () {
+        var th = this;
+        var table = th.closest('table');
+        var index = th.cellIndex;
+        var numeric = th.getAttribute('data-sort') === 'number';
+        var asc = th.getAttribute('data-dir') !== 'asc';
+        table.querySelectorAll('th.dpp-sortable').forEach(function (other) {
+            other.removeAttribute('data-dir');
+            other.classList.remove('dpp-sort-asc', 'dpp-sort-desc');
+        });
+        th.setAttribute('data-dir', asc ? 'asc' : 'desc');
+        th.classList.add(asc ? 'dpp-sort-asc' : 'dpp-sort-desc');
+        var tbody = table.tBodies[0];
+        if (!tbody) {
+            return;
+        }
+        var rows = Array.prototype.slice.call(tbody.rows);
+        rows.sort(function (a, b) {
+            var av = a.cells[index] ? (a.cells[index].getAttribute('data-sort') || '') : '';
+            var bv = b.cells[index] ? (b.cells[index].getAttribute('data-sort') || '') : '';
+            if (numeric) {
+                return (parseFloat(av) || 0) - (parseFloat(bv) || 0);
+            }
+            return av.localeCompare(bv, undefined, { numeric: true, sensitivity: 'base' });
+        });
+        if (!asc) {
+            rows.reverse();
+        }
+        rows.forEach(function (row) {
+            tbody.appendChild(row);
+        });
+    });
+
     $('#dppBrandFilter').select2({
         placeholder: 'Filter by brand…',
         width: '100%',

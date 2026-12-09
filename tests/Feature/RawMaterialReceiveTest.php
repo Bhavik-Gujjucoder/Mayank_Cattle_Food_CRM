@@ -239,7 +239,13 @@ describe('index', function () {
             ->assertViewIs('raw_material_receive.index')
             ->assertViewHas('raw_materials')
             ->assertViewHas('orders')
-            ->assertViewHas('page_title');
+            ->assertViewHas('page_title')
+            ->assertSee('Price / Amount', false)
+            ->assertSee('Vehicle No', false)
+            ->assertSee('>Payment<', false)
+            ->assertDontSee('>Order ID<', false)
+            ->assertDontSee('>Supplier Order ID<', false)
+            ->assertDontSee('>Category<', false);
     });
 
     it('returns DataTables JSON on AJAX request', function () {
@@ -372,10 +378,23 @@ describe('store-validation', function () {
         expect((int) $s['item']->fresh()->extra_qty)->toBe(3);
     });
 
-    it('rejects missing received_date', function () {
+    it('allows a blank received date while on road', function () {
         $s = rmrSetup();
         actingAs(rmrActor(['add-raw-material-receive']))
-            ->post(route('raw-material.receive.store'), rmrPayload($s, ['received_date' => '']))
+            ->post(route('raw-material.receive.store'), rmrPayload($s, ['received_date' => '', 'status' => 0, 'vehicle_number' => 'GJ01AB1234']))
+            ->assertRedirect(route('raw-material.receive.index'))
+            ->assertSessionHasNoErrors();
+
+        $receive = RawMaterialReceive::query()->latest('id')->first();
+        expect($receive->received_date)->toBeNull()
+            ->and($receive->vehicle_number)->toBe('GJ01AB1234')
+            ->and((int) $receive->payment_status)->toBe(0);
+    });
+
+    it('requires received date when status is received', function () {
+        $s = rmrSetup();
+        actingAs(rmrActor(['add-raw-material-receive']))
+            ->post(route('raw-material.receive.store'), rmrPayload($s, ['received_date' => '', 'status' => 1]))
             ->assertSessionHasErrors(['received_date']);
     });
 
@@ -526,14 +545,15 @@ describe('edit', function () {
             ->assertViewHas('order_items');
     });
 
-    it('redirects to show for received entry (status=1)', function () {
+    it('renders edit view for a received entry', function () {
         $s = rmrSetup();
         $receive = rmrReceive($s, ['status' => 1]);
 
         actingAs(rmrActor(['edit-raw-material-receive']))
             ->get(route('raw-material.receive.edit', $receive))
-            ->assertRedirect(route('raw-material.receive.show', $receive))
-            ->assertSessionHas('error');
+            ->assertOk()
+            ->assertViewIs('raw_material_receive.edit')
+            ->assertSee('status_received', false);
     });
 
     it('redirects to show for cancelled entry (status=2)', function () {
@@ -550,14 +570,27 @@ describe('edit', function () {
 // ─────────────────────────────────────────────
 
 describe('update', function () {
-    it('rejects editing received entry (status=1)', function () {
-        $s = rmrSetup();
-        $receive = rmrReceive($s, ['status' => 1]);
+    it('updates a received entry and adjusts received qty', function () {
+        $s = rmrSetup(10);
+        $receive = rmrReceive($s, ['status' => 1, 'qty' => 5]);
+
+        expect((float) $s['item']->fresh()->received_qty)->toEqual(5);
 
         actingAs(rmrActor(['edit-raw-material-receive']))
-            ->put(route('raw-material.receive.update', $receive), rmrPayload($s))
+            ->put(route('raw-material.receive.update', $receive), rmrPayload($s, [
+                'qty' => 3,
+                'status' => 1,
+                'vehicle_number' => 'MH12CD9999',
+                'payment_status' => 1,
+            ]))
             ->assertRedirect(route('raw-material.receive.index'))
-            ->assertSessionHas('error');
+            ->assertSessionHas('success');
+
+        $receive->refresh();
+        expect((float) $receive->qty)->toEqual(3)
+            ->and($receive->vehicle_number)->toBe('MH12CD9999')
+            ->and((int) $receive->payment_status)->toBe(1)
+            ->and((float) $s['item']->fresh()->received_qty)->toEqual(3);
     });
 
     it('rejects editing cancelled entry (status=2)', function () {
@@ -607,6 +640,34 @@ describe('markReceived', function () {
             ->assertRedirect();
 
         expect($s['item']->fresh()->pending_qty)->toEqual(6);
+    });
+
+    it('requires a received date before marking an on-road entry received', function () {
+        $s = rmrSetup();
+        $receive = rmrReceive($s, ['status' => 0, 'received_date' => null]);
+
+        actingAs(rmrActor(['edit-raw-material-receive']))
+            ->patch(route('raw-material.receive.markReceived', $receive))
+            ->assertRedirect()
+            ->assertSessionHas('error');
+
+        expect((int) $receive->fresh()->status)->toBe(0);
+    });
+
+    it('marks an on-road entry received when the date is sent with the action', function () {
+        $s = rmrSetup();
+        $receive = rmrReceive($s, ['status' => 0, 'received_date' => null]);
+
+        actingAs(rmrActor(['edit-raw-material-receive']))
+            ->patch(route('raw-material.receive.markReceived', $receive), [
+                'received_date' => '2026-12-09',
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $fresh = $receive->fresh();
+        expect((int) $fresh->status)->toBe(1)
+            ->and($fresh->received_date->toDateString())->toBe('2026-12-09');
     });
 
     it('blocks marking already-received entry', function () {
@@ -683,16 +744,22 @@ describe('destroy', function () {
         assertSoftDeleted('raw_material_receives', ['id' => $receive->id]);
     });
 
-    it('blocks deleting a received entry (status=1)', function () {
-        $s = rmrSetup();
-        $receive = rmrReceive($s, ['status' => 1]);
+    it('soft-deletes a received entry and restores order qty and stock', function () {
+        $s = rmrSetup(10);
+        $receive = rmrReceive($s, ['status' => 1, 'qty' => 4]);
+
+        expect((float) $s['item']->fresh()->received_qty)->toEqual(4)
+            ->and((float) $s['material']->fresh()->total_stock)->toEqual(4);
 
         actingAs(rmrActor(['delete-raw-material-receive']))
             ->delete(route('raw-material.receive.destroy', $receive))
             ->assertRedirect(route('raw-material.receive.index'))
-            ->assertSessionHas('error');
+            ->assertSessionHas('success');
 
-        assertDatabaseHas('raw_material_receives', ['id' => $receive->id, 'deleted_at' => null]);
+        assertSoftDeleted('raw_material_receives', ['id' => $receive->id]);
+        expect((float) $s['item']->fresh()->received_qty)->toEqual(0)
+            ->and((float) $s['item']->fresh()->pending_qty)->toEqual(10)
+            ->and((float) $s['material']->fresh()->total_stock)->toEqual(0);
     });
 });
 
@@ -733,10 +800,10 @@ describe('model-methods', function () {
         expect($receive->isEditable())->toBeTrue();
     });
 
-    it('isEditable returns false for received (status=1)', function () {
+    it('isEditable returns true for received (status=1)', function () {
         $s = rmrSetup();
         $receive = rmrReceive($s, ['status' => 1]);
-        expect($receive->isEditable())->toBeFalse();
+        expect($receive->isEditable())->toBeTrue();
     });
 
     it('isEditable returns false for cancelled (status=2)', function () {

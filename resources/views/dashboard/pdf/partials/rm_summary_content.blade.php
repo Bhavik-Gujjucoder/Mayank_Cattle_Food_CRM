@@ -48,12 +48,12 @@
                     <td class="text-right">{{ rmQtyFormat($row['on_road_qty']) }}</td>
                     <td class="text-right">{{ rmQtyFormat($row['unloading_qty']) }}</td>
                     <td class="text-right">{{ rmQtyFormat($row['pending_qty']) }}</td>
-                    <td class="text-right">{{ number_format((float) $row['rate'], 2) }}</td>
+                    <td class="text-right">{{ number_format((float) $row['rate'], 3) }}</td>
                     <td class="text-right">{{ number_format((float) ($row['tax_percent'] ?? 0), 2) }}</td>
                     <td class="text-right">{{ number_format((float) ($row['tax_amount'] ?? 0), 2) }}</td>
                     <td class="text-right">{{ number_format((float) ($row['other_expense'] ?? 0), 2) }}</td>
                     <td class="text-right">{{ number_format((float) ($row['tds_amount'] ?? 0), 2) }}</td>
-                    <td class="text-right">{{ number_format((float) $row['average'], 2) }}</td>
+                    <td class="text-right">{{ number_format((float) $row['average'], 3) }}</td>
                     <td class="text-right">{{ number_format((float) $row['pending_amount'], 2) }}</td>
                     <td class="text-right">{{ number_format((float) $row['received_amount'], 2) }}</td>
                     <td class="text-right">{{ number_format((float) $row['freight'], 2) }}</td>

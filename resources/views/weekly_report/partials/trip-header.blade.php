@@ -32,9 +32,14 @@
     $tripQtyLabel = $qtyUnits->count() === 1
         ? \App\Support\ProductUnit::formatWithUnit($tripQty, $qtyUnits->first())
         : (string) $tripQty;
+    $tripStatusLabel = match ((int) ($trip->status ?? 0)) {
+        \App\Models\DispatchManagement::STATUS_PAID => 'Paid',
+        \App\Models\DispatchManagement::STATUS_PARTIAL => 'Partial',
+        default => 'Unpaid',
+    };
 @endphp
 <tr class="table-light wr-trip-header" data-trip-header="{{ $trip?->id }}" data-credit-off="{{ number_format($tripCreditOff, 2, '.', '') }}">
-    <td>
+    <td data-sort="{{ $trip ? $trip->label() : '' }}">
         <div class="d-flex flex-wrap align-items-center gap-2">
             @if (! empty($canEdit))
                 <button type="button" class="wr-drag-handle" draggable="true" title="Drag to change order" aria-label="Drag to change order">
@@ -48,10 +53,10 @@
             <strong>{{ $trip ? $trip->label() : 'Trip' }}</strong>
         </div>
     </td>
-    <td data-label="Type">
+    <td data-label="Type" data-sort="Soda">
         <span class="order-type-badge order-type-badge--soda">Soda</span>
     </td>
-    <td>
+    <td data-sort="{{ $lead?->order?->partyLabel() ?? '' }}">
         <div class="wr-readonly-value">{{ $lead?->order?->partyLabel() ?? '—' }}</div>
         @if ($canEditTrip)
                 @include('dispatch_management.partials.bill-to-fields', [
@@ -68,13 +73,13 @@
             <div class="bill-to-mark">Bill to {{ $trip->billToText() }}</div>
         @endif
     </td>
-    <td>
+    <td data-sort="{{ $lead?->order?->dealer?->city?->city_name ?? '' }}">
         <div class="wr-readonly-value">{{ $lead?->order?->dealer?->city?->city_name ?? '—' }}</div>
     </td>
-    <td>
+    <td data-sort="{{ $tripQty }}" data-sort-kind="number">
         <div class="wr-readonly-value trip-qty-figure">{{ $tripQtyLabel }}</div>
     </td>
-    <td class="wr-cell-final">
+    <td class="wr-cell-final" data-sort="{{ number_format($tripTotal, 2, '.', '') }}" data-sort-kind="number">
         <div class="fw-semibold trip-total-figure">₹ {{ number_format($tripTotal, 2) }}</div>
         <div class="small text-muted trip-total-breakdown">
             Goods ₹{{ number_format($tripGoods, 2) }}
@@ -89,7 +94,7 @@
             @endif
         </div>
     </td>
-    <td class="wr-cell-transport">
+    <td class="wr-cell-transport" data-sort="{{ $lead?->transporter?->name ?? '' }}">
         @if ($canEditTrip)
             @include('weekly_report.partials.transport-field', [
                 'name' => 'transport_id',
@@ -102,7 +107,7 @@
             <div class="wr-readonly-value">{{ $lead?->transporter?->name ?? '—' }}</div>
         @endif
     </td>
-    <td class="wr-cell-truck">
+    <td class="wr-cell-truck" data-sort="{{ $trip?->truck_number ?: ($lead?->truck_number ?? '') }}">
         @if ($canEditTrip)
             @include('weekly_report.partials.truck-field', [
                 'name' => 'truck_number',
@@ -115,7 +120,7 @@
             <div class="wr-readonly-value">{{ $trip?->truck_number ?: ($lead?->truck_number ?: '—') }}</div>
         @endif
     </td>
-    <td>
+    <td data-sort="{{ $trip?->driver_contact ?: ($lead?->driver_contact ?? '') }}">
         @if ($canEditTrip)
             <input type="text" class="form-control form-control-sm item-contact trip-driver-contact"
                 value="{{ $trip?->driver_contact ?: $lead?->driver_contact }}">
@@ -123,8 +128,8 @@
             <div class="wr-readonly-value">{{ $trip?->driver_contact ?: ($lead?->driver_contact ?: '—') }}</div>
         @endif
     </td>
-    <td>—</td>
-    <td>
+    <td data-sort="">—</td>
+    <td data-sort="{{ $tripStatusLabel }}">
         @if ($trip)
             {!! $trip->statusBadge() !!}
             @if ((int) $trip->status === \App\Models\DispatchManagement::STATUS_PARTIAL && $trip->partial_paid_amount !== null)

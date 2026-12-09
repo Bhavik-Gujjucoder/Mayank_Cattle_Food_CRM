@@ -93,7 +93,7 @@ class RawMaterialDailySummaryService
         $displayPendingQty = max(0, rmQty($pendingQty - $onRoadQty));
         $totalQty = rmQty($item->total_qty);
         $extraQty = rmQty($item->extra_qty);
-        $rate = round((float) $item->price, 2);
+        $rate = round((float) $item->price, 3);
         $freight = round((float) $item->total_freight, 2);
 
         return [
@@ -140,10 +140,10 @@ class RawMaterialDailySummaryService
     protected function displayAverage(float $rate, float $priceAvg, float $freight): float
     {
         if ($freight <= 0) {
-            return round($rate, 2);
+            return round($rate, 3);
         }
 
-        return round($priceAvg > 0 ? $priceAvg : $rate, 2);
+        return round($priceAvg > 0 ? $priceAvg : $rate, 3);
     }
 
     /**

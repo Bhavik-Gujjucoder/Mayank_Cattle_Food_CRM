@@ -1348,7 +1348,7 @@ describe('less freight', function () {
 });
 
 describe('manual late fee', function () {
-    it('stores a typed late fee against an earlier unpaid dispatch', function () {
+    it('stores a typed late fee against an earlier paid dispatch', function () {
         $s = disSetup();
         $actor = disActor(['add-dispatch', 'edit-dispatch', 'view-dispatch']);
 
@@ -1362,6 +1362,7 @@ describe('manual late fee', function () {
             ->assertRedirect(route('dispatch.orderHistory', $s['order']->id));
 
         $source = DispatchManagement::latest('id')->first();
+        $source->update(['status' => DispatchManagement::STATUS_PAID]);
 
         $this->actingAs($actor)
             ->post(route('dispatch.store'), disPayload(

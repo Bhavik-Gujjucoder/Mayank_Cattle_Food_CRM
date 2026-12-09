@@ -27,16 +27,21 @@ class RawMaterialReceivesExport implements FromCollection, WithHeadings, WithSty
     public function collection(): Collection
     {
         return $this->rows->values()->map(function (RawMaterialReceive $row, int $index) {
+            $price = (float) ($row->orderItem?->price ?? 0);
+            $total = RawMaterialCacheService::qtyMaterialAmount((float) $row->qty, $price);
+
             return [
                 $index + 1,
-                $row->order?->order_unique_id ?? '—',
-                $row->order?->supplier_order_id ?? '—',
-                $row->rawMaterial?->category?->name ?? '—',
+                $row->order?->supplier?->name ?? '—',
+                $row->order?->order_date?->format('d-m-Y') ?? '—',
                 $row->rawMaterial?->name ?? '—',
                 rmQty($row->qty),
+                '₹ ' . number_format($price, 3) . "/kg\nTotal: ₹ " . number_format($total, 2),
                 RawMaterialCacheService::receiveFreightPlain($row),
+                $row->vehicle_number ?: '—',
                 $row->received_date?->format('d-m-Y') ?? '—',
                 RawMaterialFilterService::receiveStatusLabel((int) $row->status),
+                (int) $row->payment_status === 1 ? 'Paid' : 'Unpaid',
             ];
         });
     }
@@ -45,14 +50,16 @@ class RawMaterialReceivesExport implements FromCollection, WithHeadings, WithSty
     {
         return [
             'Sr No',
-            'Order ID',
-            'Supplier Order ID',
-            'Category',
+            'Supplier',
+            'Order Date',
             'Material',
             'Qty (tons)',
+            'Price / Amount',
             'Freight',
+            'Vehicle No',
             'Received Date',
             'Status',
+            'Payment',
         ];
     }
 }

@@ -17,13 +17,14 @@
                     <a href="{{ route('raw-material.receive.edit', $receive->id) }}" class="btn btn-warning btn-sm">
                         <i class="ti ti-edit me-1"></i>Edit
                     </a>
-                    <form action="{{ route('raw-material.receive.markReceived', $receive->id) }}" method="POST" class="d-inline">
-                        @csrf
-                        @method('PATCH')
-                        <button type="submit" class="btn btn-success btn-sm">
-                            <i class="ti ti-check me-1"></i>Mark Received
-                        </button>
-                    </form>
+                @endif
+                @if ($receive->isOnRoad() && auth()->user()->can('edit-raw-material-receive'))
+                    <button type="button" class="btn btn-success btn-sm mark-received-btn"
+                        data-url="{{ route('raw-material.receive.markReceived', $receive->id) }}"
+                        data-received-date="{{ $receive->received_date?->format('Y-m-d') }}"
+                        data-material="{{ $receive->rawMaterial?->name }}">
+                        <i class="ti ti-check me-1"></i>Mark Received
+                    </button>
                 @endif
                 <a href="{{ route('raw-material.receive.index') }}" class="btn btn-light btn-sm">
                     <i class="ti ti-arrow-left me-1"></i>Back
@@ -76,12 +77,24 @@
                 <div class="fw-semibold">@include('raw_material.partials.receive-freight-display', ['receive' => $receive])</div>
             </div>
             <div class="col-12 col-sm-6 col-md-4 mb-3">
+                <label class="col-form-label text-muted">Vehicle Number</label>
+                <div class="fw-semibold">{{ $receive->vehicle_number ?: '—' }}</div>
+            </div>
+            <div class="col-12 col-sm-6 col-md-4 mb-3">
+                <label class="col-form-label text-muted">Order Date</label>
+                <div class="fw-semibold">{{ $receive->order?->order_date?->format('d M Y') ?? '—' }}</div>
+            </div>
+            <div class="col-12 col-sm-6 col-md-4 mb-3">
                 <label class="col-form-label text-muted">Received Date</label>
                 <div class="fw-semibold">{{ $receive->received_date?->format('d M Y') ?? '—' }}</div>
             </div>
             <div class="col-12 col-sm-6 col-md-4 mb-3">
                 <label class="col-form-label text-muted">Status</label>
                 <div>{!! $receive->statusBadge() !!}</div>
+            </div>
+            <div class="col-12 col-sm-6 col-md-4 mb-3">
+                <label class="col-form-label text-muted">Payment</label>
+                <div>{!! $receive->paymentStatusBadge() !!}</div>
             </div>
         </div>
     </div>
@@ -106,12 +119,13 @@
             </div>
             <div class="col-12 col-sm-6 col-md-3 mb-3">
                 <label class="col-form-label text-muted">Price / kg</label>
-                <div class="fw-semibold">₹ {{ number_format($receive->orderItem->price, 2) }}</div>
+                <div class="fw-semibold">₹ {{ number_format($receive->orderItem->price, 3) }}</div>
             </div>
         </div>
     </div>
 </div>
 @endif
 </div>
+@include('raw_material_receive.partials.mark-received-modal')
 
 @endsection

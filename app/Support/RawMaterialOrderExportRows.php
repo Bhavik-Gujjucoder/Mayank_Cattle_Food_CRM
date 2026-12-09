@@ -93,6 +93,7 @@ class RawMaterialOrderExportRows
             'Total Qty (tons)',
             'Extra Qty',
             'Pending Qty',
+            'Write Off Qty',
             'Received Qty',
             'Price/kg',
             'Total Price',
@@ -151,7 +152,7 @@ class RawMaterialOrderExportRows
         );
         if ($orphans->isNotEmpty()) {
             $materials[] = [
-                'line' => ['—', 'Other', 0, 0, 0, rmQty($orphans->sum('qty')), '—', '—', '—', '—'],
+                'line' => ['—', 'Other', 0, 0, 0, 0, rmQty($orphans->sum('qty')), '—', '—', '—', '—'],
                 'receives' => self::receiveRows($orphans),
             ];
         }
@@ -171,8 +172,9 @@ class RawMaterialOrderExportRows
             rmQty($item->total_qty),
             rmQty($item->extra_qty),
             rmQty($item->pending_qty),
+            rmQty($item->write_off_qty),
             rmQty($item->received_qty),
-            number_format((float) $item->price, 2, '.', ''),
+            number_format((float) $item->price, 3, '.', ''),
             number_format(RawMaterialCacheService::itemTotalAmount($item), 2, '.', ''),
             number_format((float) $item->total_freight, 2, '.', ''),
             RawMaterialFilterService::orderItemStatusLabel((int) $item->status),

@@ -49,7 +49,13 @@
                     <span class="text-danger small freight_error">@error('freight'){{ $message }}@enderror</span>
                 </div>
                 <div class="col-12 col-md-4 mb-3">
-                    <label class="col-form-label">Received Date <span class="text-danger">*</span></label>
+                    <label class="col-form-label">Vehicle Number</label>
+                    <input type="text" name="vehicle_number" id="vehicle_number" value="{{ old('vehicle_number') }}"
+                           class="form-control" maxlength="30" placeholder="Optional">
+                    <span class="text-danger small vehicle_number_error">@error('vehicle_number'){{ $message }}@enderror</span>
+                </div>
+                <div class="col-12 col-md-4 mb-3">
+                    <label class="col-form-label">Received Date <span class="text-danger received-date-required d-none">*</span></label>
                     <div class="icon-form">
                         <span class="form-icon"><i class="ti ti-calendar-check"></i></span>
                         <input type="text" name="received_date" id="received_date"
@@ -57,6 +63,7 @@
                                class="form-control flatpickr"
                                placeholder="DD-MM-YYYY" autocomplete="off">
                     </div>
+                    <small class="text-muted">Required when status is Received.</small>
                     <span class="text-danger small received_date_error">@error('received_date'){{ $message }}@enderror</span>
                 </div>
                 <div class="col-12 col-md-4 mb-3">
@@ -74,6 +81,22 @@
                         </div>
                     </div>
                     <span class="text-danger small status_error">@error('status'){{ $message }}@enderror</span>
+                </div>
+                <div class="col-12 col-md-4 mb-3">
+                    <label class="col-form-label">Payment Status</label>
+                    <div class="d-flex align-items-center">
+                        <div class="me-3">
+                            <input type="radio" id="payment_unpaid" name="payment_status" value="0"
+                                   {{ old('payment_status', '0') == '0' ? 'checked' : '' }}>
+                            <label for="payment_unpaid">Unpaid</label>
+                        </div>
+                        <div>
+                            <input type="radio" id="payment_paid" name="payment_status" value="1"
+                                   {{ old('payment_status') == '1' ? 'checked' : '' }}>
+                            <label for="payment_paid">Paid</label>
+                        </div>
+                    </div>
+                    <span class="text-danger small payment_status_error">@error('payment_status'){{ $message }}@enderror</span>
                 </div>
             </div>
             <div class="d-flex align-items-center justify-content-end gap-2 mt-3 rm-form-actions">

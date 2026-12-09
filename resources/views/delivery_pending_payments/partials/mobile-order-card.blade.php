@@ -44,7 +44,7 @@
                         @elseif (!empty($canUpdateDispatchPayment)) data-dispatch-id="{{ $item['dispatch_id'] ?? '' }}" @endif
                         data-bs-toggle="tooltip"
                         data-bs-placement="top"
-                        data-bs-title="{{ !empty($item['order_code']) ? $item['order_code'] . ' · ' : '' }}{{ !empty($item['bill_to']) ? 'Bill to '.$item['bill_to'].' · ' : '' }}Dispatch date: {{ $item['dispatch_date'] }}"
+                        data-bs-title="{{ !empty($item['order_code']) ? $item['order_code'] . ' · ' : '' }}{{ !empty($item['bill_to']) ? 'Bill to '.$item['bill_to'].' · ' : '' }}Dispatch date: {{ $item['dispatch_date'] }} · Balance due: {{ \App\Services\PaymentReceivableService::formatMoney((float) ($item['balance_due'] ?? 0)) }}"
                         tabindex="0">
                         <span class="dpp-day-chip-num">{{ $item['days'] }}</span>
                         <span class="dpp-day-chip-date">{{ $item['dispatch_date'] }}</span>

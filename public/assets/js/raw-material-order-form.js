@@ -213,10 +213,18 @@
             var $row = $(this).closest('tr');
             var price = parseFloat($(this).find(':selected').data('price')) || 0;
             if (price > 0 && (!isEdit || !$.trim($row.find('.price-field').val()))) {
-                $row.find('.price-field').val(price.toFixed(2));
+                $row.find('.price-field').val(price.toFixed(3));
             }
             $(this).removeClass('is-invalid');
             calculateTotals();
+        });
+
+        $(document).on('input', '.price-field', function () {
+            var value = String($(this).val());
+            var dot = value.indexOf('.');
+            if (dot !== -1 && value.length - dot - 1 > 3) {
+                $(this).val(value.slice(0, dot + 4));
+            }
         });
 
         $(document).on('input', '.qty-field, .price-field, .tax-field, .other-expense-field, .tds-field', function () {

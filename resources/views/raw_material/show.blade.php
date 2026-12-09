@@ -54,11 +54,11 @@
             </div>
             <div class="col-12 col-sm-6 col-md-4 mb-3">
                 <label class="col-form-label text-muted">Last Purchase Price</label>
-                <div class="fw-semibold">₹ {{ number_format($raw_material->last_purchase_price, 2) }} / kg</div>
+                <div class="fw-semibold">₹ {{ number_format($raw_material->last_purchase_price, 3) }} / kg</div>
             </div>
             <div class="col-12 col-sm-6 col-md-4 mb-3">
                 <label class="col-form-label text-muted">Average Price</label>
-                <div class="fw-semibold">₹ {{ number_format($raw_material->average_price, 2) }} / kg</div>
+                <div class="fw-semibold">₹ {{ number_format($raw_material->average_price, 3) }} / kg</div>
             </div>
         </div>
     </div>
@@ -101,7 +101,7 @@
                             <td>{{ $item->order?->supplier?->name ?? '—' }}</td>
                             <td>{{ $item->order?->order_date?->format('d M Y') ?? '—' }}</td>
                             <td>{{ $item->total_qty }}</td>
-                            <td>₹ {{ number_format($item->price, 2) }}</td>
+                            <td>₹ {{ number_format($item->price, 3) }}</td>
                             <td>{{ number_format((float) $item->tax_percent, 2) }}%</td>
                             <td>₹ {{ number_format(\App\Services\RawMaterialCacheService::itemTaxAmount($item), 2) }}</td>
                             <td>₹ {{ number_format((float) $item->other_expense, 2) }}</td>

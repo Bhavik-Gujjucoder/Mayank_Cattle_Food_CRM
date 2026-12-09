@@ -197,6 +197,7 @@ class HomeController extends Controller
                     : $name;
             })
             ->editColumn('order_date', fn ($row) => $row->order_date?->format('d M Y') ?? '—')
+            ->addColumn('order_date_sort', fn ($row) => $row->order_date?->format('Y-m-d') ?? '')
             ->rawColumns(['order_ref', 'dealer_name'])
             ->make(true);
     }
@@ -234,6 +235,7 @@ class HomeController extends Controller
                     : '<span class="text-info">' . $id . '</span>';
             })
             ->editColumn('dispatch_date', fn ($row) => $row->dispatch_date?->format('d M Y') ?? '—')
+            ->addColumn('dispatch_date_sort', fn ($row) => $row->dispatch_date?->format('Y-m-d') ?? '')
             ->rawColumns(['product_info', 'order_ref'])
             ->make(true);
     }
@@ -261,7 +263,9 @@ class HomeController extends Controller
             ->addColumn('supplier_broker_name', fn ($row) => e($row->supplierBroker?->name ?? '—'))
             ->addColumn('supplier_name', fn ($row) => '<span class="fw-semibold">' . e($row->supplier?->name ?? '—') . '</span>')
             ->editColumn('order_date', fn ($row) => $row->order_date?->format('d M Y') ?? '—')
+            ->addColumn('order_date_sort', fn ($row) => $row->order_date?->format('Y-m-d') ?? '')
             ->editColumn('total_qty', fn ($row) => rmQtyFormat($row->total_qty) . ' tons')
+            ->addColumn('total_qty_sort', fn ($row) => (float) $row->total_qty)
             ->rawColumns(['order_ref', 'supplier_name'])
             ->make(true);
     }
@@ -291,8 +295,11 @@ class HomeController extends Controller
             ->addColumn('category_name', fn ($row) => '<span class="fw-semibold">' . e($row->rawMaterial?->category?->name ?? '—') . '</span>')
             ->addColumn('material_name', fn ($row) => e($row->rawMaterial?->name ?? '—'))
             ->editColumn('qty', fn ($row) => rmQtyFormat($row->qty))
+            ->addColumn('qty_sort', fn ($row) => (float) $row->qty)
             ->addColumn('freight_html', fn ($row) => RawMaterialCacheService::receiveFreightHtml($row))
+            ->addColumn('freight_sort', fn ($row) => (float) ($row->freight ?? 0))
             ->editColumn('received_date', fn ($row) => $row->received_date?->format('d M Y') ?? '—')
+            ->addColumn('received_date_sort', fn ($row) => $row->received_date?->format('Y-m-d') ?? '')
             ->rawColumns(['order_ref', 'category_name', 'freight_html'])
             ->make(true);
     }
@@ -330,8 +337,8 @@ class HomeController extends Controller
             ->addColumn('on_road_qty_fmt', fn ($row) => rmQtyFormat(data_get($row, 'on_road_qty', 0)))
             ->addColumn('unloading_qty_fmt', fn ($row) => rmQtyFormat(data_get($row, 'unloading_qty', 0)))
             ->addColumn('pending_qty_fmt', fn ($row) => rmQtyFormat(data_get($row, 'pending_qty', 0)))
-            ->addColumn('rate_fmt', fn ($row) => number_format((float) data_get($row, 'rate', 0), 2))
-            ->addColumn('average_fmt', fn ($row) => number_format((float) data_get($row, 'average', 0), 2))
+            ->addColumn('rate_fmt', fn ($row) => number_format((float) data_get($row, 'rate', 0), 3))
+            ->addColumn('average_fmt', fn ($row) => number_format((float) data_get($row, 'average', 0), 3))
             ->addColumn('pending_amount_fmt', fn ($row) => number_format((float) data_get($row, 'pending_amount', 0), 2))
             ->addColumn('received_amount_fmt', fn ($row) => number_format((float) data_get($row, 'received_amount', 0), 2))
             ->addColumn('freight_fmt', fn ($row) => number_format((float) data_get($row, 'freight', 0), 2))

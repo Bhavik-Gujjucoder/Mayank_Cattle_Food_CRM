@@ -101,14 +101,16 @@
                     <tr>
                         <th hidden>ID</th>
                         <th class="no-sort" scope="col">Sr No</th>
-                        <th scope="col">Order ID</th>
-                        <th scope="col">Supplier Order ID</th>
-                        <th scope="col">Category</th>
+                        <th scope="col">Supplier</th>
+                        <th scope="col">Order Date</th>
                         <th scope="col">Material</th>
                         <th scope="col">Qty (tons)</th>
+                        <th scope="col">Price / Amount</th>
                         <th scope="col">Freight</th>
+                        <th scope="col">Vehicle No</th>
                         <th scope="col">Received Date</th>
                         <th scope="col">Status</th>
+                        <th scope="col">Payment</th>
                         @canany(['edit-raw-material-receive', 'delete-raw-material-receive'])
                             <th scope="col">Action</th>
                         @endcanany
@@ -118,6 +120,7 @@
         </div>
     </div>
 </div>
+@include('raw_material_receive.partials.mark-received-modal')
 
 @endsection
 
@@ -174,14 +177,16 @@ withDataTable(function () {
         columns: [
             { data: 'id', name: 'id', visible: false, searchable: false },
             { data: 'DT_RowIndex', name: 'DT_RowIndex', orderable: false, searchable: false },
-            { data: 'order_unique_id', name: 'order_unique_id', orderable: false, searchable: false },
-            { data: 'supplier_order_id', name: 'supplier_order_id', orderable: false, searchable: false },
-            { data: 'category_name', name: 'category_name', orderable: false, searchable: false },
+            { data: 'supplier_name', name: 'supplier_name', orderable: false, searchable: false },
+            { data: 'order_date', name: 'order_date', orderable: false, searchable: false },
             { data: 'material_name', name: 'material_name', orderable: false, searchable: false },
             { data: 'qty', name: 'qty', searchable: false },
+            { data: 'price_amount', name: 'price_amount', orderable: false, searchable: false },
             { data: 'freight', name: 'freight', searchable: false },
+            { data: 'vehicle_number', name: 'vehicle_number', orderable: false, searchable: false },
             { data: 'received_date', name: 'received_date', searchable: false },
             { data: 'status', name: 'status', orderable: false, searchable: false },
+            { data: 'payment_status', name: 'payment_status', orderable: false, searchable: false },
             { data: 'action', name: 'action', orderable: false, searchable: false, visible: isShowAction },
         ],
         drawCallback: function () {
@@ -259,25 +264,6 @@ withDataTable(function () {
         });
     });
 
-    $(document).on('click', '.mark-received-btn', function (e) {
-        e.preventDefault();
-        var url = $(this).data('url');
-        Swal.fire({
-            title: 'Mark as Received?',
-            text: 'This will update stock for this material.',
-            icon: 'question',
-            showCancelButton: true,
-            confirmButtonText: 'Yes, mark received',
-            cancelButtonText: 'Cancel',
-            customClass: {
-                confirmButton: 'btn btn-primary',
-                cancelButton: 'btn btn-secondary',
-            }
-        }).then(function (result) {
-            if (result.isConfirmed) submitPatchForm(url);
-        });
-    });
-
     $(document).on('click', '.cancel-receive-btn', function (e) {
         e.preventDefault();
         var url = $(this).data('url');
@@ -297,10 +283,13 @@ withDataTable(function () {
         });
     });
 
-    function submitPatchForm(url) {
+    function submitPatchForm(url, extra) {
         var $form = $('<form>', { method: 'POST', action: url });
         $form.append($('<input>', { type: 'hidden', name: '_token', value: '{{ csrf_token() }}' }));
         $form.append($('<input>', { type: 'hidden', name: '_method', value: 'PATCH' }));
+        Object.keys(extra || {}).forEach(function (key) {
+            $form.append($('<input>', { type: 'hidden', name: key, value: extra[key] }));
+        });
         $('body').append($form);
         $form.submit();
     }

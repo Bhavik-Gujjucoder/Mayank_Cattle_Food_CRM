@@ -80,12 +80,12 @@
                 <div class="col-md-3 mb-3">
                     <label class="col-form-label">Last Purchase Price</label>
                     <input type="text" class="form-control" readonly
-                           value="₹ {{ number_format($raw_material->last_purchase_price, 2) }} / kg">
+                           value="₹ {{ number_format($raw_material->last_purchase_price, 3) }} / kg">
                 </div>
                 <div class="col-md-3 mb-3">
                     <label class="col-form-label">Average Price</label>
                     <input type="text" class="form-control" readonly
-                           value="₹ {{ number_format($raw_material->average_price, 2) }} / kg">
+                           value="₹ {{ number_format($raw_material->average_price, 3) }} / kg">
                 </div>
             </div>
 

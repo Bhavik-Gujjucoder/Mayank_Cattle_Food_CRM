@@ -99,7 +99,7 @@ class RawMaterialFilterService
 
     public static function receives(Request $request): Builder
     {
-        $query = RawMaterialReceive::with(['order', 'rawMaterial.category']);
+        $query = RawMaterialReceive::with(['order.supplier', 'orderItem', 'rawMaterial']);
 
         if ($request->filled('status') && $request->status !== 'all') {
             $query->where('status', $request->status);
@@ -118,10 +118,12 @@ class RawMaterialFilterService
         }
         if ($term = self::searchTerm($request)) {
             $query->where(function ($sub) use ($term) {
-                $sub->whereHas('order', function ($o) use ($term) {
-                    $o->where('order_unique_id', 'like', "%{$term}%")
-                        ->orWhere('supplier_order_id', 'like', "%{$term}%");
-                })
+                $sub->where('vehicle_number', 'like', "%{$term}%")
+                    ->orWhereHas('order', function ($o) use ($term) {
+                        $o->where('order_unique_id', 'like', "%{$term}%")
+                            ->orWhere('supplier_order_id', 'like', "%{$term}%");
+                    })
+                    ->orWhereHas('order.supplier', fn ($s) => $s->where('name', 'like', "%{$term}%"))
                     ->orWhereHas('rawMaterial', fn ($m) => $m->where('name', 'like', "%{$term}%"))
                     ->orWhereHas('rawMaterial.category', fn ($c) => $c->where('name', 'like', "%{$term}%"));
             });
@@ -141,6 +143,7 @@ class RawMaterialFilterService
             1 => 'Partially Received',
             2 => 'Received',
             3 => 'Cancelled',
+            4 => 'Written Off',
             default => 'Pending',
         };
     }

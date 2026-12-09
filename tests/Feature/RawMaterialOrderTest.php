@@ -270,7 +270,14 @@ describe('index', function () {
             ->assertOk()
             ->assertViewIs('raw_material_order.index')
             ->assertViewHas('suppliers')
-            ->assertViewHas('page_title');
+            ->assertViewHas('page_title')
+            ->assertSee('Received Qty', false)
+            ->assertSee('Pending Qty', false)
+            ->assertSee('Write Off', false)
+            ->assertSee('Price/kg', false)
+            ->assertDontSee('>Order ID<', false)
+            ->assertDontSee('>Total Price<', false)
+            ->assertDontSee('>Supplier Order ID<', false);
     });
 
     it('returns DataTables JSON on AJAX request', function () {
@@ -280,6 +287,21 @@ describe('index', function () {
             ->getJson(route('raw-material.order.index'))
             ->assertOk()
             ->assertJsonStructure(['data', 'recordsTotal', 'recordsFiltered']);
+    });
+
+    it('lists received qty, pending qty and price per kg instead of order id and total price', function () {
+        $s = rmoSetup();
+        $s['item']->update(['received_qty' => 4, 'pending_qty' => 6, 'price' => 125.5]);
+
+        $row = actingAs(rmoActor(['view-raw-material-purchas-order']))
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.order.index'))
+            ->assertOk()
+            ->json('data.0');
+
+        expect($row['received_qty'])->toBe(rmQtyFormat(4) . ' tons')
+            ->and($row['pending_qty'])->toBe(rmQtyFormat(6) . ' tons')
+            ->and($row['price_per_kg'])->toBe('₹ ' . number_format(125.5, 3));
     });
 
     it('filters orders by status in AJAX response', function () {
@@ -1348,5 +1370,112 @@ describe('raw material order import', function () {
         expect(RawMaterialOrder::count())->toBe(1)
             ->and($order->items)->toHaveCount(2)
             ->and($order->items->where('raw_material_id', $material->id))->toHaveCount(2);
+    });
+});
+
+describe('write-off', function () {
+    it('writes off the whole unordered balance and does not add stock', function () {
+        $s = rmoSetup();
+
+        actingAs(rmoActor(['edit-raw-material-purchas-order']))
+            ->patch(route('raw-material.order.write-off', $s['order']), [
+                'raw_material_order_item_id' => $s['item']->id,
+                'write_off_qty' => 10,
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $item = $s['item']->fresh();
+        expect((float) $item->write_off_qty)->toEqual(10)
+            ->and((float) $item->pending_qty)->toEqual(0)
+            ->and((float) $item->received_qty)->toEqual(0)
+            ->and((int) $item->status)->toBe(4)
+            ->and((int) $s['order']->fresh()->status)->toBe(4)
+            ->and((float) $item->pendingAmount())->toEqual(0)
+            ->and((float) $s['material']->fresh()->total_stock)->toEqual(0);
+    });
+
+    it('keeps a partly received line partially received when the rest is written off', function () {
+        $s = rmoSetup();
+        RawMaterialReceive::create([
+            'raw_material_id' => $s['material']->id,
+            'raw_material_order_id' => $s['order']->id,
+            'raw_material_order_item_id' => $s['item']->id,
+            'qty' => 4,
+            'freight' => 0,
+            'received_date' => now()->toDateString(),
+            'status' => 1,
+        ]);
+
+        actingAs(rmoActor(['edit-raw-material-purchas-order']))
+            ->patch(route('raw-material.order.write-off', $s['order']), [
+                'raw_material_order_item_id' => $s['item']->id,
+                'write_off_qty' => 6,
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $item = $s['item']->fresh();
+        expect((float) $item->received_qty)->toEqual(4)
+            ->and((float) $item->pending_qty)->toEqual(0)
+            ->and((float) $item->write_off_qty)->toEqual(6)
+            ->and((int) $item->status)->toBe(1)
+            ->and((float) $s['material']->fresh()->total_stock)->toEqual(4);
+    });
+
+    it('rejects a write off that includes quantity still on road', function () {
+        $s = rmoSetup();
+        RawMaterialReceive::create([
+            'raw_material_id' => $s['material']->id,
+            'raw_material_order_id' => $s['order']->id,
+            'raw_material_order_item_id' => $s['item']->id,
+            'qty' => 3,
+            'freight' => 0,
+            'status' => 0,
+        ]);
+
+        actingAs(rmoActor(['edit-raw-material-purchas-order']))
+            ->from(route('raw-material.order.show', $s['order']))
+            ->patch(route('raw-material.order.write-off', $s['order']), [
+                'raw_material_order_item_id' => $s['item']->id,
+                'write_off_qty' => 8,
+            ])
+            ->assertRedirect(route('raw-material.order.show', $s['order']))
+            ->assertSessionHasErrors('write_off_qty');
+
+        expect((float) $s['item']->fresh()->write_off_qty)->toEqual(0)
+            ->and((float) $s['item']->fresh()->pending_qty)->toEqual(10);
+    });
+
+    it('offers write off from the orders listing and saves a line from that action', function () {
+        $s = rmoSetup();
+
+        $row = actingAs(rmoActor(['view-raw-material-purchas-order', 'edit-raw-material-purchas-order']))
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.order.index'))
+            ->assertOk()
+            ->json('data.0');
+
+        expect($row['action'])->toContain('Write Off')
+            ->and($row['action'])->toContain(route('raw-material.order.write-off-lines', $s['order']));
+
+        actingAs(rmoActor(['edit-raw-material-purchas-order']))
+            ->getJson(route('raw-material.order.write-off-lines', $s['order']))
+            ->assertOk()
+            ->assertJsonPath('lines.0.id', $s['item']->id)
+            ->assertJsonPath('lines.0.max', '10')
+            ->assertJsonPath('lines.0.editable', true);
+
+        actingAs(rmoActor(['edit-raw-material-purchas-order']))
+            ->patchJson(route('raw-material.order.write-off', $s['order']), [
+                'raw_material_order_item_id' => $s['item']->id,
+                'write_off_qty' => 2.5,
+            ])
+            ->assertOk()
+            ->assertJsonPath('line.write_off_qty', '2.5')
+            ->assertJsonPath('line.pending_qty', '7.5');
+
+        expect((float) $s['item']->fresh()->write_off_qty)->toEqual(2.5)
+            ->and((float) $s['item']->fresh()->pending_qty)->toEqual(7.5);
     });
 });

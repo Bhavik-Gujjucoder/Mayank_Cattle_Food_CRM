@@ -90,7 +90,7 @@ class DispatchManagementController extends Controller
                     'trip.dispatches.orderItem.product:id,name,unit',
                     'lateFeeDispatch.order:id,unique_order_id',
                 ])
-            )->latest();
+            );
 
             $query = $this->applyDispatchIndexFilters($query, $request);
             $query = $this->groupDispatchIndexByTrip($query);
@@ -122,12 +122,51 @@ class DispatchManagementController extends Controller
                         . '<i class="ti ti-chevron-down"></i></button>';
                 })
 
-                /*
-                 * unique_order_id is a relationship value, not a real column on
-                 * dispatch_management. Tell Yajra to ORDER BY order_id (the FK)
-                 * when the user clicks that column header — reliable proxy sort.
-                 */
-                ->orderColumn('unique_order_id', 'order_id $1')
+                ->orderColumn('unique_order_id', function ($query, $order) {
+                    $query->reorder()->orderByRaw($this->dispatchListingOrder('unique_order_id', $order));
+                })
+                ->orderColumn('order_type', function ($query, $order) {
+                    $query->reorder()->orderByRaw($this->dispatchListingOrder('order_type', $order));
+                })
+                ->orderColumn('product_name', function ($query, $order) {
+                    $query->reorder()->orderByRaw($this->dispatchListingOrder('product_name', $order));
+                })
+                ->orderColumn('no_of_bags', function ($query, $order) {
+                    $query->reorder()->orderByRaw($this->dispatchListingOrder('no_of_bags', $order));
+                })
+                ->orderColumn('dispatch_amount', function ($query, $order) {
+                    $query->reorder()->orderByRaw($this->dispatchListingOrder('dispatch_amount', $order));
+                })
+                ->orderColumn('final_amount', function ($query, $order) {
+                    $query->reorder()->orderByRaw($this->dispatchListingOrder('final_amount', $order));
+                })
+                ->orderColumn('dealer_name', function ($query, $order) {
+                    $query->reorder()->orderByRaw($this->dispatchListingOrder('dealer_name', $order));
+                })
+                ->orderColumn('bill_to', function ($query, $order) {
+                    $query->reorder()->orderByRaw($this->dispatchListingOrder('bill_to', $order));
+                })
+                ->orderColumn('dispatch_date', function ($query, $order) {
+                    $direction = strtolower((string) $order) === 'asc' ? 'asc' : 'desc';
+                    $query->reorder()->orderBy('dispatch_management.dispatch_date', $direction);
+                })
+                ->orderColumn('transporter_name', function ($query, $order) {
+                    $query->reorder()->orderByRaw($this->dispatchListingOrder('transporter_name', $order));
+                })
+                ->orderColumn('truck_number', function ($query, $order) {
+                    $direction = strtolower((string) $order) === 'asc' ? 'asc' : 'desc';
+                    $query->reorder()->orderBy('dispatch_management.truck_number', $direction);
+                })
+                ->orderColumn('driver_contact', function ($query, $order) {
+                    $direction = strtolower((string) $order) === 'asc' ? 'asc' : 'desc';
+                    $query->reorder()->orderBy('dispatch_management.driver_contact', $direction);
+                })
+                ->orderColumn('balance_due', function ($query, $order) {
+                    $query->reorder()->orderByRaw($this->dispatchListingOrder('balance_due', $order));
+                })
+                ->orderColumn('status', function ($query, $order) {
+                    $query->reorder()->orderByRaw($this->dispatchListingOrder('status', $order));
+                })
 
                 /* Order ID — clickable link to the history page */
                 ->addColumn('unique_order_id', function ($row) use ($summaryFor) {
@@ -997,7 +1036,7 @@ class DispatchManagementController extends Controller
                 'unique_order_id' => $dispatch->order?->unique_order_id ?? '—',
                 'brand_name'    => $dispatch->order?->brand?->name ?? '—',
                 'dealer_name'   => $dispatch->order?->dealer?->user?->name ?? $dispatch->order?->dealer?->firm_shop_name ?? '—',
-                'bill_to'       => ($dispatch->trip && $dispatch->trip->billToText() !== '') ? $dispatch->trip->billToText() : null,
+                'bill_to'       => ($dispatch->trip && $dispatch->trip->billToText() !== '') ? $dispatch->trip->billToText() : '',
                 'payment_type'  => $receivableService->paymentTypeFor($dispatch),
             ],
             'product' => [
@@ -1603,6 +1642,117 @@ class DispatchManagementController extends Controller
         }
 
         return $query;
+    }
+
+    /**
+     * Sort a dispatch listing column by the text or amount the row shows.
+     * A soda trip is one row, so trip columns use the whole trip, not the lead line.
+     */
+    private function dispatchListingOrder(string $column, string $order): string
+    {
+        $direction = strtolower($order) === 'asc' ? 'asc' : 'desc';
+        $trip = "(dispatch_management.dispatch_trip_id IS NOT NULL AND EXISTS (
+            SELECT 1 FROM order_management om_trip
+            WHERE om_trip.id = dispatch_management.order_id
+              AND om_trip.deleted_at IS NULL
+              AND om_trip.order_type = '".OrderManagement::TYPE_SODA."'
+        ))";
+        $tripQty = "(SELECT COALESCE(SUM(d_qty.no_of_bags), 0)
+            FROM dispatch_management d_qty
+            WHERE d_qty.dispatch_trip_id = dispatch_management.dispatch_trip_id
+              AND d_qty.deleted_at IS NULL)";
+        $tripGoods = "(SELECT COALESCE(SUM(d_goods.no_of_bags * COALESCE(oi_goods.unit_price, 0)), 0)
+            FROM dispatch_management d_goods
+            LEFT JOIN order_items oi_goods ON oi_goods.id = d_goods.order_item_id AND oi_goods.deleted_at IS NULL
+            WHERE d_goods.dispatch_trip_id = dispatch_management.dispatch_trip_id
+              AND d_goods.deleted_at IS NULL)";
+        $tripRate = "(SELECT COALESCE(dt_rate.less_freight_per_qty, 0) FROM dispatch_trips dt_rate
+            WHERE dt_rate.id = dispatch_management.dispatch_trip_id AND dt_rate.deleted_at IS NULL)";
+        $tripLate = "(SELECT COALESCE(dt_late.accrued_late_fee, 0) FROM dispatch_trips dt_late
+            WHERE dt_late.id = dispatch_management.dispatch_trip_id AND dt_late.deleted_at IS NULL)";
+        $tripStatus = "(SELECT dt_status.status FROM dispatch_trips dt_status
+            WHERE dt_status.id = dispatch_management.dispatch_trip_id AND dt_status.deleted_at IS NULL)";
+        $tripPaid = "(SELECT CASE WHEN dt_paid.status = ".DispatchManagement::STATUS_PARTIAL."
+            THEN COALESCE(dt_paid.partial_paid_amount, 0) ELSE 0 END
+            FROM dispatch_trips dt_paid
+            WHERE dt_paid.id = dispatch_management.dispatch_trip_id AND dt_paid.deleted_at IS NULL)";
+        $tripCredit = "(
+            (SELECT COALESCE(SUM(tcu.amount), 0) FROM trip_credit_uses tcu
+                WHERE tcu.dispatch_trip_id = dispatch_management.dispatch_trip_id)
+            + (SELECT COALESCE(SUM(dcl.amount), 0) FROM dealer_credit_ledger dcl
+                WHERE dcl.from_trip_id = dispatch_management.dispatch_trip_id
+                  AND dcl.entry_type = '".\App\Models\DealerCreditLedger::CUT_DUE."')
+        )";
+        $lineGoods = "(dispatch_management.no_of_bags * COALESCE((
+            SELECT oi_line.unit_price FROM order_items oi_line
+            WHERE oi_line.id = dispatch_management.order_item_id AND oi_line.deleted_at IS NULL
+            LIMIT 1
+        ), 0))";
+        $lineCut = "(SELECT COALESCE(SUM(dcl_line.amount), 0) FROM dealer_credit_ledger dcl_line
+            WHERE dcl_line.from_dispatch_id = dispatch_management.id
+              AND dcl_line.entry_type = '".\App\Models\DealerCreditLedger::CUT_DUE."')";
+        $tripFinal = "GREATEST(0, {$tripGoods} - ({$tripQty} * {$tripRate}) - {$tripCredit}) + {$tripLate}";
+        $lineBase = "GREATEST(0, {$lineGoods} - (dispatch_management.no_of_bags * COALESCE(dispatch_management.less_freight_per_qty, 0)) - {$lineCut})";
+        $lineFinal = "{$lineBase} + COALESCE(dispatch_management.accrued_late_fee, 0)";
+
+        $expression = match ($column) {
+            'unique_order_id' => "CASE WHEN {$trip} THEN CONCAT('DD-', LPAD(dispatch_management.dispatch_trip_id, 8, '0'))
+                ELSE COALESCE((SELECT om_id.unique_order_id FROM order_management om_id
+                    WHERE om_id.id = dispatch_management.order_id AND om_id.deleted_at IS NULL LIMIT 1), '') END",
+            'order_type' => "COALESCE((SELECT om_type.order_type FROM order_management om_type
+                WHERE om_type.id = dispatch_management.order_id AND om_type.deleted_at IS NULL LIMIT 1), '')",
+            'product_name' => "CASE WHEN {$trip} THEN COALESCE((
+                    SELECT GROUP_CONCAT(DISTINCT p_trip.name ORDER BY p_trip.name SEPARATOR ', ')
+                    FROM dispatch_management d_prod
+                    INNER JOIN order_items oi_prod ON oi_prod.id = d_prod.order_item_id AND oi_prod.deleted_at IS NULL
+                    INNER JOIN products p_trip ON p_trip.id = oi_prod.product_id AND p_trip.deleted_at IS NULL
+                    WHERE d_prod.dispatch_trip_id = dispatch_management.dispatch_trip_id AND d_prod.deleted_at IS NULL
+                ), '')
+                ELSE COALESCE((
+                    SELECT p_line.name FROM order_items oi_name
+                    INNER JOIN products p_line ON p_line.id = oi_name.product_id AND p_line.deleted_at IS NULL
+                    WHERE oi_name.id = dispatch_management.order_item_id AND oi_name.deleted_at IS NULL
+                    LIMIT 1
+                ), '') END",
+            'no_of_bags' => "CASE WHEN {$trip} THEN {$tripQty} ELSE dispatch_management.no_of_bags END",
+            'dispatch_amount' => "CASE WHEN {$trip} THEN {$tripGoods} ELSE {$lineGoods} END",
+            'final_amount' => "CASE WHEN {$trip} THEN {$tripFinal} ELSE {$lineBase} END",
+            'balance_due' => "CASE WHEN {$trip} THEN
+                    CASE WHEN {$tripStatus} = ".DispatchManagement::STATUS_PAID." THEN 0
+                    ELSE GREATEST(0, ({$tripFinal}) - {$tripPaid}) END
+                ELSE
+                    CASE WHEN dispatch_management.status = ".DispatchManagement::STATUS_PAID." THEN 0
+                    ELSE GREATEST(0, ({$lineFinal}) - CASE
+                        WHEN dispatch_management.status = ".DispatchManagement::STATUS_PARTIAL."
+                        THEN COALESCE(dispatch_management.partial_paid_amount, 0) ELSE 0 END)
+                    END
+                END",
+            'dealer_name' => "(SELECT CASE
+                    WHEN om_party.order_type = '".OrderManagement::TYPE_RETAIL."' THEN COALESCE(NULLIF(om_party.party_name, ''), '')
+                    ELSE COALESCE(
+                        (SELECT u_party.name FROM dealer_management dm_party INNER JOIN users u_party ON u_party.id = dm_party.user_id WHERE dm_party.id = om_party.dealer_id LIMIT 1),
+                        (SELECT dm_party2.firm_shop_name FROM dealer_management dm_party2 WHERE dm_party2.id = om_party.dealer_id LIMIT 1),
+                        ''
+                    )
+                END
+                FROM order_management om_party
+                WHERE om_party.id = dispatch_management.order_id AND om_party.deleted_at IS NULL
+                LIMIT 1)",
+            'bill_to' => "CASE WHEN {$trip} THEN COALESCE((
+                    SELECT NULLIF(TRIM(CONCAT_WS(', ',
+                        NULLIF(dt_bill.bill_to_name, ''),
+                        NULLIF(dt_bill.bill_to_city, ''),
+                        NULLIF(dt_bill.bill_to_address, '')
+                    )), '')
+                    FROM dispatch_trips dt_bill
+                    WHERE dt_bill.id = dispatch_management.dispatch_trip_id AND dt_bill.deleted_at IS NULL
+                ), '') ELSE '' END",
+            'transporter_name' => "COALESCE((SELECT u_trans.name FROM users u_trans WHERE u_trans.id = dispatch_management.transporter_id LIMIT 1), '')",
+            'status' => "CASE WHEN {$trip} THEN COALESCE({$tripStatus}, dispatch_management.status) ELSE dispatch_management.status END",
+            default => 'dispatch_management.id',
+        };
+
+        return "({$expression}) {$direction}";
     }
 
     /* ------------------------------------------------------------------ */

@@ -219,6 +219,37 @@ class OrderManagementController extends Controller
                     $btn .= '</div></div>';
                     return $btn;
                 })
+                ->orderColumn('order_type_label', 'order_management.order_type $1')
+                ->orderColumn('payment_status', 'order_management.payment_status $1')
+                ->orderColumn('broker_name', function ($query, $order) {
+                    $query->orderBy(
+                        User::select('name')->whereColumn('users.id', 'order_management.broker_id')->limit(1),
+                        strtolower((string) $order) === 'asc' ? 'asc' : 'desc'
+                    );
+                })
+                ->orderColumn('brand_name', function ($query, $order) {
+                    $query->orderBy(
+                        BrandManagement::select('name')->whereColumn('brand_management.id', 'order_management.brand_id')->limit(1),
+                        strtolower((string) $order) === 'asc' ? 'asc' : 'desc'
+                    );
+                })
+                ->orderColumn('dealer_name', function ($query, $order) {
+                    $direction = strtolower((string) $order) === 'asc' ? 'asc' : 'desc';
+                    $query->orderByRaw(
+                        "(SELECT CASE
+                            WHEN om.order_type = ? THEN COALESCE(NULLIF(om.party_name, ''), '—')
+                            ELSE COALESCE(
+                                (SELECT u.name FROM dealer_management dm INNER JOIN users u ON u.id = dm.user_id WHERE dm.id = om.dealer_id LIMIT 1),
+                                (SELECT dm.firm_shop_name FROM dealer_management dm WHERE dm.id = om.dealer_id LIMIT 1),
+                                '—'
+                            )
+                        END
+                        FROM order_management om
+                        WHERE om.id = order_management.id
+                        LIMIT 1) {$direction}",
+                        [OrderManagement::TYPE_RETAIL]
+                    );
+                })
                 ->rawColumns([
                     'expand_control', 'amount_summary', 'dispatch_summary', 'receivable_summary', 'return_summary',
                     'checkbox', 'payment_status', 'order_status', 'action',
@@ -364,6 +395,11 @@ class OrderManagementController extends Controller
            in the meantime — walk forward to the next free number.          */
         $order = DB::transaction(function () use ($validated, $totalAmount, $items, $isRetail) {
             $uniqueOrderId = $this->nextAvailableOrderId($validated['unique_order_id']);
+            if (OrderManagement::withTrashed()->where('unique_order_id', $uniqueOrderId)->exists()) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'unique_order_id' => 'This order ID is already used.',
+                ]);
+            }
 
             $order = OrderManagement::create([
                 'unique_order_id'     => $uniqueOrderId,

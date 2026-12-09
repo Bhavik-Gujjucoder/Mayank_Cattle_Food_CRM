@@ -4,6 +4,50 @@
 @endsection
 @section('styles')
     @include('raw_material.partials.module-responsive')
+    <style>
+        .raw-material-module .write-off-cell {
+            min-width: 12.5rem;
+            width: 12.5rem;
+            vertical-align: top;
+        }
+        .raw-material-module .write-off-row {
+            display: flex;
+            align-items: center;
+            gap: 0.35rem;
+        }
+        .raw-material-module .write-off-input {
+            width: 6.5rem;
+            min-width: 6.5rem;
+            flex: 0 0 6.5rem;
+        }
+        .raw-material-module .write-off-input::-webkit-outer-spin-button,
+        .raw-material-module .write-off-input::-webkit-inner-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+        .raw-material-module .write-off-input {
+            -moz-appearance: textfield;
+            appearance: textfield;
+        }
+        .raw-material-module .write-off-save {
+            flex: 0 0 auto;
+            white-space: nowrap;
+        }
+        .raw-material-module .write-off-meta,
+        .raw-material-module .write-off-feedback {
+            margin-top: 0.3rem;
+            font-size: 0.75rem;
+            line-height: 1.35;
+            white-space: normal;
+        }
+        .raw-material-module .write-off-meta {
+            color: #6c757d;
+        }
+        .raw-material-module .write-off-feedback {
+            color: #dc3545;
+            max-width: 12rem;
+        }
+    </style>
 @endsection
 @section('content')
 
@@ -115,6 +159,7 @@
                         <th>Total Qty (tons)</th>
                         <th>Extra Qty</th>
                         <th>Pending Qty</th>
+                        <th>Write Off</th>
                         <th>Received Qty</th>
                         <th>Price/kg</th>
                         <th>Avg Price/kg</th>
@@ -138,9 +183,35 @@
                             <td>{{ rmQtyFormat($item->total_qty) }}</td>
                             <td>{{ rmQtyFormat($item->extra_qty) }}</td>
                             <td>{{ rmQtyFormat($item->pending_qty) }}</td>
+                            <td class="write-off-cell">
+                                @php
+                                    $writeOffMax = \App\Services\RawMaterialCacheService::itemWriteOffMax($item);
+                                    $writeOffError = (string) old('raw_material_order_item_id') === (string) $item->id
+                                        ? $errors->first('write_off_qty')
+                                        : '';
+                                    $writeOffValue = $writeOffError !== ''
+                                        ? old('write_off_qty')
+                                        : rmQtyInput($item->write_off_qty);
+                                @endphp
+                                @if ((int) $order->status !== 3 && (int) $item->status !== 3 && auth()->user()->can('edit-raw-material-purchas-order') && ($writeOffMax > 0 || rmQty($item->write_off_qty) > 0))
+                                    <form action="{{ route('raw-material.order.write-off', $order->id) }}" method="POST" class="write-off-form" novalidate>
+                                        @csrf
+                                        @method('PATCH')
+                                        <input type="hidden" name="raw_material_order_item_id" value="{{ $item->id }}">
+                                        <div class="write-off-row">
+                                            <input type="number" name="write_off_qty" class="form-control form-control-sm write-off-input @if($writeOffError !== '') is-invalid @endif" min="0" step="0.001" data-max="{{ rmQtyInput($writeOffMax) }}" value="{{ $writeOffValue }}" aria-label="Write off quantity" inputmode="decimal">
+                                            <button type="submit" class="btn btn-sm btn-primary write-off-save">Save</button>
+                                        </div>
+                                        <div class="write-off-meta">Max {{ rmQtyFormat($writeOffMax) }} tons</div>
+                                        <div class="write-off-feedback @if($writeOffError === '') d-none @endif">{{ $writeOffError }}</div>
+                                    </form>
+                                @else
+                                    {{ rmQtyFormat($item->write_off_qty) }}
+                                @endif
+                            </td>
                             <td>{{ rmQtyFormat($item->received_qty) }}</td>
-                            <td>₹ {{ number_format($item->price, 2) }}</td>
-                            <td>₹ {{ number_format($item->price_avg, 2) }}</td>
+                            <td>₹ {{ number_format($item->price, 3) }}</td>
+                            <td>₹ {{ number_format($item->price_avg, 3) }}</td>
                             <td>{{ number_format((float) $item->tax_percent, 2) }}%</td>
                             <td>₹ {{ number_format(\App\Services\RawMaterialCacheService::itemTaxAmount($item), 2) }}</td>
                             <td>₹ {{ number_format($item->other_expense, 2) }}</td>
@@ -153,7 +224,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="18" class="text-center text-muted py-4">No items found.</td>
+                            <td colspan="19" class="text-center text-muted py-4">No items found.</td>
                         </tr>
                     @endforelse
                 </tbody>
@@ -206,4 +277,39 @@
 </div>
 </div>
 
+@endsection
+
+@section('script')
+<script>
+    document.querySelectorAll('.write-off-form').forEach(function (form) {
+        form.addEventListener('submit', function (event) {
+            var input = form.querySelector('[name="write_off_qty"]');
+            var feedback = form.querySelector('.write-off-feedback');
+            var max = parseFloat(input.getAttribute('data-max'));
+            var raw = String(input.value).trim();
+            var value = raw === '' ? NaN : Number(raw);
+            var message = '';
+
+            input.classList.remove('is-invalid');
+            if (raw === '' || Number.isNaN(value) || value < 0) {
+                message = 'Enter a quantity of 0 or more, with at most 3 decimal places.';
+            } else if ((raw.split('.')[1] || '').length > 3) {
+                message = 'Use at most 3 decimal places.';
+            } else if (value > max + 0.0000001) {
+                message = 'Cannot exceed ' + input.getAttribute('data-max') + ' tons. On Road quantity has to be received, cancelled, or deleted first.';
+            }
+
+            if (message !== '') {
+                event.preventDefault();
+                input.classList.add('is-invalid');
+                feedback.textContent = message;
+                feedback.classList.remove('d-none');
+                return;
+            }
+
+            feedback.textContent = '';
+            feedback.classList.add('d-none');
+        });
+    });
+</script>
 @endsection
