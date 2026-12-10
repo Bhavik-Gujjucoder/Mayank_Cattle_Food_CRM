@@ -15,6 +15,7 @@
         <span class="dpp-day-chip dpp-day-chip--{{ $level }}">
             <span class="dpp-day-chip-num">{{ $item['days'] }}</span>
             <span class="dpp-day-chip-date">{{ $item['dispatch_date'] }}</span>
+            <span class="dpp-day-chip-due">Balance due {{ \App\Services\PaymentReceivableService::formatMoney((float) ($item['balance_due'] ?? 0)) }}</span>
         </span>
     @endforeach
 </span>

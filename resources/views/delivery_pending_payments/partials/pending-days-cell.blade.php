@@ -17,8 +17,11 @@
                 @elseif (!empty($canUpdateDispatchPayment)) data-dispatch-id="{{ $item['dispatch_id'] ?? '' }}" @endif
                 data-bs-toggle="tooltip"
                 data-bs-placement="top"
-                data-bs-title="{{ !empty($item['order_code']) ? $item['order_code'] . ' · ' : '' }}{{ !empty($item['bill_to']) ? 'Bill to '.$item['bill_to'].' · ' : '' }}Dispatch date: {{ $item['dispatch_date'] }} · Balance due: {{ \App\Services\PaymentReceivableService::formatMoney((float) ($item['balance_due'] ?? 0)) }}"
-                tabindex="0">{{ $item['days'] }}</span>
+                data-bs-title="{{ !empty($item['order_code']) ? $item['order_code'] . ' · ' : '' }}{{ !empty($item['bill_to']) ? 'Bill to '.$item['bill_to'].' · ' : '' }}Dispatch date: {{ $item['dispatch_date'] }}"
+                tabindex="0">
+                <span class="dpp-day-pill-num">{{ $item['days'] }}</span>
+                <span class="dpp-day-pill-due">Balance due {{ \App\Services\PaymentReceivableService::formatMoney((float) ($item['balance_due'] ?? 0)) }}</span>
+            </span>
         @endforeach
     </span>
     {{-- Print / PDF: chip badges (same design as mobile, print-only styles) --}}

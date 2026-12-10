@@ -156,10 +156,25 @@
     .delivery-pending-payments-module .dpp-days-screen .dpp-day-pill {
         cursor: help;
         border-bottom: 1px dotted currentColor;
-        display: inline-block;
-        padding: 0.1rem 0.3rem;
+        display: inline-flex;
+        flex-direction: column;
+        align-items: center;
+        vertical-align: top;
+        padding: 0.2rem 0.4rem 0.25rem;
         border-radius: 4px;
         line-height: 1.3;
+        text-align: center;
+    }
+
+    .delivery-pending-payments-module .dpp-days-screen .dpp-day-pill-due,
+    .delivery-pending-payments-module .dpp-day-chip-due {
+        display: block;
+        margin-top: 2px;
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1.2;
+        color: #334155;
+        white-space: nowrap;
     }
 
     .delivery-pending-payments-module .dpp-days-screen .dpp-day-pill--low {
