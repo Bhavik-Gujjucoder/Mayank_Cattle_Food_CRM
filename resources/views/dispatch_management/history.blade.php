@@ -471,7 +471,7 @@
                                             @if ($showTrip)
                                                 <a href="{{ route('dispatch.index', ['trip_id' => $dispatch->trip->id]) }}"
                                                     class="badge bg-light text-dark text-decoration-none"
-                                                    title="Open this trip in Dispatch Management">{{ $dispatch->trip->label() }}</a>
+                                                    title="Open this trip in Dispatch Management">{{ $dispatch->trip->displayLabel() }}</a>
                                             @else
                                                 —
                                             @endif
@@ -536,7 +536,7 @@
                                                         data-bs-toggle="modal" data-bs-target="#returnBagsModal"
                                                         data-action="{{ route('dispatch.returns.store', $dispatch->id) }}"
                                                         data-max="{{ $returnable }}"
-                                                        data-label="{{ $item->product?->name }} · {{ $showTrip ? $dispatch->trip?->label() : $order->unique_order_id }}">
+                                                        data-label="{{ $item->product?->name }} · {{ $showTrip ? $dispatch->trip?->displayLabel() : $order->unique_order_id }}">
                                                         <i class="ti ti-arrow-back-up"></i>
                                                     </button>
                                                 @endif
@@ -560,7 +560,7 @@
                                                         data-dispatch-date="{{ $dispatch->dispatch_date?->format('d M Y') ?? '' }}"
                                                         data-no-of-bags="{{ $dispatch->no_of_bags }}"
                                                         data-product-unit="{{ $item->product?->unit ?? '' }}"
-                                                        data-trip-label="{{ $showTrip ? $dispatch->trip?->label() : '' }}">
+                                                        data-trip-label="{{ $showTrip ? $dispatch->trip?->displayLabel() : '' }}">
                                                         <i class="ti ti-trash"></i>
                                                     </button>
                                                 </form>

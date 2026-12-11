@@ -35,7 +35,7 @@
                             <a href="{{ route('dispatch.orderHistory', $note->order_id) }}">{{ $note->order?->unique_order_id ?? 'Order' }}</a>
                         @endif
                         @if ($note->dispatch_trip_id)
-                            <a href="{{ route('dispatch.index', ['trip_id' => $note->dispatch_trip_id]) }}">{{ $note->trip?->label() ?? ('DD-'.$note->dispatch_trip_id) }}</a>
+                            <a href="{{ route('dispatch.index', ['trip_id' => $note->dispatch_trip_id]) }}">{{ $note->trip?->displayLabel() ?? ('DD-'.$note->dispatch_trip_id) }}</a>
                             @if ($dailyUrl)
                                 <a href="{{ $dailyUrl }}">Daily dispatch</a>
                             @endif

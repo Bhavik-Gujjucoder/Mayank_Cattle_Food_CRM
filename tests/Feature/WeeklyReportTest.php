@@ -985,6 +985,8 @@ it('puts several soda orders on one trip with one freight rate and can mark the 
         'transport_id' => $transporter->id,
         'truck_number' => 'GJ-23-AB-4410',
         'driver_contact' => '9876543210',
+        'note' => 'Unload at the side gate',
+        'reference' => 'CH-1042',
         'bill_to_dealer_id' => $billDealer->id,
         'lines' => [
             ['order_item_id' => $ctx['orderItem']->id, 'quantity' => 80],
@@ -998,8 +1000,26 @@ it('puts several soda orders on one trip with one freight rate and can mark the 
         ->and((float) $trip->less_freight_per_qty)->toBe(2.0)
         ->and($trip->bill_to_name)->toBe('Homabhai')
         ->and($trip->billToText())->toBe('Homabhai, Dhrrol, Shop 2')
+        ->and($trip->note)->toBe('Unload at the side gate')
+        ->and($trip->reference)->toBe('CH-1042')
         ->and($lines)->toHaveCount(2)
-        ->and($lines->every(fn ($line) => $line->less_freight_per_qty === null && (float) $line->accrued_late_fee === 0.0))->toBeTrue();
+        ->and($lines->every(fn ($line) => $line->note === 'Unload at the side gate' && $line->less_freight_per_qty === null && (float) $line->accrued_late_fee === 0.0))->toBeTrue();
+
+    $this->putJson(route('weekly-report.trips.save', [$report, $trip]), [
+        'lines' => $lines->map(fn ($line) => [
+            'id' => $line->id,
+            'quantity' => $line->quantity,
+            'note' => 'Gate 2',
+        ])->all(),
+        'less_freight_per_qty' => 2,
+        'note' => 'Gate 2',
+        'reference' => 'CH-2000',
+    ])->assertOk();
+
+    $trip->refresh();
+    expect($trip->note)->toBe('Gate 2')
+        ->and($trip->reference)->toBe('CH-2000')
+        ->and(WeeklyReportItem::query()->where('dispatch_trip_id', $trip->id)->pluck('note')->unique()->all())->toBe(['Gate 2']);
 
     $this->postJson(route('weekly-report.trips.confirm', [$report, $trip]), [
         'mark_paid' => 0,
@@ -1018,7 +1038,7 @@ it('puts several soda orders on one trip with one freight rate and can mark the 
         ->and($summary['less_freight'])->toBe(220.0)
         ->and($summary['total_receivable'])->toBe(820.0)
         ->and($due['pending_days_items'])->toHaveCount(1)
-        ->and($due['pending_days_items'][0]['order_code'])->toBe($trip->label())
+        ->and($due['pending_days_items'][0]['order_code'])->toBe($trip->displayLabel())
         ->and($due['total_balance_due'])->toBe(820.0);
 
     $this->post(route('weekly-report.trips.mark-paid', [$report, $trip]))
@@ -1045,6 +1065,7 @@ it('dispatches several soda orders immediately and marks the whole trip paid', f
         'transport_id' => $transporter->id,
         'truck_number' => 'GJ-1',
         'driver_contact' => '9876543210',
+        'reference' => 'CH-9',
         'mark_paid' => 1,
         'lines' => [
             ['order_item_id' => $ctx['orderItem']->id, 'quantity' => 20],
@@ -1056,6 +1077,7 @@ it('dispatches several soda orders immediately and marks the whole trip paid', f
     expect($dispatch->dispatch_trip_id)->not->toBeNull()
         ->and((int) $trip->status)->toBe(DispatchManagement::STATUS_PAID)
         ->and((float) $trip->less_freight_per_qty)->toBe(1.0)
+        ->and($trip->reference)->toBe('CH-9')
         ->and($dispatch->less_freight_per_qty)->toBeNull()
         ->and((float) $dispatch->accrued_late_fee)->toBe(0.0)
         ->and((int) $ctx['orderItem']->fresh()->pendingQty())->toBe(30);

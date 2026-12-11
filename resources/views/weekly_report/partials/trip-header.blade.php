@@ -51,6 +51,12 @@
                 <i class="ti ti-chevron-down"></i>
             </button>
             <strong>{{ $trip ? $trip->label() : 'Trip' }}</strong>
+            @if ($canEditTrip)
+                <input type="text" class="form-control form-control-sm trip-reference" maxlength="100"
+                    placeholder="Reference" value="{{ $trip->reference }}">
+            @elseif ($trip?->reference)
+                <div class="small text-muted">{{ $trip->reference }}</div>
+            @endif
         </div>
     </td>
     <td data-label="Type" data-sort="Soda">
@@ -128,7 +134,13 @@
             <div class="wr-readonly-value">{{ $trip?->driver_contact ?: ($lead?->driver_contact ?: '—') }}</div>
         @endif
     </td>
-    <td data-sort="">—</td>
+    <td data-label="Note" data-sort="{{ $trip?->note ?? '' }}">
+        @if ($canEditTrip)
+            <textarea class="form-control form-control-sm trip-note" rows="2">{{ $trip?->note }}</textarea>
+        @else
+            <div class="wr-readonly-value wr-readonly-value--note">{{ $trip?->note ?: '—' }}</div>
+        @endif
+    </td>
     <td data-sort="{{ $tripStatusLabel }}">
         @if ($trip)
             {!! $trip->statusBadge() !!}

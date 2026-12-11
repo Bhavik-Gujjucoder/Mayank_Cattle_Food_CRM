@@ -97,7 +97,7 @@
                                         <div class="mb-1">
                                             <a href="{{ route('dispatch.index', ['trip_id' => $trip->id]) }}"
                                                 class="badge bg-light text-dark text-decoration-none"
-                                                title="Open this trip in Dispatch Management">{{ $trip->label() }}</a>
+                                                title="Open this trip in Dispatch Management">{{ $trip->displayLabel() }}</a>
                                             <span class="small text-muted">{{ ProductUnit::formatWithUnit((int) $group->sum('no_of_bags'), $item->product?->unit) }}</span>
                                         </div>
                                     @empty
@@ -137,7 +137,7 @@
                                     <td>
                                         <a href="{{ route('dispatch.index', ['trip_id' => $trip->id]) }}"
                                             class="badge bg-light text-dark text-decoration-none"
-                                            title="Open this trip in Dispatch Management">{{ $trip->label() }}</a>
+                                            title="Open this trip in Dispatch Management">{{ $trip->displayLabel() }}</a>
                                     </td>
                                     <td>{{ $trip->dispatch_date?->format('d M Y') ?? $lead->dispatch_date?->format('d M Y') ?? '—' }}</td>
                                     <td>{{ $trip->truck_number ?: ($lead->truck_number ?: '—') }}</td>

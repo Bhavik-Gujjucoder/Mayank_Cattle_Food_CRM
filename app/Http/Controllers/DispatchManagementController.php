@@ -173,7 +173,7 @@ class DispatchManagementController extends Controller
                     if ($summary = $summaryFor($row)) {
                         $count = $row->trip->dispatches->count();
 
-                        return '<span class="fw-semibold">' . e($row->trip->label()) . '</span>'
+                        return '<span class="fw-semibold">' . e($row->trip->displayLabel()) . '</span>'
                             . '<div class="small text-muted">' . $count . ' order' . ($count === 1 ? '' : 's') . '</div>';
                     }
                     $url = route('dispatch.orderHistory', $row->order_id);
@@ -191,7 +191,7 @@ class DispatchManagementController extends Controller
                         : '';
 
                     $trip = ($row->dispatch_trip_id && ! $row->order?->isRetail())
-                        ? ' <span class="badge bg-light text-dark">'.e($row->trip?->label() ?? ('DD-'.$row->dispatch_trip_id)).'</span>'
+                        ? ' <span class="badge bg-light text-dark">'.e($row->trip?->displayLabel() ?? ('DD-'.$row->dispatch_trip_id)).'</span>'
                         : '';
 
                     return '<a href="' . $url . '" class="fw-semibold text-primary">' . e($id) . '</a>' . $chip . $trip;
@@ -335,7 +335,7 @@ class DispatchManagementController extends Controller
                     if ($canEdit && $row->dispatch_trip_id && $row->trip && ! $row->order?->isRetail()) {
                         $btn .= '<a href="javascript:void(0)" class="dropdown-item dispatch-trip-payment-btn"
                                      data-trip-id="' . (int) $row->dispatch_trip_id . '"
-                                     data-trip-label="' . e($row->trip->label()) . '">
+                                     data-trip-label="' . e($row->trip->displayLabel()) . '">
                                      <i class="ti ti-cash text-success me-1"></i> Payment status
                                  </a>';
                     }
@@ -347,7 +347,7 @@ class DispatchManagementController extends Controller
                                      data-product-name="' . e($productName) . '"
                                      data-qty-label="' . e($qtyLabel) . '"
                                      data-dispatch-date="' . e($dispatchDate) . '"
-                                     data-trip-label="' . e($row->trip?->label() ?? '') . '">
+                                     data-trip-label="' . e($row->trip?->displayLabel() ?? '') . '">
                                      <i class="ti ti-trash text-danger me-1"></i> ' . $deleteLabel . '
                                  </a>';
                         $btn .= '<form action="' . route('dispatch.destroy', $row->id) . '" method="POST"
@@ -449,7 +449,8 @@ class DispatchManagementController extends Controller
             $parts[] = 'Order '.(OrderManagement::query()->whereKey($request->order_id)->value('unique_order_id') ?? $request->order_id);
         }
         if ($request->filled('trip_id') && $request->trip_id !== 'all') {
-            $parts[] = 'Trip DD-'.$request->trip_id;
+            $filterTrip = \App\Models\DispatchTrip::query()->find($request->trip_id);
+            $parts[] = 'Trip '.($filterTrip?->displayLabel() ?? ('DD-'.$request->trip_id));
         }
         if ($request->filled('product_id') && $request->product_id !== 'all') {
             $parts[] = 'Product '.(Product::query()->whereKey($request->product_id)->value('name') ?? $request->product_id);
@@ -738,6 +739,7 @@ class DispatchManagementController extends Controller
             'transport_id' => 'required|exists:users,id',
             'truck_number' => 'required|string|max:100',
             'driver_contact' => 'required|string|max:20',
+            'reference' => 'nullable|string|max:100',
             'note' => 'nullable|string|max:2000',
             'bill_to_dealer_id' => 'nullable|integer|exists:dealer_management,id',
             'credit_uses' => 'nullable|array',
@@ -777,7 +779,7 @@ class DispatchManagementController extends Controller
             throw $e;
         }
 
-        $message = 'Trip '.$trip->label().' dispatched.';
+        $message = 'Trip '.$trip->displayLabel().' dispatched.';
 
         if ($request->expectsJson()) {
             return response()->json([
@@ -805,7 +807,7 @@ class DispatchManagementController extends Controller
             return back()->with('error', collect($e->errors())->flatten()->first());
         }
 
-        $message = 'Every order on trip '.$dispatchTrip->label().' is marked paid.';
+        $message = 'Every order on trip '.$dispatchTrip->displayLabel().' is marked paid.';
 
         if (request()->expectsJson()) {
             return response()->json(['success' => true, 'message' => $message]);
@@ -864,14 +866,14 @@ class DispatchManagementController extends Controller
             ],
             'order' => [
                 'id' => (int) ($order?->id ?? 0),
-                'unique_order_id' => $dispatchTrip->label(),
+                'unique_order_id' => $dispatchTrip->displayLabel(),
                 'brand_name' => $order?->brand?->name ?? '—',
                 'dealer_name' => $order?->dealer?->user?->name ?? $dispatchTrip->dealer?->user?->name ?? $dispatchTrip->dealer?->firm_shop_name ?? '—',
                 'bill_to' => $dispatchTrip->billToText() !== '' ? $dispatchTrip->billToText() : null,
                 'payment_type' => $receivableService->paymentTypeFor($order),
             ],
             'product' => [
-                'name' => 'Trip '.$dispatchTrip->label(),
+                'name' => 'Trip '.$dispatchTrip->displayLabel(),
                 'unit' => '',
             ],
         ]);
@@ -936,7 +938,7 @@ class DispatchManagementController extends Controller
 
             return redirect()
                 ->route('dispatch.orderHistory', $orderId)
-                ->with('success', 'Trip '.$trip->label().' was removed from Dispatch Management and opened again on Daily Dispatch.');
+                ->with('success', 'Trip '.$trip->displayLabel().' was removed from Dispatch Management and opened again on Daily Dispatch.');
         }
 
         $targets = ($trip && ! $removeLineOnly)
@@ -964,12 +966,12 @@ class DispatchManagementController extends Controller
 
         $message = $removeLineOnly && $trip
             ? ($tripDeleted
-                ? 'Dispatch removed. Trip '.$trip->label().' was deleted because it had no orders left.'
-                : 'Dispatch removed from trip '.$trip->label().'. Daily Dispatch orders on this trip keep the same trip.')
+                ? 'Dispatch removed. Trip '.$trip->displayLabel().' was deleted because it had no orders left.'
+                : 'Dispatch removed from trip '.$trip->displayLabel().'. Daily Dispatch orders on this trip keep the same trip.')
             : ($trip
                 ? ($restoredDailyDispatch
-                    ? 'Trip '.$trip->label().' deleted. Its orders were added back to Daily Dispatch as pending.'
-                    : 'Trip '.$trip->label().' deleted.')
+                    ? 'Trip '.$trip->displayLabel().' deleted. Its orders were added back to Daily Dispatch as pending.'
+                    : 'Trip '.$trip->displayLabel().' deleted.')
                 : ($restoredDailyDispatch
                     ? 'Dispatch entry deleted. The same row was added back to Daily Dispatch as pending.'
                     : 'Dispatch entry deleted successfully.'));

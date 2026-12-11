@@ -405,6 +405,7 @@ class WeeklyReportController extends Controller
             'transport_id' => 'nullable|exists:users,id',
             'truck_number' => 'nullable|string|max:100',
             'driver_contact' => 'nullable|string|max:20',
+            'reference' => 'nullable|string|max:100',
             'note' => 'nullable|string|max:2000',
             'bill_to_dealer_id' => 'nullable|integer|exists:dealer_management,id',
             'credit_uses' => 'nullable|array',
@@ -437,7 +438,7 @@ class WeeklyReportController extends Controller
             throw $e;
         }
 
-        $message = 'Trip '.$trip->label().' added.';
+        $message = 'Trip '.$trip->displayLabel().' added.';
 
         if ($request->expectsJson()) {
             return response()->json([
@@ -485,7 +486,7 @@ class WeeklyReportController extends Controller
                 ->with('error', collect($e->errors())->flatten()->first());
         }
 
-        $message = 'Trip '.$dispatchTrip->label().' confirmed.';
+        $message = 'Trip '.$dispatchTrip->displayLabel().' confirmed.';
 
         if ($request->expectsJson()) {
             return response()->json(['success' => true, 'message' => $message]);
@@ -521,7 +522,7 @@ class WeeklyReportController extends Controller
             throw $e;
         }
 
-        $message = 'Orders added to trip '.$dispatchTrip->label().'.';
+        $message = 'Orders added to trip '.$dispatchTrip->displayLabel().'.';
 
         if ($request->expectsJson()) {
             return response()->json(['success' => true, 'message' => $message]);
@@ -551,6 +552,8 @@ class WeeklyReportController extends Controller
             'transport_id' => 'nullable|exists:users,id',
             'truck_number' => 'nullable|string|max:100',
             'driver_contact' => 'nullable|string|max:20',
+            'note' => 'nullable|string|max:2000',
+            'reference' => 'nullable|string|max:100',
             'bill_to_dealer_id' => 'nullable|integer|exists:dealer_management,id',
         ]);
 
@@ -650,7 +653,7 @@ class WeeklyReportController extends Controller
 
         return redirect()
             ->route('weekly-report.index', ['date' => $weeklyReport->report_date->toDateString()])
-            ->with('success', 'Every order on trip '.$dispatchTrip->label().' is marked paid.');
+            ->with('success', 'Every order on trip '.$dispatchTrip->displayLabel().' is marked paid.');
     }
 
     public function storeRetailItem(Request $request, WeeklyReport $weeklyReport)

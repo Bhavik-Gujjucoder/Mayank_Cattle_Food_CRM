@@ -6,7 +6,7 @@
     <div class="dispatch-detail-head">
         <span>
             <i class="ti ti-packages me-1"></i>Trip orders
-            <span class="dispatch-detail-tag">{{ $trip->label() }}</span>
+            <span class="dispatch-detail-tag">{{ $trip->displayLabel() }}</span>
         </span>
         <span class="text-muted">
             {{ $lines->count() }} order{{ $lines->count() === 1 ? '' : 's' }}
@@ -56,7 +56,7 @@
                                             data-bs-toggle="modal" data-bs-target="#returnBagsModal"
                                             data-action="{{ route('dispatch.returns.store', $line->id) }}"
                                             data-max="{{ $returnable }}"
-                                            data-label="{{ $line->orderItem?->product?->name }} · {{ $trip->label() }}">
+                                            data-label="{{ $line->orderItem?->product?->name }} · {{ $trip->displayLabel() }}">
                                             <i class="ti ti-arrow-back-up"></i>
                                         </button>
                                     @endif

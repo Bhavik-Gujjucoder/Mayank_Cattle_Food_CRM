@@ -213,7 +213,7 @@
                                         $tripNotes = $notesByTrip->get($trip->id, collect());
                                     @endphp
                                     <tr class="wr-print-trip">
-                                        <td>{{ $trip->label() }}<span class="wr-print-muted">{{ $rows->count() }} order{{ $rows->count() === 1 ? '' : 's' }}</span></td>
+                                        <td>{{ $trip->displayLabel() }}<span class="wr-print-muted">{{ $rows->count() }} order{{ $rows->count() === 1 ? '' : 's' }}</span></td>
                                         <td>Soda trip</td>
                                         <td>—</td>
                                         <td>{{ $lead->order?->partyLabel() ?? '—' }}</td>

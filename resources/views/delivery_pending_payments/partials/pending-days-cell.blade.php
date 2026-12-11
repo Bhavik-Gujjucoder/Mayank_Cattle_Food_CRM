@@ -20,7 +20,9 @@
                 data-bs-title="{{ !empty($item['order_code']) ? $item['order_code'] . ' · ' : '' }}{{ !empty($item['bill_to']) ? 'Bill to '.$item['bill_to'].' · ' : '' }}Dispatch date: {{ $item['dispatch_date'] }}"
                 tabindex="0">
                 <span class="dpp-day-pill-num">{{ $item['days'] }}</span>
-                <span class="dpp-day-pill-due">Balance due {{ \App\Services\PaymentReceivableService::formatMoney((float) ($item['balance_due'] ?? 0)) }}</span>
+                @if (!empty($item['partial_paid']))
+                    <span class="dpp-day-pill-due">{{ \App\Services\PaymentReceivableService::formatMoney((float) ($item['balance_due'] ?? 0)) }}</span>
+                @endif
             </span>
         @endforeach
     </span>

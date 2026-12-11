@@ -114,7 +114,11 @@
                 <label class="col-form-label">Contact</label>
                 <input type="text" name="driver_contact" class="form-control form-control-sm wr-add-contact">
             </div>
-            <div class="col-12 col-xl-9">
+            <div class="col-12 col-sm-6 col-xl-3">
+                <label class="col-form-label">Reference</label>
+                <input type="text" name="reference" class="form-control form-control-sm" maxlength="100" placeholder="Optional">
+            </div>
+            <div class="col-12 col-xl-6">
                 <label class="col-form-label">Note</label>
                 <textarea name="note" class="form-control form-control-sm wr-add-note" rows="1"
                     placeholder="Optional note"></textarea>

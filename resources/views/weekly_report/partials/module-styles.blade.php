@@ -415,7 +415,13 @@
         box-shadow: 0 0 0 0.15rem rgba(62, 110, 175, 0.15);
     }
 
-    .weekly-report-module .weekly-report-items-table textarea.item-note {
+    .weekly-report-module .weekly-report-items-table .trip-reference {
+        width: 140px;
+        max-width: 100%;
+    }
+
+    .weekly-report-module .weekly-report-items-table textarea.item-note,
+    .weekly-report-module .weekly-report-items-table textarea.trip-note {
         width: 100%;
         min-width: 100%;
         min-height: 52px;

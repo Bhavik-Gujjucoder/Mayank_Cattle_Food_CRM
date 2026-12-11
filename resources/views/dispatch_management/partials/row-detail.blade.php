@@ -21,7 +21,7 @@
         $isTrip ? $trip->lateFeeDispatch : $dispatch->lateFeeDispatch
     );
     $freightRate = $isTrip ? $trip->less_freight_per_qty : $dispatch->less_freight_per_qty;
-    $title = $isTrip ? $trip->label() : ($dispatch->order?->unique_order_id ?? 'Dispatch');
+    $title = $isTrip ? $trip->displayLabel() : ($dispatch->order?->unique_order_id ?? 'Dispatch');
     $badge = $isTrip ? $trip->statusBadge(true) : $dispatch->statusBadge();
 @endphp
 
@@ -45,6 +45,7 @@
             'Transport' => e($transport),
             'Truck number' => e($truck),
             'Driver contact' => e($contact),
+            'Reference' => e($isTrip && trim((string) $trip->reference) !== '' ? $trip->reference : '—'),
             'Quantity' => e($qtyLabel),
         ] as $label => $value)
             <div class="col-6 col-md-4">

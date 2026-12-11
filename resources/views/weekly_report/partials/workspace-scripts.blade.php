@@ -391,7 +391,7 @@
         if (cell.getAttribute('data-sort-kind') === 'number' && cell.hasAttribute('data-sort')) {
             return parseFloat(cell.getAttribute('data-sort')) || 0;
         }
-        var field = cell.querySelector('select, textarea, input:not([type="hidden"])');
+        var field = cell.querySelector('select, textarea, input:not([type="hidden"]):not(.trip-reference)');
         if (field) {
             if (field.tagName === 'SELECT') {
                 var option = field.options[field.selectedIndex];
@@ -1219,6 +1219,9 @@
         var tripTransport = $header.find('.wr-transport-select').val() || null;
         var tripTruck = $header.find('.wr-truck-select').val() || null;
         var tripContact = $header.find('.trip-driver-contact').val();
+        var $tripNote = $header.find('.trip-note');
+        var tripNote = $tripNote.length ? ($tripNote.val() || null) : null;
+        var $tripReference = $header.find('.trip-reference');
         $header.closest('tbody').find('tr[data-trip-id="' + $btn.data('trip-id') + '"][data-locked="0"]').each(function () {
             var $row = $(this);
             lines.push({
@@ -1227,7 +1230,7 @@
                 transport_id: tripTransport,
                 truck_number: tripTruck,
                 driver_contact: tripContact !== undefined ? (tripContact || null) : ($row.find('.item-contact').val() || null),
-                note: $row.find('.item-note').val() || null,
+                note: $tripNote.length ? tripNote : ($row.find('.item-note').val() || null),
                 sort_order: $row.find('.item-sort-order').val()
             });
         });
@@ -1244,6 +1247,8 @@
                 transport_id: tripTransport,
                 truck_number: tripTruck,
                 driver_contact: tripContact !== undefined ? (tripContact || null) : null,
+                note: $tripNote.length ? (tripNote || '') : undefined,
+                reference: $tripReference.length ? ($tripReference.val() || '') : undefined,
                 bill_to_dealer_id: $header.find('.bill-to-panel').is(':visible') ? ($header.find('.trip-bill-to-dealer').val() || '') : ''
             },
             headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },

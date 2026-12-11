@@ -71,6 +71,14 @@ class DispatchTrip extends Model
         return 'DD-'.$this->id;
     }
 
+    /** Trip number, with the office reference when one was entered. */
+    public function displayLabel(): string
+    {
+        $reference = trim((string) $this->reference);
+
+        return $reference === '' ? $this->label() : $this->label().' · '.$reference;
+    }
+
     /** Name, city, and address typed for this trip's bill. Empty when the dealer is billed. */
     public function billToText(): string
     {

@@ -177,7 +177,7 @@ class DealerCreditService
                         'amount' => $release,
                         'from_order_id' => $orderId,
                         'to_trip_id' => $trip->id,
-                        'note' => 'Released '.$this->money($release).' because '.$trip->label().' finishes the order and its goods are smaller than the reserved credit.',
+                        'note' => 'Released '.$this->money($release).' because '.$trip->displayLabel().' finishes the order and its goods are smaller than the reserved credit.',
                         'created_by' => auth()->id(),
                     ]);
                 }
@@ -204,7 +204,7 @@ class DealerCreditService
                     'from_order_id' => $orderId,
                     'to_order_id' => $orderId,
                     'to_trip_id' => $trip->id,
-                    'note' => 'Used '.$this->money($use).' of credit reserved on '.$orderNo.' on '.$trip->label().($last ? ' This trip finishes the order, so the pending credit is used.' : ''),
+                    'note' => 'Used '.$this->money($use).' of credit reserved on '.$orderNo.' on '.$trip->displayLabel().($last ? ' This trip finishes the order, so the pending credit is used.' : ''),
                     'created_by' => auth()->id(),
                 ]);
             }
@@ -236,7 +236,7 @@ class DealerCreditService
         $cut = round(min($amount, $unpaid), 2);
         $earn = round($amount - $cut, 2);
         $apply = $earn > 0 && $cut > 0 ? CreditNote::SPLIT : ($earn > 0 ? CreditNote::TO_WALLET : CreditNote::CUT_DUE);
-        $bill = $dispatch->trip?->label() ?: ($dispatch->order?->unique_order_id ?: 'this dispatch');
+        $bill = $dispatch->trip?->displayLabel() ?: ($dispatch->order?->unique_order_id ?: 'this dispatch');
 
         return DB::transaction(function () use ($dispatch, $bags, $price, $amount, $cut, $earn, $apply, $note, $bill, $unpaid) {
             $creditNote = CreditNote::create([

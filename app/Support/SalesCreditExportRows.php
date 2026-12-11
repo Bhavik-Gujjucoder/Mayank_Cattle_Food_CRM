@@ -76,7 +76,7 @@ class SalesCreditExportRows
             $toPay = $balances[$balanceKey];
             $rows[] = [
                 $note->order?->unique_order_id ?? '—',
-                $note->trip?->label() ?? ($note->dispatch_trip_id ? 'DD-'.$note->dispatch_trip_id : '—'),
+                $note->trip?->displayLabel() ?? ($note->dispatch_trip_id ? 'DD-'.$note->dispatch_trip_id : '—'),
                 $note->product?->name ?? '—',
                 (int) $note->bags,
                 self::money((float) $note->amount),

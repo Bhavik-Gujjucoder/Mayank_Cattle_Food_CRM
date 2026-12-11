@@ -199,7 +199,7 @@ class DispatchManagementExport implements FromArray, WithStyles, WithEvents
         $behalf = PaymentReceivableService::lateFeeBehalfLabel($trip->lateFeeDispatch);
 
         return [
-            $trip->label(),
+            $trip->displayLabel(),
             'Soda trip',
             $trip->dispatches->count().' order'.($trip->dispatches->count() === 1 ? '' : 's'),
             $products !== '' ? $products : '—',
@@ -228,7 +228,7 @@ class DispatchManagementExport implements FromArray, WithStyles, WithEvents
         $price = (float) ($line->orderItem?->unit_price ?? 0);
 
         return [
-            '↳ '.$trip->label(),
+            '↳ '.$trip->displayLabel(),
             'On this trip',
             $line->order?->unique_order_id ?? '—',
             $line->orderItem?->product?->name ?? '—',

@@ -168,7 +168,7 @@ class OrderManagementController extends Controller
                         return '—';
                     }
                     foreach ($row->creditNotes as $note) {
-                        $trip = $note->trip?->label();
+                        $trip = $note->trip?->displayLabel();
                         $tripLink = $note->dispatch_trip_id
                             ? '<a href="'.route('dispatch.index', ['trip_id' => $note->dispatch_trip_id]).'">'.e($trip ?: 'DD-'.$note->dispatch_trip_id).'</a>'
                             : '';

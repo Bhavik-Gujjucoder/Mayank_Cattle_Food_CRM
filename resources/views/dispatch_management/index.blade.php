@@ -193,7 +193,7 @@
                     <select class="form-select select search-dropdown" id="tripFilter" name="trip_id">
                         <option value="all">All trips</option>
                         @foreach ($trips as $trip)
-                            <option value="{{ $trip->id }}">{{ $trip->label() }}</option>
+                            <option value="{{ $trip->id }}">{{ $trip->displayLabel() }}</option>
                         @endforeach
                     </select>
                 </div>

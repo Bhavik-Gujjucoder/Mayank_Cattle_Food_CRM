@@ -179,7 +179,7 @@ class PaymentReceivableService
                 return [
                     'id' => (int) $dispatch->id,
                     'label' => trim(implode(' · ', array_filter([
-                        $trip->label(),
+                        $trip->displayLabel(),
                         $date,
                         $orders !== '' ? $orders : null,
                         'Paid',

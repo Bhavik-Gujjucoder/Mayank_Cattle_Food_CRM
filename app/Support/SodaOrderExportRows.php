@@ -266,7 +266,7 @@ class SodaOrderExportRows
             ];
 
             if ($withTrip) {
-                array_unshift($row, $dispatch->trip?->label() ?? '—');
+                array_unshift($row, $dispatch->trip?->displayLabel() ?? '—');
             }
 
             return $row;
@@ -280,7 +280,7 @@ class SodaOrderExportRows
         }
 
         $labels = $order->dispatches
-            ->map(fn (DispatchManagement $dispatch) => $dispatch->trip?->label())
+            ->map(fn (DispatchManagement $dispatch) => $dispatch->trip?->displayLabel())
             ->filter()
             ->unique()
             ->values();

@@ -48,7 +48,9 @@
                         tabindex="0">
                         <span class="dpp-day-chip-num">{{ $item['days'] }}</span>
                         <span class="dpp-day-chip-date">{{ $item['dispatch_date'] }}</span>
-                        <span class="dpp-day-chip-due">Balance due {{ PaymentReceivableService::formatMoney((float) ($item['balance_due'] ?? 0)) }}</span>
+                        @if (!empty($item['partial_paid']))
+                            <span class="dpp-day-chip-due">{{ PaymentReceivableService::formatMoney((float) ($item['balance_due'] ?? 0)) }}</span>
+                        @endif
                         @if (!empty($item['order_code']))
                             <span class="dpp-day-chip-order">{{ $item['order_code'] }}</span>
                         @endif

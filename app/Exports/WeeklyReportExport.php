@@ -252,7 +252,7 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents
         $billTo = $trip?->billToText() ?? '';
 
         return [
-            $trip?->label() ?? 'Trip',
+            $trip?->displayLabel() ?? 'Trip',
             $rows->count().' order'.($rows->count() === 1 ? '' : 's'),
             'Soda trip',
             '—',

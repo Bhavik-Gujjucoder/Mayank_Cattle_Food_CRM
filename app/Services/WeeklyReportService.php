@@ -1161,7 +1161,7 @@ class WeeklyReportService
                     'transport_id'         => $data['transport_id'] ?? null,
                     'truck_number'         => $data['truck_number'] ?? null,
                     'driver_contact'       => $data['driver_contact'] ?? null,
-                    'note'                 => $data['note'] ?? null,
+                    'note'                 => self::blankToNull($data['note'] ?? null),
                     'status'               => WeeklyReportItem::STATUS_PENDING,
                 ]);
             }
@@ -1568,6 +1568,12 @@ class WeeklyReportService
         if (array_key_exists('driver_contact', $data)) {
             $tripFields['driver_contact'] = $data['driver_contact'] ?: null;
         }
+        if (array_key_exists('note', $data)) {
+            $tripFields['note'] = self::blankToNull($data['note'] ?? null);
+        }
+        if (array_key_exists('reference', $data)) {
+            $tripFields['reference'] = self::blankToNull($data['reference'] ?? null);
+        }
         if (array_key_exists('bill_to_dealer_id', $data)) {
             $tripFields = array_merge($tripFields, self::billToSnapshot($data['bill_to_dealer_id'] ?? null));
         }
@@ -1576,6 +1582,9 @@ class WeeklyReportService
             $shared = array_intersect_key($tripFields, array_flip(['transport_id', 'truck_number', 'driver_contact']));
             WeeklyReportItem::query()->where('dispatch_trip_id', $trip->id)->update($shared);
             DispatchManagement::query()->where('dispatch_trip_id', $trip->id)->update($shared);
+        }
+        if (array_key_exists('note', $tripFields)) {
+            WeeklyReportItem::query()->where('dispatch_trip_id', $trip->id)->update(['note' => $tripFields['note']]);
         }
 
         WeeklyReportItem::query()->where('dispatch_trip_id', $trip->id)->update([
@@ -1723,7 +1732,8 @@ class WeeklyReportService
             'transport_id' => $data['transport_id'] ?? null,
             'truck_number' => $data['truck_number'] ?? null,
             'driver_contact' => $data['driver_contact'] ?? null,
-            'note' => $data['note'] ?? null,
+            'reference' => self::blankToNull($data['reference'] ?? null),
+            'note' => self::blankToNull($data['note'] ?? null),
             ...self::billToSnapshot($data['bill_to_dealer_id'] ?? null),
             'less_freight_per_qty' => $prepared['freight'],
             'accrued_late_fee' => $prepared['late_fee'],

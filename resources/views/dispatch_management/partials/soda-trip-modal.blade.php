@@ -65,6 +65,10 @@
                             <span class="text-danger small d-block driver_contact_error"></span>
                         </div>
                         <div class="col-12 col-md-4">
+                            <label class="col-form-label">Reference</label>
+                            <input type="text" name="reference" class="form-control" maxlength="100" placeholder="Optional">
+                        </div>
+                        <div class="col-12 col-md-4">
                             <label class="col-form-label">Less freight / qty</label>
                             <input type="number" name="less_freight_per_qty" class="form-control" min="0" step="0.01" placeholder="Optional">
                             <span class="text-danger small d-block less_freight_per_qty_error"></span>

@@ -333,7 +333,7 @@ class DeliveryPendingPaymentsReportService
             'dispatch_id' => null,
             'trip_id' => (int) $trip->id,
             'order_id' => (int) $order->id,
-            'order_code' => $trip->label(),
+            'order_code' => $trip->displayLabel(),
             'bill_to' => $trip->billToText(),
             'days' => $summary['days_since_dispatch'],
             'dispatch_date' => $trip->dispatch_date->format('d M Y'),
@@ -343,6 +343,8 @@ class DeliveryPendingPaymentsReportService
             'late_fee_source' => $trip->late_fee_source,
             'total_receivable' => $summary['total_receivable'],
             'balance_due' => $summary['balance_due'],
+            'partial_paid' => (int) $trip->status === DispatchManagement::STATUS_PARTIAL
+                && (float) ($trip->partial_paid_amount ?? 0) > 0,
             'payment_type' => $this->receivableService->paymentTypeFor($order),
         ];
     }
@@ -440,6 +442,8 @@ class DeliveryPendingPaymentsReportService
                     'late_fee_source'  => $dispatch->late_fee_source,
                     'total_receivable' => $summary['total_receivable'],
                     'balance_due'      => $summary['balance_due'],
+                    'partial_paid'     => (int) $dispatch->status === DispatchManagement::STATUS_PARTIAL
+                        && (float) ($dispatch->partial_paid_amount ?? 0) > 0,
                     'payment_type'     => $paymentType,
                 ];
             })
