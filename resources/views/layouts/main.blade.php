@@ -239,25 +239,34 @@
         .sales-credit-inline-label { color: #1d4ed8; }
         .form-control.trip-reference,
         textarea.form-control.wr-add-reference {
-            color: #262A2A;
+            color: #DC2626;
+            font-size: 18px;
+            font-weight: 700;
             background: #fff;
             border: 1px solid #DC2626;
         }
         .form-control.trip-reference:focus,
         textarea.form-control.wr-add-reference:focus {
-            color: #262A2A;
+            color: #DC2626;
             border-color: #DC2626;
             box-shadow: 0 0 0 0.15rem rgba(220, 38, 38, 0.15);
         }
-        .trip-reference-text {
-            color: #262A2A;
+        .form-control.trip-reference::placeholder,
+        textarea.form-control.wr-add-reference::placeholder {
+            color: #F87171;
+            font-size: 16px;
             font-weight: 600;
+        }
+        .trip-reference-text {
+            color: #DC2626;
+            font-size: 18px;
+            font-weight: 700;
             display: inline-block;
             padding: 2px 8px;
             border: 1px solid #DC2626;
             border-radius: 4px;
             background: #fff;
-            line-height: 1.4;
+            line-height: 1.3;
         }
     </style>
 

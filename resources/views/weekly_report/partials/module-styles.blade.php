@@ -419,20 +419,24 @@
         width: 100%;
         min-width: 0;
         margin-top: 6px;
-        color: #262A2A;
+        color: #DC2626;
+        font-size: 18px;
+        font-weight: 700;
         background: #fff;
         border: 1px solid #DC2626;
     }
 
     .weekly-report-module .weekly-report-items-table textarea.form-control.trip-reference:focus {
-        color: #262A2A;
+        color: #DC2626;
         border-color: #DC2626;
         box-shadow: 0 0 0 0.15rem rgba(220, 38, 38, 0.15);
     }
 
     .weekly-report-module .wr-add-panel textarea.form-control.wr-add-reference,
     .weekly-report-module .wr-add-panel textarea.form-control.wr-add-reference:focus {
-        color: #262A2A;
+        color: #DC2626;
+        font-size: 18px;
+        font-weight: 700;
         background: #fff;
         border: 1px solid #DC2626;
     }
