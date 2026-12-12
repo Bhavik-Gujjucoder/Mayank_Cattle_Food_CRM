@@ -35,13 +35,13 @@
                             <td>
                                 {{ $entry->fromOrder?->unique_order_id ?? '—' }}
                                 @if ($entry->fromTrip)
-                                    <div class="small text-muted">{{ $entry->fromTrip->displayLabel() }}</div>
+                                    <div class="small text-muted">{!! $entry->fromTrip->displayLabelHtml() !!}</div>
                                 @endif
                             </td>
                             <td>
                                 {{ $entry->toOrder?->unique_order_id ?? '—' }}
                                 @if ($entry->toTrip)
-                                    <div class="small text-muted">{{ $entry->toTrip->displayLabel() }}</div>
+                                    <div class="small text-muted">{!! $entry->toTrip->displayLabelHtml() !!}</div>
                                 @endif
                             </td>
                             <td>{{ $entry->note }}</td>

@@ -3,6 +3,7 @@
 namespace App\Exports;
 
 use App\Services\DeliveryPendingPaymentsReportService;
+use App\Support\TripReferenceColor;
 use App\Services\PaymentReceivableService;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromArray;
@@ -261,6 +262,8 @@ class DeliveryPendingPaymentsExport implements FromArray, WithStyles, WithEvents
                     $height = $map['type'] === 'spacer-lg' ? 16 : 10;
                     $sheet->getRowDimension($map['row'])->setRowHeight($height);
                 }
+
+                TripReferenceColor::paintSheet($sheet);
             },
         ];
     }

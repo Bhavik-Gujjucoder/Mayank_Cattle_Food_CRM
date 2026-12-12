@@ -79,6 +79,33 @@ class DispatchTrip extends Model
         return $reference === '' ? $this->label() : $this->label().' · '.$reference;
     }
 
+    /** Same label, with the reference wrapped so it can be shown in red. */
+    public function displayLabelHtml(): string
+    {
+        return self::formatHtml($this->displayLabel());
+    }
+
+    public static function formatHtml(string $text): string
+    {
+        $html = '';
+        $offset = 0;
+        if (preg_match_all('/DD-\d+ · .+?(?=, DD-\d+|$)/u', $text, $matches, PREG_OFFSET_CAPTURE)) {
+            foreach ($matches[0] as [$chunk, $position]) {
+                if ($position > $offset) {
+                    $html .= e(substr($text, $offset, $position - $offset));
+                }
+                [$trip, $reference] = explode(' · ', $chunk, 2);
+                $html .= e($trip).' · <span class="trip-reference-text">'.e($reference).'</span>';
+                $offset = $position + strlen($chunk);
+            }
+        }
+        if ($offset < strlen($text)) {
+            $html .= e(substr($text, $offset));
+        }
+
+        return $html;
+    }
+
     /** Name, city, and address typed for this trip's bill. Empty when the dealer is billed. */
     public function billToText(): string
     {

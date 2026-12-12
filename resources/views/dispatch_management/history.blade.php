@@ -471,7 +471,7 @@
                                             @if ($showTrip)
                                                 <a href="{{ route('dispatch.index', ['trip_id' => $dispatch->trip->id]) }}"
                                                     class="badge bg-light text-dark text-decoration-none"
-                                                    title="Open this trip in Dispatch Management">{{ $dispatch->trip->displayLabel() }}</a>
+                                                    title="Open this trip in Dispatch Management">{!! $dispatch->trip->displayLabelHtml() !!}</a>
                                             @else
                                                 —
                                             @endif

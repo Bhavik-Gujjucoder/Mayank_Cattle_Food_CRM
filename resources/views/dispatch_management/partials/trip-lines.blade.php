@@ -6,7 +6,7 @@
     <div class="dispatch-detail-head">
         <span>
             <i class="ti ti-packages me-1"></i>Trip orders
-            <span class="dispatch-detail-tag">{{ $trip->displayLabel() }}</span>
+            <span class="dispatch-detail-tag">{!! $trip->displayLabelHtml() !!}</span>
         </span>
         <span class="text-muted">
             {{ $lines->count() }} order{{ $lines->count() === 1 ? '' : 's' }}

@@ -107,6 +107,7 @@
         .wr-print-summary-item span { font-weight: 600; }
         .wr-print-empty { padding: 0.6rem; border: 1px dashed #cbd5e1; color: #64748b; font-style: italic; background: #f8fafc; }
         .wr-print-footnote { margin-top: 1rem; padding-top: 0.5rem; border-top: 1px solid #E8E8E8; font-size: 10px; color: #64748b; }
+        .trip-reference-text { color: #262A2A; font-weight: 600; display: inline-block; padding: 0 4px; border: 1px solid #DC2626; border-radius: 3px; background: #fff; }
         @media print {
             body { padding: 0; }
             .wr-print-toolbar, .no-print { display: none !important; }
@@ -213,7 +214,7 @@
                                         $tripNotes = $notesByTrip->get($trip->id, collect());
                                     @endphp
                                     <tr class="wr-print-trip">
-                                        <td>{{ $trip->displayLabel() }}<span class="wr-print-muted">{{ $rows->count() }} order{{ $rows->count() === 1 ? '' : 's' }}</span></td>
+                                        <td>{!! $trip->displayLabelHtml() !!}<span class="wr-print-muted">{{ $rows->count() }} order{{ $rows->count() === 1 ? '' : 's' }}</span></td>
                                         <td>Soda trip</td>
                                         <td>—</td>
                                         <td>{{ $lead->order?->partyLabel() ?? '—' }}</td>

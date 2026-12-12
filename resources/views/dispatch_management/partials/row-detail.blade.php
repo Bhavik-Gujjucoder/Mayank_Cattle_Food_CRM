@@ -21,7 +21,7 @@
         $isTrip ? $trip->lateFeeDispatch : $dispatch->lateFeeDispatch
     );
     $freightRate = $isTrip ? $trip->less_freight_per_qty : $dispatch->less_freight_per_qty;
-    $title = $isTrip ? $trip->displayLabel() : ($dispatch->order?->unique_order_id ?? 'Dispatch');
+    $title = $isTrip ? $trip->displayLabelHtml() : e($dispatch->order?->unique_order_id ?? 'Dispatch');
     $badge = $isTrip ? $trip->statusBadge(true) : $dispatch->statusBadge();
 @endphp
 
@@ -29,7 +29,7 @@
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
         <div>
             <div class="text-muted small">{{ $isTrip ? 'Trip' : 'Dispatch' }}</div>
-            <h5 class="mb-1">{{ $title }}</h5>
+            <h5 class="mb-1">{!! $title !!}</h5>
             @if ($dispatch->order)
                 <div>{!! $dispatch->order->orderTypeBadge() !!}</div>
             @endif
@@ -45,7 +45,9 @@
             'Transport' => e($transport),
             'Truck number' => e($truck),
             'Driver contact' => e($contact),
-            'Reference' => e($isTrip && trim((string) $trip->reference) !== '' ? $trip->reference : '—'),
+            'Reference' => ($isTrip && trim((string) $trip->reference) !== '')
+                ? '<span class="trip-reference-text">'.e($trip->reference).'</span>'
+                : '—',
             'Quantity' => e($qtyLabel),
         ] as $label => $value)
             <div class="col-6 col-md-4">

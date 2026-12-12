@@ -52,7 +52,7 @@
                             <span class="dpp-day-chip-due">{{ PaymentReceivableService::formatMoney((float) ($item['balance_due'] ?? 0)) }}</span>
                         @endif
                         @if (!empty($item['order_code']))
-                            <span class="dpp-day-chip-order">{{ $item['order_code'] }}</span>
+                            <span class="dpp-day-chip-order">{!! \App\Models\DispatchTrip::formatHtml($item['order_code']) !!}</span>
                         @endif
                         @if (!empty($item['bill_to']))
                             <span class="dpp-day-chip-order bill-to-mark">Bill to {{ $item['bill_to'] }}</span>

@@ -4,6 +4,7 @@ namespace App\Exports;
 
 use App\Models\OrderManagement;
 use App\Support\SodaOrderExportRows;
+use App\Support\TripReferenceColor;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\WithColumnWidths;
@@ -151,6 +152,8 @@ class SodaOrderExport implements FromArray, WithColumnWidths, WithEvents, WithSt
                         $sheet->getRowDimension($row)->setRowHeight($kind === 'title' ? 28 : 22);
                     }
                 }
+
+                TripReferenceColor::paintSheet($sheet);
             },
         ];
     }

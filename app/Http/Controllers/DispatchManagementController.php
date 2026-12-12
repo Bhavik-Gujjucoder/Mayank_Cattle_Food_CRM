@@ -173,7 +173,7 @@ class DispatchManagementController extends Controller
                     if ($summary = $summaryFor($row)) {
                         $count = $row->trip->dispatches->count();
 
-                        return '<span class="fw-semibold">' . e($row->trip->displayLabel()) . '</span>'
+                        return '<span class="fw-semibold">' . $row->trip->displayLabelHtml() . '</span>'
                             . '<div class="small text-muted">' . $count . ' order' . ($count === 1 ? '' : 's') . '</div>';
                     }
                     $url = route('dispatch.orderHistory', $row->order_id);
@@ -191,7 +191,7 @@ class DispatchManagementController extends Controller
                         : '';
 
                     $trip = ($row->dispatch_trip_id && ! $row->order?->isRetail())
-                        ? ' <span class="badge bg-light text-dark">'.e($row->trip?->displayLabel() ?? ('DD-'.$row->dispatch_trip_id)).'</span>'
+                        ? ' <span class="badge bg-light text-dark">'.($row->trip ? $row->trip->displayLabelHtml() : e('DD-'.$row->dispatch_trip_id)).'</span>'
                         : '';
 
                     return '<a href="' . $url . '" class="fw-semibold text-primary">' . e($id) . '</a>' . $chip . $trip;

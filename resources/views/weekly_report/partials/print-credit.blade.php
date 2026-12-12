@@ -53,7 +53,7 @@
                             @foreach ($notes as $note)
                                 <tr>
                                     <td>{{ $note->order?->unique_order_id ?? '—' }}</td>
-                                    <td>{{ $note->trip?->displayLabel() ?? ($note->dispatch_trip_id ? 'DD-'.$note->dispatch_trip_id : '—') }}</td>
+                                    <td>{!! $note->trip?->displayLabelHtml() ?? e($note->dispatch_trip_id ? 'DD-'.$note->dispatch_trip_id : '—') !!}</td>
                                     <td>{{ $note->product?->name ?? '—' }}</td>
                                     <td>{{ (int) $note->bags }}</td>
                                     <td>{{ number_format((float) $note->amount, 2) }}</td>

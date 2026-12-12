@@ -9,6 +9,7 @@ use App\Models\WeeklyReportItem;
 use App\Support\LessFreight;
 use App\Support\ProductUnit;
 use App\Support\SalesCreditExportRows;
+use App\Support\TripReferenceColor;
 use Carbon\Carbon;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\WithEvents;
@@ -641,6 +642,8 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents
                         $sheet->getRowDimension($row)->setRowHeight(-1);
                     }
                 }
+
+                TripReferenceColor::paintSheet($sheet);
 
                 $widths = [16, 20, 12, 26, 28, 32, 16, 14, 14, 16, 14, 12, 14, 20, 16, 16, 24, 12];
                 foreach ($widths as $index => $width) {

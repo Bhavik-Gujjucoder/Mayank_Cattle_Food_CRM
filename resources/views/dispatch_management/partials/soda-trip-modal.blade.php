@@ -66,7 +66,7 @@
                         </div>
                         <div class="col-12 col-md-4">
                             <label class="col-form-label">Reference</label>
-                            <input type="text" name="reference" class="form-control" maxlength="100" placeholder="Optional">
+                            <textarea name="reference" class="form-control trip-reference" rows="1" maxlength="100" placeholder="Optional"></textarea>
                         </div>
                         <div class="col-12 col-md-4">
                             <label class="col-form-label">Less freight / qty</label>

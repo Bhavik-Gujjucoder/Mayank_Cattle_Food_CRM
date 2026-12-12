@@ -10,6 +10,7 @@ use App\Services\PaymentReceivableService;
 use App\Support\LessFreight;
 use App\Support\ProductUnit;
 use App\Support\SalesCreditExportRows;
+use App\Support\TripReferenceColor;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\WithEvents;
@@ -169,6 +170,8 @@ class DispatchManagementExport implements FromArray, WithStyles, WithEvents
                         }
                     }
                 }
+
+                TripReferenceColor::paintSheet($sheet);
 
                 $widths = [18, 14, 22, 24, 14, 16, 22, 18, 16, 26, 32, 16, 22, 16, 16, 16, 22];
                 foreach ($widths as $index => $width) {

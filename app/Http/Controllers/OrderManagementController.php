@@ -168,9 +168,8 @@ class OrderManagementController extends Controller
                         return '—';
                     }
                     foreach ($row->creditNotes as $note) {
-                        $trip = $note->trip?->displayLabel();
                         $tripLink = $note->dispatch_trip_id
-                            ? '<a href="'.route('dispatch.index', ['trip_id' => $note->dispatch_trip_id]).'">'.e($trip ?: 'DD-'.$note->dispatch_trip_id).'</a>'
+                            ? '<a href="'.route('dispatch.index', ['trip_id' => $note->dispatch_trip_id]).'">'.($note->trip ? $note->trip->displayLabelHtml() : e('DD-'.$note->dispatch_trip_id)).'</a>'
                             : '';
                         $html .= '<div class="sales-return-inline">'
                             .'<span class="sales-return-inline-label">Return</span>'

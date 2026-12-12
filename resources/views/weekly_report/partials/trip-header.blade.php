@@ -51,13 +51,13 @@
                 <i class="ti ti-chevron-down"></i>
             </button>
             <strong>{{ $trip ? $trip->label() : 'Trip' }}</strong>
-            @if ($canEditTrip)
-                <input type="text" class="form-control form-control-sm trip-reference" maxlength="100"
-                    placeholder="Reference" value="{{ $trip->reference }}">
-            @elseif ($trip?->reference)
-                <div class="small text-muted">{{ $trip->reference }}</div>
-            @endif
         </div>
+        @if ($canEditTrip)
+            <textarea class="form-control form-control-sm trip-note trip-reference" rows="2" maxlength="100"
+                placeholder="Reference">{{ $trip->reference }}</textarea>
+        @elseif ($trip?->reference)
+            <div class="trip-reference-text">{{ $trip->reference }}</div>
+        @endif
     </td>
     <td data-label="Type" data-sort="Soda">
         <span class="order-type-badge order-type-badge--soda">Soda</span>
