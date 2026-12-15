@@ -84,6 +84,7 @@ function rmrReceive(array $s, array $attrs = []): RawMaterialReceive
         'raw_material_order_item_id' => $s['item']->id,
         'qty'                        => 5,
         'freight'                    => 0,
+        'on_road_date'               => now()->toDateString(),
         'received_date'              => now()->toDateString(),
         'status'                     => 0,
     ], $attrs));
@@ -96,6 +97,7 @@ function rmrPayload(array $s, array $overrides = []): array
         'raw_material_order_item_id' => $s['item']->id,
         'qty'                        => 5,
         'freight'                    => 100,
+        'on_road_date'               => now()->toDateString(),
         'received_date'              => now()->toDateString(),
         'status'                     => 0,
     ], $overrides);
@@ -243,6 +245,10 @@ describe('index', function () {
             ->assertSee('Price / Amount', false)
             ->assertSee('Vehicle No', false)
             ->assertSee('>Payment<', false)
+            ->assertSee('Bill No', false)
+            ->assertSee('On Road Date', false)
+            ->assertSee('On Road Qty', false)
+            ->assertSee('id="receivedQtyCard"', false)
             ->assertDontSee('>Order ID<', false)
             ->assertDontSee('>Supplier Order ID<', false)
             ->assertDontSee('>Category<', false);
@@ -255,7 +261,30 @@ describe('index', function () {
             ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
             ->getJson(route('raw-material.receive.index'))
             ->assertOk()
-            ->assertJsonStructure(['data', 'recordsTotal', 'recordsFiltered']);
+            ->assertJsonStructure(['data', 'recordsTotal', 'recordsFiltered', 'qty_summary']);
+    });
+
+    it('sums on road and received qty and leaves cancelled qty out of the cards', function () {
+        $s = rmrSetup();
+        rmrReceive($s, ['status' => 0, 'qty' => 3, 'received_date' => null]);
+        rmrReceive($s, ['status' => 1, 'qty' => 4]);
+        rmrReceive($s, ['status' => 2, 'qty' => 9]);
+
+        $summary = actingAs(rmrActor(['view-raw-material-receive']))
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.receive.index'))
+            ->assertOk()
+            ->json('qty_summary');
+
+        expect((float) $summary['on_road'])->toEqual(3.0)
+            ->and((float) $summary['received'])->toEqual(4.0);
+
+        $row = actingAs(rmrActor(['view-raw-material-receive']))
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.receive.index'))
+            ->json('data.0');
+
+        expect($row)->toHaveKeys(['bill_no', 'on_road_date', 'received_date']);
     });
 
     it('filters receives by status in AJAX response', function () {
@@ -430,6 +459,35 @@ describe('store-validation', function () {
         expect($receive->received_date)->toBeNull()
             ->and($receive->vehicle_number)->toBe('GJ01AB1234')
             ->and((int) $receive->payment_status)->toBe(0);
+    });
+
+    it('requires on road date even when status is received', function () {
+        $s = rmrSetup();
+        actingAs(rmrActor(['add-raw-material-receive']))
+            ->post(route('raw-material.receive.store'), rmrPayload($s, [
+                'on_road_date' => '',
+                'received_date' => now()->toDateString(),
+                'status' => 1,
+            ]))
+            ->assertSessionHasErrors(['on_road_date']);
+    });
+
+    it('stores an optional bill number with both dates', function () {
+        $s = rmrSetup();
+        actingAs(rmrActor(['add-raw-material-receive']))
+            ->post(route('raw-material.receive.store'), rmrPayload($s, [
+                'bill_no' => 'BILL-15',
+                'on_road_date' => '2026-12-01',
+                'received_date' => '2026-12-02',
+                'status' => 1,
+            ]))
+            ->assertRedirect(route('raw-material.receive.index'))
+            ->assertSessionHasNoErrors();
+
+        $receive = RawMaterialReceive::query()->latest('id')->first();
+        expect($receive->bill_no)->toBe('BILL-15')
+            ->and($receive->on_road_date->toDateString())->toBe('2026-12-01')
+            ->and($receive->received_date->toDateString())->toBe('2026-12-02');
     });
 
     it('requires received date when status is received', function () {
@@ -690,7 +748,19 @@ describe('markReceived', function () {
         actingAs(rmrActor(['edit-raw-material-receive']))
             ->patch(route('raw-material.receive.markReceived', $receive))
             ->assertRedirect()
-            ->assertSessionHas('error');
+            ->assertSessionHasErrors(['received_date']);
+
+        expect((int) $receive->fresh()->status)->toBe(0);
+    });
+
+    it('asks for on road date when marking received if it was never saved', function () {
+        $s = rmrSetup();
+        $receive = rmrReceive($s, ['status' => 0, 'on_road_date' => null, 'received_date' => '2026-12-09']);
+
+        actingAs(rmrActor(['edit-raw-material-receive']))
+            ->patch(route('raw-material.receive.markReceived', $receive))
+            ->assertRedirect()
+            ->assertSessionHasErrors(['on_road_date']);
 
         expect((int) $receive->fresh()->status)->toBe(0);
     });
@@ -811,6 +881,13 @@ describe('export', function () {
         actingAs(rmrActor())
             ->get(route('raw-material.receive.export'))
             ->assertForbidden();
+    });
+
+    it('includes bill number and both dates in export headings', function () {
+        expect((new \App\Exports\RawMaterialReceivesExport(collect()))->headings())
+            ->toContain('Bill No', 'On Road Date', 'Received Date');
+        expect((new \App\Exports\Sheets\OrderReceivesSheet(collect()))->headings())
+            ->toContain('Bill No', 'On Road Date', 'Received Date');
     });
 
     it('returns excel download with permission', function () {

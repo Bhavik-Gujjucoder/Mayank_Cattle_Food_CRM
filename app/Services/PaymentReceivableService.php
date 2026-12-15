@@ -6,6 +6,7 @@ use App\Models\DispatchLateFeeLog;
 use App\Models\DispatchManagement;
 use App\Models\DispatchTrip;
 use App\Models\OrderManagement;
+use App\Models\WeeklyReportItem;
 use App\Support\LessFreight;
 use App\Support\DispatchEmailDelivery;
 use Carbon\Carbon;
@@ -133,7 +134,7 @@ class PaymentReceivableService
      *
      * @return list<array{id: int, label: string}>
      */
-    public function lateFeeDispatchOptions(int $dealerId, ?int $excludeDispatchId = null): array
+    public function lateFeeDispatchOptions(int $dealerId, ?int $excludeDispatchId = null, ?int $keepLateFeeDispatchId = null): array
     {
         $query = DispatchManagement::query()
             ->forUser()
@@ -165,6 +166,7 @@ class PaymentReceivableService
         if ($excludeDispatchId) {
             $query->whereKeyNot($excludeDispatchId);
         }
+        $this->hideTakenLateFeeDispatches($query, $keepLateFeeDispatchId);
 
         return $query->get()->map(function (DispatchManagement $dispatch) {
             $trip = $dispatch->dispatch_trip_id ? $dispatch->trip : null;
@@ -200,7 +202,7 @@ class PaymentReceivableService
         })->all();
     }
 
-    public function lateFeeDispatchError(mixed $dispatchId, int $dealerId, float $fee, ?int $excludeDispatchId = null): ?string
+    public function lateFeeDispatchError(mixed $dispatchId, int $dealerId, float $fee, ?int $excludeDispatchId = null, ?int $keepLateFeeDispatchId = null): ?string
     {
         if ($fee <= 0) {
             return null;
@@ -211,7 +213,7 @@ class PaymentReceivableService
             return 'Please select the dispatch this late fee is for.';
         }
 
-        $allowed = collect($this->lateFeeDispatchOptions($dealerId, $excludeDispatchId))->pluck('id');
+        $allowed = collect($this->lateFeeDispatchOptions($dealerId, $excludeDispatchId, $keepLateFeeDispatchId))->pluck('id');
         if (! $allowed->contains($id)) {
             return 'Select a paid dispatch for this dealer.';
         }
@@ -224,7 +226,7 @@ class PaymentReceivableService
      *
      * @return list<array{id: int, label: string}>
      */
-    public function lateFeeDispatchOptionsForOrder(int $orderId, ?int $excludeDispatchId = null): array
+    public function lateFeeDispatchOptionsForOrder(int $orderId, ?int $excludeDispatchId = null, ?int $keepLateFeeDispatchId = null): array
     {
         $query = DispatchManagement::query()
             ->forUser()
@@ -242,6 +244,7 @@ class PaymentReceivableService
         if ($excludeDispatchId) {
             $query->whereKeyNot($excludeDispatchId);
         }
+        $this->hideTakenLateFeeDispatches($query, $keepLateFeeDispatchId);
 
         return $query->get()->map(fn (DispatchManagement $dispatch) => $this->lateFeeOption($dispatch))->all();
     }
@@ -249,7 +252,7 @@ class PaymentReceivableService
     /**
      * A typed retail late fee may stand on this dispatch. A selected dispatch must belong to the same order.
      */
-    public function lateFeeDispatchErrorForOrder(mixed $dispatchId, int $orderId, float $fee, ?int $excludeDispatchId = null): ?string
+    public function lateFeeDispatchErrorForOrder(mixed $dispatchId, int $orderId, float $fee, ?int $excludeDispatchId = null, ?int $keepLateFeeDispatchId = null): ?string
     {
         if ($fee <= 0) {
             return null;
@@ -260,12 +263,50 @@ class PaymentReceivableService
             return null;
         }
 
-        $allowed = collect($this->lateFeeDispatchOptionsForOrder($orderId, $excludeDispatchId))->pluck('id');
+        $allowed = collect($this->lateFeeDispatchOptionsForOrder($orderId, $excludeDispatchId, $keepLateFeeDispatchId))->pluck('id');
         if (! $allowed->contains($id)) {
             return 'Select an unpaid or partial dispatch of this retail order.';
         }
 
         return null;
+    }
+
+    /**
+     * A dispatch already named as a late fee stays out of every other dropdown.
+     * The row being edited keeps its own current choice.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<DispatchManagement>  $query
+     */
+    private function hideTakenLateFeeDispatches($query, ?int $keepLateFeeDispatchId): void
+    {
+        $taken = DispatchManagement::query()
+            ->whereNotNull('late_fee_dispatch_id')
+            ->where('accrued_late_fee', '>', 0)
+            ->pluck('late_fee_dispatch_id')
+            ->merge(
+                WeeklyReportItem::query()
+                    ->where('status', WeeklyReportItem::STATUS_PENDING)
+                    ->whereNotNull('late_fee_dispatch_id')
+                    ->where('accrued_late_fee', '>', 0)
+                    ->pluck('late_fee_dispatch_id')
+            )
+            ->merge(
+                DispatchTrip::query()
+                    ->whereNotNull('late_fee_dispatch_id')
+                    ->where('accrued_late_fee', '>', 0)
+                    ->pluck('late_fee_dispatch_id')
+            )
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values();
+
+        if ($keepLateFeeDispatchId) {
+            $taken = $taken->reject(fn (int $id) => $id === $keepLateFeeDispatchId)->values();
+        }
+
+        if ($taken->isNotEmpty()) {
+            $query->whereNotIn('id', $taken->all());
+        }
     }
 
     /** @return array{id: int, label: string} */

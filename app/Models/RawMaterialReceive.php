@@ -14,6 +14,7 @@ class RawMaterialReceive extends Model
 
     protected $casts = [
         'received_date'  => 'date',
+        'on_road_date'   => 'date',
         'qty'            => 'float',
         'payment_status' => 'integer',
     ];

@@ -12,6 +12,7 @@ use Maatwebsite\Excel\Concerns\WithEvents;
 use Maatwebsite\Excel\Concerns\WithStrictNullComparison;
 use Maatwebsite\Excel\Concerns\WithTitle;
 use Maatwebsite\Excel\Events\AfterSheet;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
@@ -50,21 +51,12 @@ class SodaOrderExport implements FromArray, WithColumnWidths, WithEvents, WithSt
 
     public function columnWidths(): array
     {
-        return [
-            'A' => 28,
-            'B' => 18,
-            'C' => 16,
-            'D' => 24,
-            'E' => 16,
-            'F' => 18,
-            'G' => 16,
-            'H' => 16,
-            'I' => 16,
-            'J' => 18,
-            'K' => 18,
-            'L' => 16,
-            'M' => 22,
-        ];
+        $widths = [];
+        foreach (SodaOrderExportRows::simpleHeadings() as $index => $heading) {
+            $widths[Coordinate::stringFromColumnIndex($index + 1)] = max(14, min(28, strlen($heading) + 6));
+        }
+
+        return $widths;
     }
 
     public function registerEvents(): array
@@ -72,65 +64,42 @@ class SodaOrderExport implements FromArray, WithColumnWidths, WithEvents, WithSt
         return [
             AfterSheet::class => function (AfterSheet $event) {
                 $sheet = $event->sheet->getDelegate();
-                $lastColumn = 'M';
+                $headings = SodaOrderExportRows::simpleHeadings();
+                $lastColumn = Coordinate::stringFromColumnIndex(count($headings));
+                $referenceColumn = Coordinate::stringFromColumnIndex((int) array_search('Reference', $headings, true) + 1);
+                $lastDataRow = 4;
 
-                $sheet->getStyle('A1:' . $lastColumn . max(1, count($this->rows)))
+                $sheet->mergeCells('A1:'.$lastColumn.'1');
+                $sheet->mergeCells('A2:'.$lastColumn.'2');
+                $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(14);
+                $sheet->getStyle('A2')->getFont()->setItalic(true)->setSize(9)->getColor()->setRGB('64748B');
+                $sheet->getStyle('A1:'.$lastColumn.max(1, count($this->rows)))
                     ->getAlignment()
                     ->setVertical(Alignment::VERTICAL_CENTER)
                     ->setWrapText(true);
 
                 foreach ($this->kinds as $index => $kind) {
                     $row = $index + 1;
-                    $end = match ($kind) {
-                        'cards-head', 'cards' => 'B',
-                        'product-head', 'product', 'credit-head', 'credit-row' => 'F',
-                        'return-head', 'return-row' => 'H',
-                        default => $lastColumn,
-                    };
-                    $range = 'A' . $row . ':' . $end . $row;
+                    if ($kind === 'line') {
+                        $lastDataRow = $row;
+                    }
+                    if (! in_array($kind, ['head', 'section', 'summary', 'qty-label', 'line'], true)) {
+                        continue;
+                    }
 
-                    if (in_array($kind, ['title', 'section', 'credit-section', 'return-section'], true)) {
-                        $sheet->mergeCells('A' . $row . ':' . $lastColumn . $row);
+                    $range = 'A'.$row.':'.(in_array($kind, ['summary', 'qty-label'], true) ? 'B' : $lastColumn).$row;
+                    if ($kind === 'section') {
+                        $sheet->mergeCells('A'.$row.':'.$lastColumn.$row);
+                        $range = 'A'.$row.':'.$lastColumn.$row;
                     }
 
                     $style = match ($kind) {
-                        'title', 'section', 'order-head', 'cards-head' => [
-                            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF'], 'size' => $kind === 'title' ? 16 : 11],
-                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '3E6EAF']],
-                        ],
-                        'subtitle' => [
-                            'font' => ['italic' => true, 'color' => ['rgb' => '3E6EAF']],
-                        ],
-                        'order-values' => [
-                            'font' => ['bold' => true, 'color' => ['rgb' => '014E9C']],
-                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'F4F7FB']],
-                        ],
-                        'product-head' => [
-                            'font' => ['bold' => true, 'color' => ['rgb' => '014E9C']],
-                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'D6E4F5']],
-                        ],
-                        'dispatch-head' => [
-                            'font' => ['bold' => true, 'color' => ['rgb' => '3E6EAF']],
-                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'EEF3F9']],
-                        ],
-                        'credit-section' => [
-                            'font' => ['bold' => true, 'color' => ['rgb' => '1E3A5F'], 'size' => 11],
-                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'DBEAFE']],
-                        ],
-                        'credit-head' => [
+                        'head', 'section', 'qty-label' => [
                             'font' => ['bold' => true, 'color' => ['rgb' => '1E3A5F']],
                             'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'E8F1FB']],
                         ],
-                        'return-section' => [
-                            'font' => ['bold' => true, 'color' => ['rgb' => '9A3412'], 'size' => 11],
-                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFEDD5']],
-                        ],
-                        'return-head' => [
-                            'font' => ['bold' => true, 'color' => ['rgb' => '9A3412']],
-                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFF7ED']],
-                        ],
-                        'cards', 'product', 'dispatch', 'empty', 'credit-row', 'return-row' => [
-                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFFFFF']],
+                        'summary' => [
+                            'font' => ['bold' => true],
                         ],
                         default => null,
                     };
@@ -139,18 +108,25 @@ class SodaOrderExport implements FromArray, WithColumnWidths, WithEvents, WithSt
                         $sheet->getStyle($range)->applyFromArray($style);
                     }
 
-                    if (in_array($kind, ['cards-head', 'cards', 'order-head', 'order-values', 'product-head', 'product', 'dispatch-head', 'dispatch', 'empty', 'credit-head', 'credit-row', 'return-head', 'return-row'], true)) {
-                        $sheet->getStyle($range)
-                            ->getBorders()
-                            ->getAllBorders()
-                            ->setBorderStyle(Border::BORDER_THIN)
-                            ->getColor()
-                            ->setRGB('D6E4F5');
+                    if ($kind === 'line') {
+                        $reference = trim((string) $sheet->getCell($referenceColumn.$row)->getValue());
+                        if ($reference !== '' && $reference !== '—') {
+                            $sheet->getStyle($referenceColumn.$row)->applyFromArray([
+                                'font' => ['bold' => true, 'size' => 14, 'color' => ['rgb' => 'DC2626']],
+                                'borders' => [
+                                    'allBorders' => [
+                                        'borderStyle' => Border::BORDER_MEDIUM,
+                                        'color' => ['rgb' => 'DC2626'],
+                                    ],
+                                ],
+                            ]);
+                        }
                     }
+                }
 
-                    if (in_array($kind, ['title', 'section', 'order-head'], true)) {
-                        $sheet->getRowDimension($row)->setRowHeight($kind === 'title' ? 28 : 22);
-                    }
+                if ($lastDataRow >= 4) {
+                    $sheet->setAutoFilter('A4:'.$lastColumn.$lastDataRow);
+                    $sheet->freezePane('A5');
                 }
 
                 TripReferenceColor::paintSheet($sheet);

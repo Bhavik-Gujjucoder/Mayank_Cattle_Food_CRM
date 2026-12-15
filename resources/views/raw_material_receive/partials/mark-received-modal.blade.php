@@ -10,6 +10,11 @@
                 </div>
                 <div class="modal-body">
                     <p class="mark-received-note mb-0" id="markReceivedNote">This adds the quantity to stock.</p>
+                    <div id="markOnRoadDateWrap" class="mt-3">
+                        <label for="markOnRoadDate" class="form-label">On Road Date <span class="text-danger">*</span></label>
+                        <input type="text" name="on_road_date" id="markOnRoadDate" class="form-control" placeholder="DD-MM-YYYY" autocomplete="off">
+                        <div class="text-danger small mt-1 d-none" id="markOnRoadDateError">On Road date is required.</div>
+                    </div>
                     <div id="markReceivedDateWrap" class="mt-3">
                         <label for="markReceivedDate" class="form-label">Received Date <span class="text-danger">*</span></label>
                         <input type="text" name="received_date" id="markReceivedDate" class="form-control" placeholder="DD-MM-YYYY" autocomplete="off">
@@ -49,21 +54,30 @@ $(function () {
     modalEl.dataset.bound = '1';
 
     var modal = bootstrap.Modal.getOrCreateInstance(modalEl);
-    var picker = null;
+    var pickers = [];
     var $date = $('#markReceivedDate');
     var $wrap = $('#markReceivedDateWrap');
     var $error = $('#markReceivedDateError');
+    var $onRoad = $('#markOnRoadDate');
+    var $onRoadWrap = $('#markOnRoadDateWrap');
+    var $onRoadError = $('#markOnRoadDateError');
 
     function clearDateError() {
-        $date.removeClass('is-invalid');
-        $date.next('input').removeClass('is-invalid');
-        $error.addClass('d-none');
+        $date.add($onRoad).removeClass('is-invalid');
+        $date.next('input').add($onRoad.next('input')).removeClass('is-invalid');
+        $error.add($onRoadError).addClass('d-none');
+    }
+
+    function destroyPickers() {
+        pickers.forEach(function (picker) { picker.destroy(); });
+        pickers = [];
     }
 
     $(document).on('click', '.mark-received-btn', function (e) {
         e.preventDefault();
         var $btn = $(this);
         var existing = $btn.attr('data-received-date') || '';
+        var onRoadDate = $btn.attr('data-on-road-date') || '';
         var material = $btn.attr('data-material') || '';
         var note = material
             ? 'This adds ' + material + ' to stock.'
@@ -71,19 +85,33 @@ $(function () {
 
         $('#markReceivedForm').attr('action', $btn.attr('data-url') || '');
         clearDateError();
-        if (picker) {
-            picker.destroy();
-            picker = null;
-        }
+        destroyPickers();
         $date.val('');
+        $onRoad.val('');
 
         if (existing) {
             $wrap.addClass('d-none');
             $date.prop('disabled', true);
-            $('#markReceivedNote').text(note + ' The received date is already saved.');
         } else {
             $wrap.removeClass('d-none');
             $date.prop('disabled', false);
+        }
+
+        if (onRoadDate) {
+            $onRoadWrap.addClass('d-none');
+            $onRoad.prop('disabled', true);
+        } else {
+            $onRoadWrap.removeClass('d-none');
+            $onRoad.prop('disabled', false);
+        }
+
+        if (existing && onRoadDate) {
+            $('#markReceivedNote').text(note + ' The dates are already saved.');
+        } else if (!existing && !onRoadDate) {
+            $('#markReceivedNote').text(note + ' Choose the on road date and the date it was received.');
+        } else if (!onRoadDate) {
+            $('#markReceivedNote').text(note + ' Choose the on road date. The received date is already saved.');
+        } else {
             $('#markReceivedNote').text(note + ' Choose the date it was received.');
         }
 
@@ -91,37 +119,44 @@ $(function () {
     });
 
     modalEl.addEventListener('shown.bs.modal', function () {
-        if ($wrap.hasClass('d-none')) {
-            return;
-        }
-        picker = flatpickr('#markReceivedDate', {
-            dateFormat: 'Y-m-d',
-            altInput: true,
-            altFormat: 'd-m-Y',
-            allowInput: true,
-            static: true
+        [['#markOnRoadDate', $onRoadWrap], ['#markReceivedDate', $wrap]].forEach(function (pair) {
+            if (pair[1].hasClass('d-none')) {
+                return;
+            }
+            var picker = flatpickr(pair[0], {
+                dateFormat: 'Y-m-d',
+                altInput: true,
+                altFormat: 'd-m-Y',
+                allowInput: true,
+                static: true
+            });
+            pickers.push(picker);
         });
-        if (picker.altInput) {
-            picker.altInput.focus();
+        var first = pickers[0];
+        if (first && first.altInput) {
+            first.altInput.focus();
         }
     });
 
     modalEl.addEventListener('hidden.bs.modal', function () {
-        if (picker) {
-            picker.destroy();
-            picker = null;
-        }
+        destroyPickers();
         clearDateError();
     });
 
     $('#markReceivedForm').on('submit', function (e) {
-        if ($wrap.hasClass('d-none')) {
-            return;
-        }
-        if (!$.trim($date.val())) {
-            e.preventDefault();
+        var valid = true;
+        if (!$wrap.hasClass('d-none') && !$.trim($date.val())) {
             $date.addClass('is-invalid').next('input').addClass('is-invalid');
             $error.removeClass('d-none');
+            valid = false;
+        }
+        if (!$onRoadWrap.hasClass('d-none') && !$.trim($onRoad.val())) {
+            $onRoad.addClass('is-invalid').next('input').addClass('is-invalid');
+            $onRoadError.removeClass('d-none');
+            valid = false;
+        }
+        if (!valid) {
+            e.preventDefault();
         }
     });
 });

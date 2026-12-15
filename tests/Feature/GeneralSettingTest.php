@@ -146,6 +146,39 @@ describe('general setting tab — validation', function () {
             ->assertSessionHasNoErrors();
     });
 
+    test('drive sheet link must be an http or https url', function () {
+        actingAs(settingsUser())
+            ->post(route('generalsetting.store'), [
+                'form_type'        => 'general-setting',
+                'copyright_msg'    => 'Test',
+                'drive_sheet_text' => 'Daily Sheet',
+                'drive_sheet_link' => 'javascript:alert(1)',
+            ])
+            ->assertSessionHasErrors('drive_sheet_link');
+    });
+
+    test('drive sheet text is required when a link is provided', function () {
+        actingAs(settingsUser())
+            ->post(route('generalsetting.store'), [
+                'form_type'        => 'general-setting',
+                'copyright_msg'    => 'Test',
+                'drive_sheet_text' => '',
+                'drive_sheet_link' => 'https://docs.google.com/spreadsheets/d/abc',
+            ])
+            ->assertSessionHasErrors('drive_sheet_text');
+    });
+
+    test('drive sheet link is required when sheet text is provided', function () {
+        actingAs(settingsUser())
+            ->post(route('generalsetting.store'), [
+                'form_type'        => 'general-setting',
+                'copyright_msg'    => 'Test',
+                'drive_sheet_text' => 'Daily Sheet',
+                'drive_sheet_link' => '',
+            ])
+            ->assertSessionHasErrors('drive_sheet_link');
+    });
+
     test('accepted raster image mimes — jpg, jpeg, png, gif all pass validation', function () {
         Storage::fake('public');
         $user = settingsUser();
@@ -201,6 +234,26 @@ describe('general setting tab — persistence', function () {
             'value' => 'New updated message',
         ]);
         expect(GeneralSetting::where('key', 'copyright_msg')->count())->toBe(1);
+    });
+
+    test('drive sheet text and link are persisted', function () {
+        actingAs(settingsUser())
+            ->post(route('generalsetting.store'), [
+                'form_type'        => 'general-setting',
+                'copyright_msg'    => 'Test',
+                'drive_sheet_text' => '  Daily Sheet  ',
+                'drive_sheet_link' => ' https://docs.google.com/spreadsheets/d/abc ',
+            ])
+            ->assertSessionHasNoErrors();
+
+        assertDatabaseHas('general_settings', [
+            'key'   => 'drive_sheet_text',
+            'value' => 'Daily Sheet',
+        ]);
+        assertDatabaseHas('general_settings', [
+            'key'   => 'drive_sheet_link',
+            'value' => 'https://docs.google.com/spreadsheets/d/abc',
+        ]);
     });
 
     test('form_type is not stored as a setting key', function () {

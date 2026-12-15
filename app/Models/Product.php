@@ -14,6 +14,7 @@ class Product extends Model
 
     protected $casts = [
         'include_in_production_summary' => 'boolean',
+        'show_first_letter_on_payment_days' => 'boolean',
     ];
 
     public function statusBadge(): string

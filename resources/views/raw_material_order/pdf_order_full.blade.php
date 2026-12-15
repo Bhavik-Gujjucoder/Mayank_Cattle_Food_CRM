@@ -131,6 +131,8 @@
                     <th>Material</th>
                     <th class="text-right">Qty (tons)</th>
                     <th class="text-right">Freight</th>
+                    <th>Bill No</th>
+                    <th>On Road Date</th>
                     <th>Received Date</th>
                     <th>Status</th>
                 </tr>
@@ -142,6 +144,8 @@
                         <td>{{ $receive->rawMaterial?->name ?? '—' }}</td>
                         <td class="text-right">{{ rmQtyFormat($receive->qty) }}</td>
                         <td>{!! \App\Services\RawMaterialCacheService::receiveFreightPdfHtml($receive) !!}</td>
+                        <td>{{ $receive->bill_no ?: '—' }}</td>
+                        <td>{{ $receive->on_road_date?->format('d M Y') ?? '—' }}</td>
                         <td>{{ $receive->received_date?->format('d M Y') ?? '—' }}</td>
                         <td>{{ \App\Services\RawMaterial\RawMaterialFilterService::receiveStatusLabel((int) $receive->status) }}</td>
                     </tr>

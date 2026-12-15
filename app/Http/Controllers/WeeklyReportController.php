@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Exports\WeeklyReportExport;
+use App\Exports\WeeklyReportWorkbook;
 use App\Models\BrandManagement;
 use App\Models\DispatchTrip;
 use App\Models\OrderManagement;
@@ -35,7 +35,7 @@ class WeeklyReportController extends Controller
             'create', 'store',
         ]);
         $this->middleware('permission:edit-weekly-report')->only([
-            'updateAlreadyProduced', 'storeItem', 'storeRetailItem', 'storeTrip', 'updateTrip', 'saveTrip', 'addTripLines', 'updateItem', 'reorderItems', 'confirmItem', 'confirmTrip', 'markTripPaid',
+            'updateAlreadyProduced', 'storeItem', 'storeRetailItem', 'storeTrip', 'updateTrip', 'saveTrip', 'addTripLines', 'changeTripDate', 'changeItemDate', 'updateItem', 'reorderItems', 'confirmItem', 'confirmTrip', 'markTripPaid',
         ]);
         $this->middleware('permission:delete-weekly-report')->only([
             'destroy', 'destroyItem', 'destroyTrip',
@@ -168,7 +168,7 @@ class WeeklyReportController extends Controller
 
         $filename = $this->exportFilename($filters);
 
-        return Excel::download(new WeeklyReportExport($days, $filters), $filename);
+        return Excel::download(new WeeklyReportWorkbook($days, $filters), $filename);
     }
 
     public function print(Request $request): View|RedirectResponse
@@ -579,6 +579,52 @@ class WeeklyReportController extends Controller
         return redirect()
             ->route('weekly-report.index', ['date' => $weeklyReport->report_date->toDateString()])
             ->with('success', 'Trip saved.');
+    }
+
+    public function changeTripDate(Request $request, WeeklyReport $weeklyReport, DispatchTrip $dispatchTrip): RedirectResponse
+    {
+        $this->assertTripBelongsToReport($weeklyReport, $dispatchTrip);
+
+        $validated = $request->validate([
+            'report_date' => 'required|date',
+        ], [
+            'report_date.required' => 'Please select a date.',
+        ]);
+
+        try {
+            $target = $this->weeklyReports->changeTripDate($dispatchTrip, $validated['report_date']);
+        } catch (ValidationException $e) {
+            return redirect()
+                ->route('weekly-report.index', ['date' => $weeklyReport->report_date->toDateString()])
+                ->with('error', collect($e->errors())->flatten()->first());
+        }
+
+        return redirect()
+            ->route('weekly-report.index', ['date' => $target->report_date->toDateString()])
+            ->with('success', 'Trip '.$dispatchTrip->displayLabel().' moved to '.$target->report_date->format('d M Y').'.');
+    }
+
+    public function changeItemDate(Request $request, WeeklyReport $weeklyReport, WeeklyReportItem $weeklyReportItem): RedirectResponse
+    {
+        $this->assertItemBelongsToReport($weeklyReport, $weeklyReportItem);
+
+        $validated = $request->validate([
+            'report_date' => 'required|date',
+        ], [
+            'report_date.required' => 'Please select a date.',
+        ]);
+
+        try {
+            $target = $this->weeklyReports->changeItemDate($weeklyReportItem, $validated['report_date']);
+        } catch (ValidationException $e) {
+            return redirect()
+                ->route('weekly-report.index', ['date' => $weeklyReport->report_date->toDateString()])
+                ->with('error', collect($e->errors())->flatten()->first());
+        }
+
+        return redirect()
+            ->route('weekly-report.index', ['date' => $target->report_date->toDateString()])
+            ->with('success', 'Order moved to '.$target->report_date->format('d M Y').'.');
     }
 
     public function destroyTrip(WeeklyReport $weeklyReport, DispatchTrip $dispatchTrip)

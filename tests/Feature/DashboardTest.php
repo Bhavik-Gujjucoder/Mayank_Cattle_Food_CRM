@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\BrandManagement;
+use App\Models\GeneralSetting;
 use App\Models\CityManagement;
 use App\Models\DealerManagement;
 use App\Models\DispatchManagement;
@@ -260,6 +261,29 @@ describe('view data', function () {
             ->assertViewHas('rm_date_from')
             ->assertViewHas('rm_date_to')
             ->assertViewHas('today_weekly_report');
+    });
+
+    it('shows the drive sheet button when text and link are set', function () {
+        GeneralSetting::updateOrCreate(['key' => 'drive_sheet_text'], ['value' => 'Daily Sheet']);
+        GeneralSetting::updateOrCreate(['key' => 'drive_sheet_link'], ['value' => 'https://docs.google.com/spreadsheets/d/abc']);
+
+        actingAs(dashActor())
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('id="dashboardDriveSheetBtn"', false)
+            ->assertSee('Daily Sheet')
+            ->assertSee('href="https://docs.google.com/spreadsheets/d/abc"', false)
+            ->assertSee('target="_blank"', false);
+    });
+
+    it('hides the drive sheet button when the link is missing', function () {
+        GeneralSetting::updateOrCreate(['key' => 'drive_sheet_text'], ['value' => 'Daily Sheet']);
+        GeneralSetting::updateOrCreate(['key' => 'drive_sheet_link'], ['value' => '']);
+
+        actingAs(dashActor())
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertDontSee('id="dashboardDriveSheetBtn"', false);
     });
 
     it('sets login_user and user_name from the authenticated user', function () {

@@ -93,6 +93,7 @@
                         <th scope="col">Unit</th>
                         {{-- <th scope="col">Price</th> --}}
                         <th scope="col">Production summary</th>
+                        <th scope="col">Payment days letter</th>
                         <th scope="col">Status</th>
                         @canany(['edit-product', 'delete-product'])
                             <th class="" scope="col">Action</th>
@@ -173,6 +174,22 @@
                         </div>
                         <span class="text-muted small">Included products are counted in the Daily Dispatch production summary. Retail orders are never counted.</span>
                         <span class="include_in_production_summary_error text-danger small d-block"></span>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="col-form-label">First letter on payment days</label>
+                        <div class="d-flex align-items-center">
+                            <div class="me-2">
+                                <input type="radio" class="status-radio" id="payment_letter_on" name="show_first_letter_on_payment_days" value="1">
+                                <label for="payment_letter_on">Include</label>
+                            </div>
+                            <div>
+                                <input type="radio" class="status-radio" id="payment_letter_off" name="show_first_letter_on_payment_days" value="0" checked>
+                                <label for="payment_letter_off">Leave out</label>
+                            </div>
+                        </div>
+                        <span class="text-muted small">Included products show their first letter under the day count on Payment Receivable.</span>
+                        <span class="show_first_letter_on_payment_days_error text-danger small d-block"></span>
                     </div>
 
                     {{-- Status --}}
@@ -275,6 +292,12 @@ withDataTable(function () {
                 searchable: false,
                 orderable: false
             },
+            {
+                data: 'payment_days_letter',
+                name: 'show_first_letter_on_payment_days',
+                searchable: false,
+                orderable: false
+            },
             // {
             //     data: 'price',
             //     name: 'price',
@@ -327,6 +350,7 @@ withDataTable(function () {
         $('input[name="product_id"]').val('');
         $('input[name="status"][value="1"]').prop('checked', true);
         $('input[name="include_in_production_summary"][value="1"]').prop('checked', true);
+        $('input[name="show_first_letter_on_payment_days"][value="0"]').prop('checked', true);
         clearErrors();
         $('#adminModal').modal('show');
     });
@@ -358,6 +382,7 @@ withDataTable(function () {
             $('input[name="name"]').val(product.name);
             $('input[name="status"][value="' + product.status + '"]').prop('checked', true);
             $('input[name="include_in_production_summary"][value="' + (product.include_in_production_summary ? '1' : '0') + '"]').prop('checked', true);
+            $('input[name="show_first_letter_on_payment_days"][value="' + (product.show_first_letter_on_payment_days ? '1' : '0') + '"]').prop('checked', true);
             $('#modal_price').val(product.price);
 
             // Populate select fields — trigger Select2 change after setting value
@@ -420,6 +445,32 @@ withDataTable(function () {
                 $toggle.prop('checked', !include);
                 if (typeof show_error === 'function') {
                     show_error('Could not update the production summary switch.');
+                }
+            }
+        });
+    });
+
+    $(document).on('change', '.payment-days-letter-toggle', function () {
+        var $toggle = $(this);
+        var productId = $toggle.data('id');
+        var include = $toggle.is(':checked') ? 1 : 0;
+        $.ajax({
+            url: '{{ route('product.paymentDaysLetter', ':id') }}'.replace(':id', productId),
+            type: 'PATCH',
+            headers: {
+                'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content'),
+                'Accept': 'application/json'
+            },
+            data: { show_first_letter_on_payment_days: include },
+            success: function (response) {
+                if (typeof show_success === 'function') {
+                    show_success(response.message);
+                }
+            },
+            error: function () {
+                $toggle.prop('checked', !include);
+                if (typeof show_error === 'function') {
+                    show_error('Could not update the payment days letter switch.');
                 }
             }
         });

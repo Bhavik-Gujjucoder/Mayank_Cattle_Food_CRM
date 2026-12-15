@@ -34,6 +34,10 @@ class RawMaterialReceiveController extends Controller
             $canDelete = auth()->user()->can('delete-raw-material-receive');
 
             $query = RawMaterialFilterService::receives($request)->reorder();
+            $qtySummary = [
+                'on_road' => rmQty((clone $query)->where('raw_material_receives.status', 0)->sum('raw_material_receives.qty')),
+                'received' => rmQty((clone $query)->where('raw_material_receives.status', 1)->sum('raw_material_receives.qty')),
+            ];
 
             return DataTables::of($query)
                 ->skipAutoFilter()
@@ -73,6 +77,8 @@ class RawMaterialReceiveController extends Controller
                 ->addColumn('price_amount', fn($row) => $this->priceAmountHtml($row))
                 ->editColumn('freight', fn($row) => RawMaterialCacheService::receiveFreightHtml($row))
                 ->editColumn('vehicle_number', fn($row) => e($row->vehicle_number ?: '—'))
+                ->editColumn('bill_no', fn($row) => e($row->bill_no ?: '—'))
+                ->editColumn('on_road_date', fn($row) => $row->on_road_date?->format('d M Y') ?? '—')
                 ->editColumn('received_date', fn($row) => $row->received_date?->format('d M Y') ?? '—')
                 ->editColumn('status', fn($row) => $row->statusBadge())
                 ->addColumn('payment_status', fn($row) => $row->paymentStatusBadge())
@@ -83,7 +89,7 @@ class RawMaterialReceiveController extends Controller
                     $edit   = ($row->isEditable() && $canEdit)
                         ? '<a href="' . route('raw-material.receive.edit', $row->id) . '" class="dropdown-item"><i class="ti ti-edit text-warning"></i> Edit</a>' : '';
                     $mark   = ($row->isOnRoad() && $canEdit)
-                        ? '<a href="javascript:void(0)" class="dropdown-item mark-received-btn" data-url="' . route('raw-material.receive.markReceived', $row->id) . '" data-received-date="' . e($row->received_date?->format('Y-m-d') ?? '') . '" data-material="' . e($row->rawMaterial?->name ?? '') . '"><i class="ti ti-check text-success"></i> Mark Received</a>' : '';
+                        ? '<a href="javascript:void(0)" class="dropdown-item mark-received-btn" data-url="' . route('raw-material.receive.markReceived', $row->id) . '" data-received-date="' . e($row->received_date?->format('Y-m-d') ?? '') . '" data-on-road-date="' . e($row->on_road_date?->format('Y-m-d') ?? '') . '" data-material="' . e($row->rawMaterial?->name ?? '') . '"><i class="ti ti-check text-success"></i> Mark Received</a>' : '';
                     $cancel = ($row->isOnRoad() && $canEdit)
                         ? '<a href="javascript:void(0)" class="dropdown-item cancel-receive-btn" data-url="' . route('raw-material.receive.cancel', $row->id) . '"><i class="ti ti-ban text-danger"></i> Cancel</a>' : '';
                     $delete = $canDelete
@@ -93,6 +99,7 @@ class RawMaterialReceiveController extends Controller
                     return '<div class="dropdown table-action"><a href="#" class="action-icon" data-bs-toggle="dropdown"><i class="fa fa-ellipsis-v"></i></a><div class="dropdown-menu dropdown-menu-right">' . $view . $edit . $mark . $cancel . $delete . '</div></div>';
                 })
                 ->rawColumns(['price_amount', 'freight', 'status', 'payment_status', 'action'])
+                ->with('qty_summary', $qtySummary)
                 ->make(true);
         }
 
@@ -156,6 +163,8 @@ class RawMaterialReceiveController extends Controller
     protected function receiveAttributes(Request $request, RawMaterialOrderItem $item): array
     {
         $vehicle = trim((string) $request->input('vehicle_number', ''));
+        $billNo = trim((string) $request->input('bill_no', ''));
+        $status = (int) $request->status;
 
         return [
             'raw_material_id'            => $item->raw_material_id,
@@ -164,8 +173,10 @@ class RawMaterialReceiveController extends Controller
             'qty'                        => rmQty($request->qty),
             'freight'                    => $request->freight ?? 0,
             'vehicle_number'             => $vehicle !== '' ? $vehicle : null,
-            'received_date'              => $request->received_date,
-            'status'                     => (int) $request->status,
+            'bill_no'                    => $billNo !== '' ? $billNo : null,
+            'on_road_date'               => $request->on_road_date,
+            'received_date'              => $status === 1 ? $request->received_date : null,
+            'status'                     => $status,
             'payment_status'             => (int) $request->input('payment_status', 0),
         ];
     }
@@ -207,22 +218,43 @@ class RawMaterialReceiveController extends Controller
                     ];
                 })
                 ->values(),
-            'receivable_orders' => $orders->map(function (RawMaterialOrder $order) {
-                $label = $order->order_unique_id;
-                if (filled($order->supplier_order_id)) {
-                    $label .= ' | ' . $order->supplier_order_id;
-                }
-                if ($order->supplier) {
-                    $label .= ' | ' . $order->supplier->name;
-                }
+            'receivable_orders' => $orders->map(function (RawMaterialOrder $order) use ($editingReceive) {
+                $items = $order->items
+                    ->filter(function (RawMaterialOrderItem $item) use ($editingReceive) {
+                        if ((int) $item->status === 3) {
+                            return false;
+                        }
+
+                        $isCurrent = $editingReceive
+                            && (int) $editingReceive->raw_material_order_item_id === (int) $item->id;
+                        $excludeQty = $isCurrent ? rmQty($editingReceive->qty) : 0;
+
+                        return $isCurrent || RawMaterialCacheService::itemHasOrderedRemaining($item, $excludeQty);
+                    })
+                    ->map(function (RawMaterialOrderItem $item) use ($editingReceive) {
+                        $isCurrent = $editingReceive
+                            && (int) $editingReceive->raw_material_order_item_id === (int) $item->id;
+                        $excludeQty = $isCurrent ? rmQty($editingReceive->qty) : 0;
+
+                        return [
+                            'id' => (int) $item->id,
+                            'raw_material_id' => (int) $item->raw_material_id,
+                            'name' => $item->rawMaterial?->name ?? '—',
+                            'pending' => RawMaterialCacheService::itemOrderedRemaining($item, $excludeQty),
+                            'price' => number_format((float) $item->price, 3, '.', ''),
+                        ];
+                    })
+                    ->values();
 
                 return [
-                    'id'                 => (int) $order->id,
-                    'label'              => $label,
-                    'supplier_id'        => (int) $order->supplier_id,
+                    'id' => (int) $order->id,
+                    'order_unique_id' => $order->order_unique_id,
+                    'order_date' => $order->order_date?->format('d M Y') ?? '—',
+                    'supplier_id' => (int) $order->supplier_id,
                     'supplier_broker_id' => (int) $order->supplier_broker_id,
+                    'items' => $items,
                 ];
-            })->values(),
+            })->filter(fn (array $order) => $order['items']->isNotEmpty())->values(),
         ];
     }
 
@@ -252,18 +284,25 @@ class RawMaterialReceiveController extends Controller
             return redirect()->back()->with('error', 'Only on-road entries can be marked as received.');
         }
 
-        $validated = $request->validate([
-            'received_date' => 'nullable|date',
+        $rules = [
+            'received_date' => $raw_material_receive->received_date ? 'nullable|date' : 'required|date',
+            'on_road_date' => $raw_material_receive->on_road_date ? 'nullable|date' : 'required|date',
+        ];
+        $validated = $request->validate($rules, [
+            'received_date.required' => 'Received date is required before marking this entry as received.',
+            'on_road_date.required' => 'On Road date is required before marking this entry as received.',
         ]);
 
         $date = $validated['received_date'] ?? $raw_material_receive->received_date?->format('Y-m-d');
-        if (! $date) {
-            return redirect()->back()->with('error', 'Received date is required before marking this entry as received.');
+        $onRoadDate = $validated['on_road_date'] ?? $raw_material_receive->on_road_date?->format('Y-m-d');
+        if (! $date || ! $onRoadDate) {
+            return redirect()->back()->with('error', 'On Road date and Received date are required before marking this entry as received.');
         }
 
         $raw_material_receive->update([
             'status' => 1,
             'received_date' => $date,
+            'on_road_date' => $onRoadDate,
         ]);
 
         return redirect()->back()->with('success', 'Entry marked as received.');

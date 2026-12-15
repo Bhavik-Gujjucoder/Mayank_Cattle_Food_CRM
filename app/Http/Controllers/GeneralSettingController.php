@@ -32,9 +32,24 @@ class GeneralSettingController extends Controller
                 // 'gst'             => 'required',
             ]);
         } elseif ($request->form_type == 'general-setting') {
+            $sheet = [];
+            if ($request->exists('drive_sheet_text')) {
+                $text = trim((string) $request->input('drive_sheet_text', ''));
+                $sheet['drive_sheet_text'] = $text === '' ? null : $text;
+            }
+            if ($request->exists('drive_sheet_link')) {
+                $link = trim((string) $request->input('drive_sheet_link', ''));
+                $sheet['drive_sheet_link'] = $link === '' ? null : $link;
+            }
+            if ($sheet !== []) {
+                $request->merge($sheet);
+            }
+
             $request->validate([
                 'login_page_image' => 'nullable|image|mimes:jpeg,png,jpg,gif,svg|max:2048',
                 'copyright_msg'    => 'required',
+                'drive_sheet_text' => 'nullable|string|max:80|required_with:drive_sheet_link',
+                'drive_sheet_link' => 'nullable|url:http,https|max:2048|required_with:drive_sheet_text',
             ]);
         } elseif ($request->form_type == 'sales') {
             $request->validate([

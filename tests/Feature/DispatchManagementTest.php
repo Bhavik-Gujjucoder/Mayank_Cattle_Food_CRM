@@ -1420,4 +1420,30 @@ describe('manual late fee', function () {
 
         expect(DispatchManagement::query()->count())->toBe(0);
     });
+
+    it('hides a dispatch that is already selected as a late fee', function () {
+        $s = disSetup();
+        $used = mkDis($s['order']->id, $s['orderItem']->id, $s['product']->id, $s['transporter']->id, [
+            'status' => DispatchManagement::STATUS_PAID,
+        ]);
+        $open = mkDis($s['order']->id, $s['orderItem']->id, $s['product']->id, $s['transporter']->id, [
+            'status' => DispatchManagement::STATUS_PAID,
+            'dispatch_date' => '2026-02-01',
+        ]);
+        mkDis($s['order']->id, $s['orderItem']->id, $s['product']->id, $s['transporter']->id, [
+            'accrued_late_fee' => 50,
+            'late_fee_dispatch_id' => $used->id,
+            'dispatch_date' => '2026-02-02',
+        ]);
+
+        $service = app(\App\Services\PaymentReceivableService::class);
+        $ids = collect($service->lateFeeDispatchOptions((int) $s['order']->dealer_id))->pluck('id');
+        $kept = collect($service->lateFeeDispatchOptions((int) $s['order']->dealer_id, null, (int) $used->id))->pluck('id');
+
+        expect($ids->all())->not->toContain((int) $used->id)
+            ->and($ids->all())->toContain((int) $open->id)
+            ->and($kept->all())->toContain((int) $used->id)
+            ->and($service->lateFeeDispatchError((int) $used->id, (int) $s['order']->dealer_id, 10))->not->toBeNull()
+            ->and($service->lateFeeDispatchError((int) $used->id, (int) $s['order']->dealer_id, 10, null, (int) $used->id))->toBeNull();
+    });
 });

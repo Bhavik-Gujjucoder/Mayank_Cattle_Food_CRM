@@ -53,7 +53,7 @@
             <strong>{{ $trip ? $trip->label() : 'Trip' }}</strong>
         </div>
         @if ($canEditTrip)
-            <textarea class="form-control form-control-sm trip-note trip-reference" rows="2" maxlength="100"
+            <textarea class="form-control form-control-sm trip-reference" rows="2" maxlength="100"
                 placeholder="Reference">{{ $trip->reference }}</textarea>
         @elseif ($trip?->reference)
             <div class="trip-reference-text">{{ $trip->reference }}</div>
@@ -158,6 +158,12 @@
                     data-exclude-ids='@json($tripRows->pluck('order_item_id')->map(fn ($id) => (int) $id)->values())'
                     data-url="{{ route('weekly-report.trips.lines.store', [$report->id, $trip->id]) }}">
                     <i class="ti ti-plus"></i><span>Add orders</span>
+                </button>
+                <button type="button" class="btn btn-outline-secondary change-dispatch-date-btn"
+                    data-url="{{ route('weekly-report.trips.date', [$report->id, $trip->id]) }}"
+                    data-label="{{ $trip->label() }}"
+                    data-current="{{ $report->report_date?->toDateString() }}">
+                    <i class="ti ti-calendar"></i><span>Change date</span>
                 </button>
                 <button type="button" class="btn btn-primary save-trip-btn"
                     data-trip-id="{{ $trip->id }}"

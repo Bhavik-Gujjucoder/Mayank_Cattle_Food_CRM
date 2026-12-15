@@ -760,7 +760,9 @@ it('renders weekly report print view with filtered days', function () {
         ->assertViewHas('filters')
         ->assertSee('09 Jul 2026')
         ->assertSee('Confirmed')
-        ->assertSee('Production summary');
+        ->assertSee('Reference')
+        ->assertSee('Production summary')
+        ->assertSee('Dispatch quantities');
 });
 
 it('exports weekly report using dashboard filter param names', function () {
@@ -1081,4 +1083,73 @@ it('dispatches several soda orders immediately and marks the whole trip paid', f
         ->and($dispatch->less_freight_per_qty)->toBeNull()
         ->and((float) $dispatch->accrued_late_fee)->toBe(0.0)
         ->and((int) $ctx['orderItem']->fresh()->pendingQty())->toBe(30);
+});
+
+it('moves a pending daily dispatch trip to another date and shows the option again after the dispatch is deleted', function () {
+    $admin = wrAdmin(['add-dispatch', 'edit-dispatch']);
+    $this->actingAs($admin);
+    $ctx = wrPendingLine('Bag', 40);
+
+    $report = WeeklyReport::create([
+        'report_date' => '2026-12-10',
+        'already_produced' => 0,
+        'created_by' => $admin->id,
+    ]);
+
+    $transporter = User::factory()->create(['status' => 1]);
+    $transporter->assignRole('transporter');
+
+    $this->postJson(route('weekly-report.trips.store', $report), [
+        'dealer_id' => $ctx['dealer']->id,
+        'transport_id' => $transporter->id,
+        'truck_number' => 'GJ-12-AB-1001',
+        'driver_contact' => '9876543210',
+        'lines' => [
+            ['order_item_id' => $ctx['orderItem']->id, 'quantity' => 10],
+        ],
+    ])->assertOk();
+
+    $trip = DispatchTrip::query()->first();
+    $this->get(route('weekly-report.index', ['date' => '2026-12-10']))
+        ->assertOk()
+        ->assertSee('class="btn btn-outline-secondary change-dispatch-date-btn"', false);
+
+    $this->patch(route('weekly-report.trips.date', [$report, $trip]), [
+        'report_date' => '2026-12-18',
+    ])->assertRedirect(route('weekly-report.index', ['date' => '2026-12-18']));
+
+    $target = WeeklyReport::query()->whereDate('report_date', '2026-12-18')->first();
+    $trip->refresh();
+    expect($target)->not->toBeNull()
+        ->and((int) $trip->weekly_report_id)->toBe((int) $target->id)
+        ->and($trip->dispatch_date->toDateString())->toBe('2026-12-18')
+        ->and(WeeklyReportItem::query()->where('dispatch_trip_id', $trip->id)->value('weekly_report_id'))->toBe($target->id);
+
+    $this->postJson(route('weekly-report.trips.confirm', [$target, $trip]), [
+        'mark_paid' => 0,
+        'status' => 0,
+    ])->assertOk();
+
+    $this->get(route('weekly-report.index', ['date' => '2026-12-18']))
+        ->assertOk()
+        ->assertDontSee('class="btn btn-outline-secondary change-dispatch-date-btn"', false);
+
+    $this->patch(route('weekly-report.trips.date', [$target, $trip]), [
+        'report_date' => '2026-12-20',
+    ])->assertRedirect()
+        ->assertSessionHas('error');
+
+    expect($trip->fresh()->dispatch_date->toDateString())->toBe('2026-12-18');
+
+    app(\App\Services\WeeklyReportService::class)->reopenConfirmedTrip($trip->fresh());
+
+    $this->get(route('weekly-report.index', ['date' => '2026-12-18']))
+        ->assertOk()
+        ->assertSee('class="btn btn-outline-secondary change-dispatch-date-btn"', false);
+
+    $this->patch(route('weekly-report.trips.date', [$target, $trip]), [
+        'report_date' => '2026-12-22',
+    ])->assertRedirect(route('weekly-report.index', ['date' => '2026-12-22']));
+
+    expect($trip->fresh()->dispatch_date->toDateString())->toBe('2026-12-22');
 });

@@ -304,6 +304,13 @@ class DeliveryPendingPaymentsExport implements FromArray, WithStyles, WithEvents
             $dateRun->getFont()->setSize(8);
             $dateRun->getFont()->getColor()->setRGB($colors['date']);
 
+            if (! empty($item['product_marks'])) {
+                $rich->createText("\n");
+                $markRun = $rich->createTextRun((string) $item['product_marks']);
+                $markRun->getFont()->setBold(true)->setSize(8);
+                $markRun->getFont()->getColor()->setRGB('334155');
+            }
+
             $sheet->getCell($startLetter . $row)->setValue($rich);
 
             $sheet->getStyle($range)->applyFromArray([

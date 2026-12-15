@@ -702,7 +702,9 @@ class WeeklyReportService
                 $lateFeeError = $this->receivableService->lateFeeDispatchErrorForOrder(
                     $data['late_fee_dispatch_id'] ?? $lateFeeDispatchId,
                     (int) $parentOrder->id,
-                    $lateFee
+                    $lateFee,
+                    null,
+                    $item->late_fee_dispatch_id ? (int) $item->late_fee_dispatch_id : null
                 );
                 if ($lateFeeError) {
                     throw ValidationException::withMessages([
@@ -715,7 +717,9 @@ class WeeklyReportService
             $lateFeeError = $this->receivableService->lateFeeDispatchError(
                 $data['late_fee_dispatch_id'] ?? $lateFeeDispatchId,
                 (int) ($item->order?->dealer_id ?? 0),
-                $lateFee
+                $lateFee,
+                null,
+                $item->late_fee_dispatch_id ? (int) $item->late_fee_dispatch_id : null
             );
             if ($lateFeeError) {
                 throw ValidationException::withMessages([
@@ -1497,6 +1501,84 @@ class WeeklyReportService
         });
     }
 
+    /**
+     * Move a trip that is still pending onto another Daily Dispatch day.
+     */
+    public function changeTripDate(DispatchTrip $trip, string $reportDate): WeeklyReport
+    {
+        $date = Carbon::parse($reportDate)->toDateString();
+        $items = $trip->weeklyItems()->orderBy('id')->get();
+
+        if ($items->isEmpty() || $items->contains(fn (WeeklyReportItem $item) => $item->isLocked()) || $trip->dispatches()->exists()) {
+            throw ValidationException::withMessages([
+                'report_date' => 'The date can be changed only while this trip is still pending.',
+            ]);
+        }
+
+        $currentDate = $trip->report?->report_date?->toDateString() ?? $trip->dispatch_date?->toDateString();
+        if ($currentDate === $date) {
+            throw ValidationException::withMessages([
+                'report_date' => 'This trip is already on that date.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($trip, $items, $date) {
+            $target = $this->findOrCreateDayReport($date);
+            $maxSort = (int) $target->items()->max('sort_order');
+
+            $trip->update([
+                'weekly_report_id' => $target->id,
+                'dispatch_date' => $date,
+            ]);
+
+            foreach ($items as $index => $item) {
+                $item->update([
+                    'weekly_report_id' => $target->id,
+                    'sort_order' => $maxSort + $index + 1,
+                ]);
+            }
+
+            return $target;
+        });
+    }
+
+    /**
+     * Move one pending Daily Dispatch row onto another day.
+     * A row that still belongs to an open trip moves the whole trip.
+     */
+    public function changeItemDate(WeeklyReportItem $item, string $reportDate): WeeklyReport
+    {
+        if ($item->isLocked() || $item->dispatch_id) {
+            throw ValidationException::withMessages([
+                'report_date' => 'The date can be changed only while this order is still pending.',
+            ]);
+        }
+
+        $trip = $item->dispatch_trip_id ? $item->trip : null;
+        if ($trip && ! $trip->dispatches()->exists() && $trip->weeklyItems()->where('status', WeeklyReportItem::STATUS_CONFIRMED)->doesntExist()) {
+            return $this->changeTripDate($trip, $reportDate);
+        }
+
+        $date = Carbon::parse($reportDate)->toDateString();
+        $currentDate = $item->report?->report_date?->toDateString();
+        if ($currentDate === $date) {
+            throw ValidationException::withMessages([
+                'report_date' => 'This order is already on that date.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($item, $date) {
+            $target = $this->findOrCreateDayReport($date);
+            $maxSort = (int) $target->items()->max('sort_order');
+            $item->update([
+                'weekly_report_id' => $target->id,
+                'sort_order' => $maxSort + 1,
+            ]);
+
+            return $target;
+        });
+    }
+
     public function deleteTrip(DispatchTrip $trip): void
     {
         $items = $trip->weeklyItems()
@@ -1543,7 +1625,9 @@ class WeeklyReportService
         $lateFeeError = $this->receivableService->lateFeeDispatchError(
             $data['late_fee_dispatch_id'] ?? $trip->late_fee_dispatch_id,
             (int) $trip->dealer_id,
-            $lateFee
+            $lateFee,
+            null,
+            $trip->late_fee_dispatch_id ? (int) $trip->late_fee_dispatch_id : null
         );
         if ($lateFeeError) {
             throw ValidationException::withMessages([

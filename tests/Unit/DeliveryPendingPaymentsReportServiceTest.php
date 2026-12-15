@@ -3,6 +3,7 @@
 use App\Models\BrandManagement;
 use App\Models\DealerManagement;
 use App\Models\DispatchManagement;
+use App\Models\DispatchTrip;
 use App\Models\OrderItem;
 use App\Models\OrderManagement;
 use App\Models\Product;
@@ -424,5 +425,69 @@ describe('build', function () {
         expect(collect($row['orders'])->pluck('order_id')->all())->toBe([(int) $s['order']->id])
             ->and(collect($row['pending_days_items'])->pluck('order_id')->unique()->all())
                 ->toBe([(int) $s['order']->id]);
+    });
+
+    it('shows first letters of included trip products under the day count', function () {
+        $s = dprsSetup();
+        $s['product']->update([
+            'name' => 'cotton cake',
+            'show_first_letter_on_payment_days' => 1,
+        ]);
+        $maize = Product::create([
+            'name' => 'maize',
+            'brand_id' => $s['brand']->id,
+            'unit' => 'Bag',
+            'price' => 50,
+            'status' => 1,
+            'show_first_letter_on_payment_days' => 1,
+        ]);
+        $leftOut = Product::create([
+            'name' => 'bran',
+            'brand_id' => $s['brand']->id,
+            'unit' => 'Bag',
+            'price' => 50,
+            'status' => 1,
+            'show_first_letter_on_payment_days' => 0,
+        ]);
+
+        $makeItem = function (Product $product) use ($s) {
+            return OrderItem::create([
+                'order_id' => $s['order']->id,
+                'product_id' => $product->id,
+                'qty' => 2,
+                'unit_price' => 50,
+                'total_price' => 100,
+            ]);
+        };
+
+        $trip = DispatchTrip::create([
+            'dealer_id' => $s['dealer']->id,
+            'dispatch_date' => '2026-01-01',
+            'status' => DispatchManagement::STATUS_PARTIAL,
+            'partial_paid_amount' => 50,
+        ]);
+
+        $lines = [
+            [$s['product'], $s['orderItem']],
+            [$maize, $makeItem($maize)],
+            [$s['product'], $makeItem($s['product'])],
+            [$leftOut, $makeItem($leftOut)],
+        ];
+        foreach ($lines as [$product, $item]) {
+            dprsDispatch($s, [
+                'dispatch_trip_id' => $trip->id,
+                'order_item_id' => $item->id,
+                'product_id' => $product->id,
+                'dispatch_date' => '2026-01-01',
+                'no_of_bags' => 2,
+                'status' => DispatchManagement::STATUS_PARTIAL,
+            ]);
+        }
+
+        $service = new DeliveryPendingPaymentsReportService(new PaymentReceivableService());
+        $item = $service->build()->first()['rows'][0]['pending_days_items'][0];
+
+        expect($item['product_marks'])->toBe('C M')
+            ->and($item['partial_paid'])->toBeTrue();
     });
 });

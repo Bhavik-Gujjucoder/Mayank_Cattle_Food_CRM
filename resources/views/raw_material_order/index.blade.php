@@ -47,6 +47,60 @@
 @endsection
 @section('content')
 
+<div class="row detials-gc-user">
+    <div class="col-lg-4 col-sm-6 d-flex">
+        <div class="card flex-fill total-dealers">
+            <div class="card-body">
+                <div class="d-flex align-items-center justify-content-between">
+                    <span class="avatar avatar-md rounded bg-dark mb-3">
+                        <i class="ti ti-package fs-16"></i>
+                    </span>
+                </div>
+                <div class="d-flex align-items-center justify-content-between">
+                    <div>
+                        <h2 class="mb-1" id="orderTotalQtyCard">0</h2>
+                        <p class="fs-13">Total Qty</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-4 col-sm-6 d-flex">
+        <div class="card flex-fill total-dispatch-request">
+            <div class="card-body">
+                <div class="d-flex align-items-center justify-content-between">
+                    <span class="avatar avatar-md rounded bg-dark mb-3">
+                        <i class="ti ti-clock-hour-4 fs-16"></i>
+                    </span>
+                </div>
+                <div class="d-flex align-items-center justify-content-between">
+                    <div>
+                        <h2 class="mb-1" id="orderPendingQtyCard">0</h2>
+                        <p class="fs-13">Pending Qty</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-4 col-sm-6 d-flex">
+        <div class="card flex-fill total-raw-materials">
+            <div class="card-body">
+                <div class="d-flex align-items-center justify-content-between">
+                    <span class="avatar avatar-md rounded bg-dark mb-3">
+                        <i class="ti ti-circle-check fs-16"></i>
+                    </span>
+                </div>
+                <div class="d-flex align-items-center justify-content-between">
+                    <div>
+                        <h2 class="mb-1" id="orderReceivedQtyCard">0</h2>
+                        <p class="fs-13">Received Qty</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="card raw-material-module">
     <div class="card-header">
         <div class="cls-cardhed-part">
@@ -181,6 +235,7 @@
                         <th class="no-sort" scope="col">Sr No</th>
                         <th scope="col">Supplier Broker</th>
                         <th scope="col">Supplier</th>
+                        <th class="no-sort" scope="col">Materials</th>
                         <th scope="col">Price Basis</th>
                         <th scope="col">Order Date</th>
                         <th scope="col">Total Qty</th>
@@ -254,6 +309,16 @@ withDataTable(function () {
             d.date_to = $('#dateTo').val();
         }
     });
+    function formatCardQty(value) {
+        return Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 }) + ' tons';
+    }
+    $('#raw_material_order_table').on('xhr.dt', function (_e, _settings, json) {
+        var summary = (json && json.qty_summary) || {};
+        $('#orderTotalQtyCard').text(formatCardQty(summary.total));
+        $('#orderPendingQtyCard').text(formatCardQty(summary.pending));
+        $('#orderReceivedQtyCard').text(formatCardQty(summary.received));
+    });
+
     var raw_material_order_table = $('#raw_material_order_table').DataTable($.extend({}, dataTablePageMemory('#raw_material_order_table', [
         { selector: '#statusFilter', key: 'status', select2: true },
         { selector: '#supplierFilter', key: 'supplier_id', select2: true },
@@ -275,6 +340,7 @@ withDataTable(function () {
             { data: 'DT_RowIndex', name: 'DT_RowIndex', orderable: false, searchable: false },
             { data: 'supplier_broker_name', name: 'supplier_broker_name', searchable: false },
             { data: 'supplier_name', name: 'supplier_name', searchable: false },
+            { data: 'material_names', name: 'material_names', orderable: false, searchable: false },
             { data: 'price_basis', name: 'price_basis', searchable: false },
             { data: 'order_date', name: 'order_date', searchable: false },
             { data: 'total_qty', name: 'total_qty', searchable: false },

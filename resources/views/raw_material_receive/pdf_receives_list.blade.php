@@ -29,6 +29,8 @@
                 <th>Price / Amount</th>
                 <th>Freight</th>
                 <th>Vehicle No</th>
+                <th>Bill No</th>
+                <th>On Road Date</th>
                 <th>Received Date</th>
                 <th>Status</th>
                 <th>Payment</th>
@@ -49,6 +51,8 @@
                     <td>₹ {{ number_format($price, 3) }}/kg<br><span class="freight-sub">Total: ₹ {{ number_format($total, 2) }}</span></td>
                     <td>{!! \App\Services\RawMaterialCacheService::receiveFreightPdfHtml($receive) !!}</td>
                     <td>{{ $receive->vehicle_number ?: '—' }}</td>
+                    <td>{{ $receive->bill_no ?: '—' }}</td>
+                    <td>{{ $receive->on_road_date?->format('d M Y') ?? '—' }}</td>
                     <td>{{ $receive->received_date?->format('d M Y') ?? '—' }}</td>
                     <td>{{ \App\Services\RawMaterial\RawMaterialFilterService::receiveStatusLabel((int) $receive->status) }}</td>
                     <td>{{ (int) $receive->payment_status === 1 ? 'Paid' : 'Unpaid' }}</td>

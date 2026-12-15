@@ -151,4 +151,58 @@ class WeeklyReport extends Model
 
         return $this->items()->where('status', WeeklyReportItem::STATUS_CONFIRMED)->exists();
     }
+
+    /**
+     * Retail totals by unit, and soda totals by product, for this date.
+     *
+     * @return array{retail: list<array{unit: string, qty: float}>, soda: list<array{name: string, unit: string, qty: float}>}
+     */
+    public function dispatchQuantityBreakdown(): array
+    {
+        if ($this->relationLoaded('items')) {
+            $this->items->loadMissing([
+                'product:id,name,unit',
+                'order:id,order_type',
+            ]);
+            $items = $this->items;
+        } else {
+            $items = $this->items()->with([
+                'product:id,name,unit',
+                'order:id,order_type',
+            ])->get();
+        }
+
+        $retailByUnit = [];
+        $sodaByProduct = [];
+        foreach ($items as $item) {
+            $type = $item->order?->order_type ?: OrderManagement::TYPE_SODA;
+            $qty = (float) $item->quantity;
+            $unit = (string) ($item->product?->unit ?? '');
+            if ($type === OrderManagement::TYPE_RETAIL) {
+                $retailByUnit[$unit] = ($retailByUnit[$unit] ?? 0) + $qty;
+                continue;
+            }
+            $key = (int) $item->product_id.'|'.$unit;
+            if (! isset($sodaByProduct[$key])) {
+                $sodaByProduct[$key] = [
+                    'name' => $item->product?->name ?: 'Unknown product',
+                    'unit' => $unit,
+                    'qty' => 0.0,
+                ];
+            }
+            $sodaByProduct[$key]['qty'] += $qty;
+        }
+
+        uasort($sodaByProduct, fn ($a, $b) => strcasecmp($a['name'], $b['name']));
+
+        $retail = [];
+        foreach ($retailByUnit as $unit => $qty) {
+            $retail[] = ['unit' => (string) $unit, 'qty' => (float) $qty];
+        }
+
+        return [
+            'retail' => $retail,
+            'soda' => array_values($sodaByProduct),
+        ];
+    }
 }

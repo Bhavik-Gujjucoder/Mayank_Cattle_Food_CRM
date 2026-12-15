@@ -55,6 +55,17 @@ class ProductController extends Controller
                         . ($on ? ' checked' : '') . '>'
                         . '</div>';
                 })
+                ->addColumn('payment_days_letter', function ($row) use ($canEdit) {
+                    $on = (int) $row->show_first_letter_on_payment_days === 1;
+                    if (! $canEdit) {
+                        return $on ? 'Yes' : 'No';
+                    }
+
+                    return '<div class="form-check form-switch mb-0" title="Show this product\'s first letter under the day count on Payment Receivable">'
+                        . '<input type="checkbox" class="form-check-input payment-days-letter-toggle" data-id="' . $row->id . '"'
+                        . ($on ? ' checked' : '') . '>'
+                        . '</div>';
+                })
                 ->addColumn('action', function ($row) use ($canEdit, $canDelete) {
                     $edit_btn = '<a href="javascript:void(0)" class="dropdown-item edit-btn" data-id="' . $row->id . '">
                                     <i class="ti ti-edit text-warning"></i> Edit
@@ -79,7 +90,7 @@ class ProductController extends Controller
 
                     return $action_btn;
                 })
-                ->rawColumns(['checkbox', 'status', 'production_summary', 'action'])
+                ->rawColumns(['checkbox', 'status', 'production_summary', 'payment_days_letter', 'action'])
                 ->make(true);
         }
 
@@ -98,6 +109,7 @@ class ProductController extends Controller
             'price'    => 'nullable|numeric|min:0',
             'status'   => 'required|in:0,1',
             'include_in_production_summary' => 'nullable|in:0,1',
+            'show_first_letter_on_payment_days' => 'nullable|in:0,1',
         ], [
             'name.required'     => 'Product name is required.',
             'name.unique'       => 'Product name already exists.',
@@ -120,6 +132,7 @@ class ProductController extends Controller
             'include_in_production_summary' => $request->exists('include_in_production_summary')
                 ? ($request->boolean('include_in_production_summary') ? 1 : 0)
                 : 1,
+            'show_first_letter_on_payment_days' => $request->boolean('show_first_letter_on_payment_days') ? 1 : 0,
         ]);
 
         return response()->json(['success' => true, 'message' => 'Product created successfully.']);
@@ -145,6 +158,7 @@ class ProductController extends Controller
             'price'    => 'nullable|numeric|min:0',
             'status'   => 'required|in:0,1',
             'include_in_production_summary' => 'nullable|in:0,1',
+            'show_first_letter_on_payment_days' => 'nullable|in:0,1',
         ], [
             'name.required'     => 'Product name is required.',
             'name.unique'       => 'Product name already exists.',
@@ -167,6 +181,7 @@ class ProductController extends Controller
             'include_in_production_summary' => $request->exists('include_in_production_summary')
                 ? ($request->boolean('include_in_production_summary') ? 1 : 0)
                 : 1,
+            'show_first_letter_on_payment_days' => $request->boolean('show_first_letter_on_payment_days') ? 1 : 0,
         ]);
 
         return response()->json(['success' => true, 'message' => 'Product updated successfully.']);
@@ -187,6 +202,24 @@ class ProductController extends Controller
             'message' => $product->include_in_production_summary
                 ? 'This product is included in the production summary.'
                 : 'This product is left out of the production summary.',
+        ]);
+    }
+
+    public function togglePaymentDaysLetter(Request $request, Product $product)
+    {
+        $request->validate([
+            'show_first_letter_on_payment_days' => 'required|in:0,1',
+        ]);
+
+        $product->update([
+            'show_first_letter_on_payment_days' => $request->boolean('show_first_letter_on_payment_days') ? 1 : 0,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => $product->show_first_letter_on_payment_days
+                ? 'This product\'s first letter will show under payment receivable days.'
+                : 'This product\'s first letter is left off payment receivable days.',
         ]);
     }
 

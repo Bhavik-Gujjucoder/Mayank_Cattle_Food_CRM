@@ -51,6 +51,9 @@
                         @if (!empty($item['partial_paid']))
                             <span class="dpp-day-chip-due">{{ PaymentReceivableService::formatMoney((float) ($item['balance_due'] ?? 0)) }}</span>
                         @endif
+                        @if (!empty($item['product_marks']))
+                            <span class="dpp-day-chip-mark">{{ $item['product_marks'] }}</span>
+                        @endif
                         @if (!empty($item['order_code']))
                             <span class="dpp-day-chip-order">{!! \App\Models\DispatchTrip::formatHtml($item['order_code']) !!}</span>
                         @endif

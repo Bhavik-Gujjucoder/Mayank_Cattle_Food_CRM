@@ -44,6 +44,8 @@ class OrderReceivesSheet implements FromCollection, WithHeadings, WithStyles, Wi
             'Material',
             'Qty (tons)',
             'Freight',
+            'Bill No',
+            'On Road Date',
             'Received Date',
             'Status',
         ]);
@@ -64,6 +66,8 @@ class OrderReceivesSheet implements FromCollection, WithHeadings, WithStyles, Wi
                 $receive->rawMaterial?->name ?? '—',
                 rmQty($receive->qty),
                 RawMaterialCacheService::receiveFreightPlain($receive),
+                $receive->bill_no ?: '—',
+                $receive->on_road_date?->format('d-m-Y') ?? '—',
                 $receive->received_date?->format('d-m-Y') ?? '—',
                 RawMaterialFilterService::receiveStatusLabel((int) $receive->status),
             ]);

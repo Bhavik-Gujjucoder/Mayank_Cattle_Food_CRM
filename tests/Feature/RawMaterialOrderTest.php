@@ -275,6 +275,10 @@ describe('index', function () {
             ->assertSee('Pending Qty', false)
             ->assertSee('Write Off', false)
             ->assertSee('Price/kg', false)
+            ->assertSee('>Materials<', false)
+            ->assertSee('id="orderTotalQtyCard"', false)
+            ->assertSee('id="orderPendingQtyCard"', false)
+            ->assertSee('id="orderReceivedQtyCard"', false)
             ->assertDontSee('>Order ID<', false)
             ->assertDontSee('>Total Price<', false)
             ->assertDontSee('>Supplier Order ID<', false);
@@ -301,7 +305,23 @@ describe('index', function () {
 
         expect($row['received_qty'])->toBe(rmQtyFormat(4) . ' tons')
             ->and($row['pending_qty'])->toBe(rmQtyFormat(6) . ' tons')
-            ->and($row['price_per_kg'])->toBe('₹ ' . number_format(125.5, 3));
+            ->and($row['price_per_kg'])->toBe('₹ ' . number_format(125.5, 3))
+            ->and($row['material_names'])->toBe($s['material']->name);
+    });
+
+    it('sums total, pending and received qty from the filtered order lines', function () {
+        $s = rmoSetup();
+        $s['item']->update(['received_qty' => 4, 'pending_qty' => 6]);
+
+        $summary = actingAs(rmoActor(['view-raw-material-purchas-order']))
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.order.index'))
+            ->assertOk()
+            ->json('qty_summary');
+
+        expect((float) $summary['total'])->toEqual(10.0)
+            ->and((float) $summary['pending'])->toEqual(6.0)
+            ->and((float) $summary['received'])->toEqual(4.0);
     });
 
     it('filters orders by status in AJAX response', function () {

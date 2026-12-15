@@ -72,6 +72,30 @@
                                 @enderror
                             </div>
                         </div>
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label class="col-form-label">Sheet Text</label>
+                                <input type="text" maxlength="80"
+                                    class="form-control @error('drive_sheet_text') is-invalid @enderror"
+                                    name="drive_sheet_text" placeholder="Daily Sheet"
+                                    value="{{ old('drive_sheet_text', getSetting('drive_sheet_text')) }}">
+                                @error('drive_sheet_text')
+                                    <span class="invalid-feedback">{{ $message }}</span>
+                                @enderror
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label class="col-form-label">Drive Sheet Link</label>
+                                <input type="url"
+                                    class="form-control @error('drive_sheet_link') is-invalid @enderror"
+                                    name="drive_sheet_link" placeholder="https://docs.google.com/spreadsheets/..."
+                                    value="{{ old('drive_sheet_link', getSetting('drive_sheet_link')) }}">
+                                @error('drive_sheet_link')
+                                    <span class="invalid-feedback">{{ $message }}</span>
+                                @enderror
+                            </div>
+                        </div>
                     </div>
                     <div class="d-flex align-items-center justify-content-end mt-3">
                         <button type="submit" class="btn btn-primary">Save</button>

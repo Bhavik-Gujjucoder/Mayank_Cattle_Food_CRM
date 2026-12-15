@@ -46,8 +46,19 @@ class RawMaterialOrderController extends Controller
                 ->withSum('items as received_qty_total', 'received_qty')
                 ->withSum('items as pending_qty_total', 'pending_qty')
                 ->withSum('items as write_off_qty_total', 'write_off_qty')
-                ->with(['items:id,raw_material_order_id,price'])
+                ->with(['items:id,raw_material_order_id,raw_material_id,price', 'items.rawMaterial:id,name'])
                 ->reorder();
+
+            $orderIds = (clone $query)->pluck('raw_material_orders.id');
+            $totals = RawMaterialOrderItem::query()
+                ->whereIn('raw_material_order_id', $orderIds)
+                ->selectRaw('COALESCE(SUM(total_qty), 0) as total_qty, COALESCE(SUM(pending_qty), 0) as pending_qty, COALESCE(SUM(received_qty), 0) as received_qty')
+                ->first();
+            $qtySummary = [
+                'total' => rmQty($totals->total_qty ?? 0),
+                'pending' => rmQty($totals->pending_qty ?? 0),
+                'received' => rmQty($totals->received_qty ?? 0),
+            ];
 
             return DataTables::of($query)
                 ->skipAutoFilter()
@@ -78,6 +89,15 @@ class RawMaterialOrderController extends Controller
                 ->addIndexColumn()
                 ->addColumn('supplier_broker_name', fn($row) => e($row->supplierBroker?->name ?? '—'))
                 ->addColumn('supplier_name', fn($row) => e($row->supplier?->name ?? '—'))
+                ->addColumn('material_names', function ($row) {
+                    $names = $row->items
+                        ->map(fn ($item) => $item->rawMaterial?->name)
+                        ->filter()
+                        ->unique()
+                        ->values();
+
+                    return e($names->isEmpty() ? '—' : $names->implode(', '));
+                })
                 ->editColumn('price_basis', fn($row) => e($row->price_basis ?: '—'))
                 ->editColumn('order_date', fn($row) => $row->order_date?->format('d M Y') ?? '—')
                 ->editColumn('total_qty', fn($row) => rmQtyFormat($row->total_qty) . ' tons')
@@ -117,6 +137,7 @@ class RawMaterialOrderController extends Controller
                     return '<div class="dropdown table-action"><a href="#" class="action-icon" data-bs-toggle="dropdown"><i class="fa fa-ellipsis-v"></i></a><div class="dropdown-menu dropdown-menu-right">' . $view . $edit . $writeOff . $cancel . $exportExcel . $exportPdf . $delete . '</div></div>';
                 })
                 ->rawColumns(['status', 'checkbox', 'action'])
+                ->with('qty_summary', $qtySummary)
                 ->make(true);
         }
 

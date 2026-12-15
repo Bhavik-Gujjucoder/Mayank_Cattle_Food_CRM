@@ -475,6 +475,7 @@
                                 @endif
                             </ul>
                         </div>
+                        {{-- Full Export is hidden for now. Routes stay in place.
                         <div class="btn-group">
                             <button type="button" class="btn btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
                                 <i class="ti ti-database-export me-2"></i>Full Export
@@ -507,6 +508,7 @@
                                 @endif
                             </ul>
                         </div>
+                        --}}
                     @endcan
                     @can('add-order')
                         <a href="{{ route('order.import-sample', ['order_type' => 'soda']) }}" class="btn btn-outline-primary">
@@ -607,8 +609,10 @@
                         <th scope="col">Brand</th>
                         <th scope="col">Dealer / Party</th>
                         <th scope="col">Order Date</th>
+                        <th scope="col" class="no-sort text-center">Ordered</th>
+                        <th scope="col" class="no-sort text-center">Pending</th>
+                        <th scope="col" class="no-sort text-center">Dispatched</th>
                         <th scope="col" class="no-sort">Amount</th>
-                        <th scope="col" class="no-sort">Dispatch</th>
                         <th scope="col" class="no-sort">Due Charges</th>
                         <th scope="col" class="no-sort">Returns</th>
                         <th scope="col">Payment Status</th>
@@ -857,14 +861,29 @@
                     searchable: false
                 },
                 {
-                    data: 'amount_summary',
-                    name: 'amount_summary',
+                    data: 'first_ordered',
+                    name: 'first_ordered',
                     orderable: false,
-                    searchable: false
+                    searchable: false,
+                    className: 'text-center'
                 },
                 {
-                    data: 'dispatch_summary',
-                    name: 'dispatch_summary',
+                    data: 'first_pending',
+                    name: 'first_pending',
+                    orderable: false,
+                    searchable: false,
+                    className: 'text-center'
+                },
+                {
+                    data: 'first_dispatched',
+                    name: 'first_dispatched',
+                    orderable: false,
+                    searchable: false,
+                    className: 'text-center'
+                },
+                {
+                    data: 'amount_summary',
+                    name: 'amount_summary',
                     orderable: false,
                     searchable: false
                 },

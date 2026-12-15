@@ -251,6 +251,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->name('weekly-report.trips.lines.store');
     Route::match(['put', 'patch'], 'weekly-report/{weeklyReport}/trips/{dispatchTrip}/lines', [WeeklyReportController::class, 'saveTrip'])
         ->name('weekly-report.trips.save');
+    Route::match(['put', 'patch'], 'weekly-report/{weeklyReport}/trips/{dispatchTrip}/date', [WeeklyReportController::class, 'changeTripDate'])
+        ->name('weekly-report.trips.date');
+    Route::match(['put', 'patch'], 'weekly-report/{weeklyReport}/items/{weeklyReportItem}/date', [WeeklyReportController::class, 'changeItemDate'])
+        ->name('weekly-report.items.date');
     Route::delete('weekly-report/{weeklyReport}/trips/{dispatchTrip}', [WeeklyReportController::class, 'destroyTrip'])
         ->name('weekly-report.trips.destroy');
     Route::post('weekly-report/{weeklyReport}/trips/{dispatchTrip}/mark-paid', [WeeklyReportController::class, 'markTripPaid'])
@@ -485,6 +489,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->name('product.update')->middleware('permission:edit-product');
     Route::patch('product/{product}/production-summary', [ProductController::class, 'toggleProductionSummary'])
         ->name('product.productionSummary')->middleware('permission:edit-product');
+    Route::patch('product/{product}/payment-days-letter', [ProductController::class, 'togglePaymentDaysLetter'])
+        ->name('product.paymentDaysLetter')->middleware('permission:edit-product');
     Route::delete('product/{product}', [ProductController::class, 'destroy'])
         ->name('product.destroy')->middleware('permission:delete-product');
     Route::post('/product/bulk-delete', [ProductController::class, 'bulkDelete'])

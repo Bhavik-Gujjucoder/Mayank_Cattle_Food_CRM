@@ -254,7 +254,7 @@ class RawMaterialCacheService
     public static function receivableOrders(?RawMaterialReceive $editingReceive = null)
     {
         return RawMaterialOrder::query()
-            ->with(['supplier', 'supplierBroker', 'items'])
+            ->with(['supplier', 'supplierBroker', 'items.rawMaterial'])
             ->whereIn('status', [0, 1, 2])
             ->orderByDesc('id')
             ->get()

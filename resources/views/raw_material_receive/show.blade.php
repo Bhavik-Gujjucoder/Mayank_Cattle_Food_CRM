@@ -22,6 +22,7 @@
                     <button type="button" class="btn btn-success btn-sm mark-received-btn"
                         data-url="{{ route('raw-material.receive.markReceived', $receive->id) }}"
                         data-received-date="{{ $receive->received_date?->format('Y-m-d') }}"
+                        data-on-road-date="{{ $receive->on_road_date?->format('Y-m-d') }}"
                         data-material="{{ $receive->rawMaterial?->name }}">
                         <i class="ti ti-check me-1"></i>Mark Received
                     </button>
@@ -81,8 +82,16 @@
                 <div class="fw-semibold">{{ $receive->vehicle_number ?: '—' }}</div>
             </div>
             <div class="col-12 col-sm-6 col-md-4 mb-3">
+                <label class="col-form-label text-muted">Bill No</label>
+                <div class="fw-semibold">{{ $receive->bill_no ?: '—' }}</div>
+            </div>
+            <div class="col-12 col-sm-6 col-md-4 mb-3">
                 <label class="col-form-label text-muted">Order Date</label>
                 <div class="fw-semibold">{{ $receive->order?->order_date?->format('d M Y') ?? '—' }}</div>
+            </div>
+            <div class="col-12 col-sm-6 col-md-4 mb-3">
+                <label class="col-form-label text-muted">On Road Date</label>
+                <div class="fw-semibold">{{ $receive->on_road_date?->format('d M Y') ?? '—' }}</div>
             </div>
             <div class="col-12 col-sm-6 col-md-4 mb-3">
                 <label class="col-form-label text-muted">Received Date</label>

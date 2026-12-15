@@ -150,6 +150,36 @@ class DeliveryPendingPaymentsReportService
     }
 
     /**
+     * First capital letter of each included product on a trip, in line order.
+     * A product that appears twice contributes one letter.
+     *
+     * @param  iterable<int, DispatchManagement>  $dispatches
+     */
+    public static function productMarks(iterable $dispatches): string
+    {
+        $seen = [];
+        $letters = [];
+
+        foreach ($dispatches as $dispatch) {
+            $product = $dispatch->product;
+            if (! $product || (int) $product->show_first_letter_on_payment_days !== 1) {
+                continue;
+            }
+            if (isset($seen[$product->id])) {
+                continue;
+            }
+            $seen[$product->id] = true;
+            $name = trim((string) $product->name);
+            if ($name === '') {
+                continue;
+            }
+            $letters[] = mb_strtoupper(mb_substr($name, 0, 1));
+        }
+
+        return implode(' ', $letters);
+    }
+
+    /**
      * Unique broker names for the orders still on this dealer row.
      *
      * @param  array<int, array{broker_name?: string}>  $orders
@@ -183,6 +213,7 @@ class DeliveryPendingPaymentsReportService
             ->with([
                 'lateFeeDispatch.order:id,unique_order_id',
                 'dispatches.orderItem:id,unit_price',
+                'dispatches.product:id,name,show_first_letter_on_payment_days',
                 'dispatches.order:id,unique_order_id,brand_id,dealer_id,broker_id,payment_type,order_type,party_name',
                 'dispatches.order.brand:id,name',
                 'dispatches.order.broker:id,name',
@@ -346,6 +377,7 @@ class DeliveryPendingPaymentsReportService
             'partial_paid' => (int) $trip->status === DispatchManagement::STATUS_PARTIAL
                 && (float) ($trip->partial_paid_amount ?? 0) > 0,
             'payment_type' => $this->receivableService->paymentTypeFor($order),
+            'product_marks' => self::productMarks($trip->dispatches),
         ];
     }
 

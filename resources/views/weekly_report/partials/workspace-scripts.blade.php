@@ -510,12 +510,12 @@
         bindDispatchSort($block, reorderUrl);
         refreshDispatchCounts($block);
 
-        $block.find('.weekly-report-items-body tr[data-locked="0"]').each(function () {
+        $block.find('.weekly-report-items-body tr[data-locked="0"], .weekly-report-items-body tr.wr-trip-header').each(function () {
             var $row = $(this);
             var tid = $row.find('.wr-transport-select').val();
             var $truck = $row.find('.wr-truck-select');
-            if (tid) {
-                loadTrucks($truck, tid, $truck.data('current'), $row.find('.item-contact'));
+            if (tid && $truck.length) {
+                loadTrucks($truck, tid, $truck.data('current'), $row.find('.item-contact, .trip-driver-contact'));
             }
         });
 
@@ -1208,6 +1208,41 @@
         $(this).text('Trip set to Paid');
     });
 
+    $(document).on('click', '.change-dispatch-date-btn', function () {
+        var $btn = $(this);
+        var modalEl = document.getElementById('changeDispatchDateModal');
+        if (!modalEl) {
+            return;
+        }
+        var label = $btn.data('label') || 'this entry';
+        $('#changeDispatchDateForm').attr('action', $btn.data('url') || '');
+        $('#changeDispatchDateLabel').text('Move ' + label + ' to another Daily Dispatch day. This stays available until it is confirmed.');
+        $('#changeDispatchDateError').addClass('d-none');
+        var input = document.getElementById('changeDispatchDateInput');
+        if (input._flatpickr) {
+            input._flatpickr.setDate($btn.data('current') || '', false);
+        } else {
+            $(input).val($btn.data('current') || '');
+        }
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    });
+
+    var changeDateInput = document.getElementById('changeDispatchDateInput');
+    if (changeDateInput && typeof flatpickr === 'function' && !changeDateInput._flatpickr) {
+        flatpickr(changeDateInput, {
+            dateFormat: 'Y-m-d',
+            altInput: true,
+            altFormat: 'd-m-Y',
+            allowInput: true
+        });
+    }
+    $('#changeDispatchDateForm').on('submit', function (e) {
+        if (!$.trim($('#changeDispatchDateInput').val())) {
+            e.preventDefault();
+            $('#changeDispatchDateError').removeClass('d-none');
+        }
+    });
+
     $(document).on('click', '.save-trip-btn', function () {
         var $btn = $(this);
         var $header = $btn.closest('tr');
@@ -1219,7 +1254,7 @@
         var tripTransport = $header.find('.wr-transport-select').val() || null;
         var tripTruck = $header.find('.wr-truck-select').val() || null;
         var tripContact = $header.find('.trip-driver-contact').val();
-        var $tripNote = $header.find('.trip-note');
+        var $tripNote = $header.find('.trip-note').not('.trip-reference');
         var tripNote = $tripNote.length ? ($tripNote.val() || null) : null;
         var $tripReference = $header.find('.trip-reference');
         $header.closest('tbody').find('tr[data-trip-id="' + $btn.data('trip-id') + '"][data-locked="0"]').each(function () {

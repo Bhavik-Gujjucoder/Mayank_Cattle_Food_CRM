@@ -225,6 +225,20 @@
                 <h2 class="mb-1 text-white">Welcome Back, {{ $user_name }}</h2>
                 <p class="text-light"></p>
             </div>
+            @php
+                $sheetText = trim(getSetting('drive_sheet_text'));
+                $sheetLink = trim(getSetting('drive_sheet_link'));
+                $sheetScheme = parse_url($sheetLink, PHP_URL_SCHEME);
+                $sheetLinkOk = $sheetText !== ''
+                    && filter_var($sheetLink, FILTER_VALIDATE_URL)
+                    && in_array($sheetScheme, ['http', 'https'], true);
+            @endphp
+            @if ($sheetLinkOk)
+                <a href="{{ $sheetLink }}" target="_blank" rel="noopener noreferrer"
+                    class="btn btn-white btn-md mb-3" id="dashboardDriveSheetBtn">
+                    <i class="ti ti-file-spreadsheet me-1"></i>{{ $sheetText }}
+                </a>
+            @endif
         </div>
     </div>
     @canany(['view-order', 'export-raw-material-purchas-order', 'raw-material-daily-summary', 'add-order'])
@@ -375,6 +389,7 @@
 {{-- {{dd(Auth::user()->getPermissionsViaRoles())}} --}}
 @can('view-weekly-report')
     @include('dashboard.partials.current_day_report_widget')
+    @include('weekly_report.partials.change-date-modal')
 @endcan
 
 @can('raw-material-daily-summary')

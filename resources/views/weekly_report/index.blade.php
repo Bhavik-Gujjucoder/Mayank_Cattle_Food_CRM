@@ -233,6 +233,8 @@
 
 @include('weekly_report.partials.quick-add-modals')
 
+@include('weekly_report.partials.change-date-modal')
+
 @endsection
 
 @section('script')

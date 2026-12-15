@@ -7,6 +7,43 @@
 @endsection
 @section('content')
 
+<div class="row detials-gc-user">
+    <div class="col-lg-6 col-sm-6 d-flex">
+        <div class="card flex-fill total-dispatch-request">
+            <div class="card-body">
+                <div class="d-flex align-items-center justify-content-between">
+                    <span class="avatar avatar-md rounded bg-dark mb-3">
+                        <i class="ti ti-truck fs-16"></i>
+                    </span>
+                </div>
+                <div class="d-flex align-items-center justify-content-between">
+                    <div>
+                        <h2 class="mb-1" id="onRoadQtyCard">0</h2>
+                        <p class="fs-13">On Road Qty</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-6 col-sm-6 d-flex">
+        <div class="card flex-fill total-raw-materials">
+            <div class="card-body">
+                <div class="d-flex align-items-center justify-content-between">
+                    <span class="avatar avatar-md rounded bg-dark mb-3">
+                        <i class="ti ti-package fs-16"></i>
+                    </span>
+                </div>
+                <div class="d-flex align-items-center justify-content-between">
+                    <div>
+                        <h2 class="mb-1" id="receivedQtyCard">0</h2>
+                        <p class="fs-13">Received Qty</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="card raw-material-module">
     <div class="card-header">
         <div class="cls-cardhed-part">
@@ -108,6 +145,8 @@
                         <th scope="col">Price / Amount</th>
                         <th scope="col">Freight</th>
                         <th scope="col">Vehicle No</th>
+                        <th scope="col">Bill No</th>
+                        <th scope="col">On Road Date</th>
                         <th scope="col">Received Date</th>
                         <th scope="col">Status</th>
                         <th scope="col">Payment</th>
@@ -159,6 +198,15 @@ withDataTable(function () {
             d.date_to = $('#dateTo').val();
         }
     });
+    function formatCardQty(value) {
+        return Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 }) + ' tons';
+    }
+    $('#raw_material_receive_table').on('xhr.dt', function (_e, _settings, json) {
+        var summary = (json && json.qty_summary) || {};
+        $('#onRoadQtyCard').text(formatCardQty(summary.on_road));
+        $('#receivedQtyCard').text(formatCardQty(summary.received));
+    });
+
     var raw_material_receive_table = $('#raw_material_receive_table').DataTable($.extend({}, dataTablePageMemory('#raw_material_receive_table', [
         { selector: '#statusFilter', key: 'status', select2: true },
         { selector: '#materialFilter', key: 'material_id', select2: true },
@@ -184,6 +232,8 @@ withDataTable(function () {
             { data: 'price_amount', name: 'price_amount', searchable: false },
             { data: 'freight', name: 'freight', searchable: false },
             { data: 'vehicle_number', name: 'vehicle_number', searchable: false },
+            { data: 'bill_no', name: 'bill_no', searchable: false },
+            { data: 'on_road_date', name: 'on_road_date', searchable: false },
             { data: 'received_date', name: 'received_date', searchable: false },
             { data: 'status', name: 'status', searchable: false },
             { data: 'payment_status', name: 'payment_status', searchable: false },

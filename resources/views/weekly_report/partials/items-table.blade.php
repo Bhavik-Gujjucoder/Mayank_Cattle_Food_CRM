@@ -341,6 +341,12 @@
                                 @else
                                     <div class="wr-row-actions">
                                         @if ($canEdit)
+                                            <button type="button" class="btn btn-outline-secondary change-dispatch-date-btn"
+                                                data-url="{{ route('weekly-report.items.date', [$report->id, $item->id]) }}"
+                                                data-label="{{ $item->order?->unique_order_id ?? 'Order' }}"
+                                                data-current="{{ $report->report_date?->toDateString() }}">
+                                                <i class="ti ti-calendar"></i><span>Change date</span>
+                                            </button>
                                             <button type="button" class="btn btn-primary save-item-btn">
                                                 <i class="ti ti-device-floppy"></i><span>Save</span>
                                             </button>

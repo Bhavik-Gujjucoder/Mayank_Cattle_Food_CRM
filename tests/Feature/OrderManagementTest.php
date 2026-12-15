@@ -359,7 +359,7 @@ describe('index', function () {
             ->assertSee('Total number of dispatch bags')
             ->assertSee('Total number of pending bags')
             ->assertSee('All Products')
-            ->assertSee('Full Export')
+            ->assertDontSee('Full Export')
             ->assertSee('Export Excel');
     });
 

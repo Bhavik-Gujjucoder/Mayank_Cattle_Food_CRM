@@ -167,7 +167,9 @@
     }
 
     .delivery-pending-payments-module .dpp-days-screen .dpp-day-pill-due,
-    .delivery-pending-payments-module .dpp-day-chip-due {
+    .delivery-pending-payments-module .dpp-days-screen .dpp-day-pill-mark,
+    .delivery-pending-payments-module .dpp-day-chip-due,
+    .delivery-pending-payments-module .dpp-day-chip-mark {
         display: block;
         margin-top: 2px;
         font-size: 11px;

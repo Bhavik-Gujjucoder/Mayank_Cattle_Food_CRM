@@ -16,7 +16,7 @@
 
 <div class="card raw-material-module">
     <div class="card-body">
-        <form action="{{ route('raw-material.receive.update', $receive->id) }}" method="POST" id="receiveForm">
+        <form action="{{ route('raw-material.receive.update', $receive->id) }}" method="POST" id="receiveForm" data-reveal-on-road="{{ ($errors->has('on_road_date') || ! $receive->on_road_date) ? '1' : '0' }}">
             @csrf
             @method('PUT')
             <p class="form-section-title"><i class="ti ti-truck-delivery me-1"></i>Received Entry</p>
@@ -25,13 +25,6 @@
                     'selectedBrokerId' => $selectedBrokerId,
                     'selectedSupplierId' => $selectedSupplierId,
                 ])
-                <div class="col-12 col-md-6 mb-3">
-                    <label class="col-form-label">Order Item <span class="text-danger">*</span></label>
-                    <select name="raw_material_order_item_id" id="raw_material_order_item_id" class="form-select search-select" disabled>
-                        <option value="">-- Select Order First --</option>
-                    </select>
-                    <span class="text-danger small raw_material_order_item_id_error">@error('raw_material_order_item_id'){{ $message }}@enderror</span>
-                </div>
                 <div class="col-12 col-md-4 mb-3">
                     <label class="col-form-label">Quantity (tons) <span class="text-danger">*</span></label>
                     <input type="number" name="qty" id="qty" value="{{ old('qty', rmQtyInput($receive->qty)) }}"
@@ -58,6 +51,23 @@
                     <span class="text-danger small vehicle_number_error">@error('vehicle_number'){{ $message }}@enderror</span>
                 </div>
                 <div class="col-12 col-md-4 mb-3">
+                    <label class="col-form-label">Bill No</label>
+                    <input type="text" name="bill_no" id="bill_no" value="{{ old('bill_no', $receive->bill_no) }}"
+                           class="form-control" maxlength="50" placeholder="Optional">
+                    <span class="text-danger small bill_no_error">@error('bill_no'){{ $message }}@enderror</span>
+                </div>
+                <div class="col-12 col-md-4 mb-3 receive-on-road-date-wrap">
+                    <label class="col-form-label">On Road Date <span class="text-danger">*</span></label>
+                    <div class="icon-form">
+                        <span class="form-icon"><i class="ti ti-calendar-check"></i></span>
+                        <input type="text" name="on_road_date" id="on_road_date"
+                               value="{{ old('on_road_date', $receive->on_road_date?->format('Y-m-d')) }}"
+                               class="form-control flatpickr"
+                               placeholder="DD-MM-YYYY" autocomplete="off">
+                    </div>
+                    <span class="text-danger small on_road_date_error">@error('on_road_date'){{ $message }}@enderror</span>
+                </div>
+                <div class="col-12 col-md-4 mb-3 receive-received-date-wrap">
                     <label class="col-form-label">Received Date <span class="text-danger received-date-required d-none">*</span></label>
                     <div class="icon-form">
                         <span class="form-icon"><i class="ti ti-calendar-check"></i></span>
@@ -66,7 +76,6 @@
                                class="form-control flatpickr"
                                placeholder="DD-MM-YYYY" autocomplete="off">
                     </div>
-                    <small class="text-muted">Required when status is Received.</small>
                     <span class="text-danger small received_date_error">@error('received_date'){{ $message }}@enderror</span>
                 </div>
                 <div class="col-12 col-md-4 mb-3">

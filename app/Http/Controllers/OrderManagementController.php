@@ -112,24 +112,32 @@ class OrderManagementController extends Controller
                         . '<div class="ol-amount-avg text-muted">' . e($avg) . '</div>'
                         . '</div>';
                 })
-                ->addColumn('dispatch_summary', function ($row) {
-                    $pct           = $row->dispatchPercent();
-                    $productCount  = $row->items->count();
-                    $pendingCount  = $row->pendingLineItemCount();
-                    $barClass      = $pct >= 100 ? 'bg-success' : 'bg-primary';
-                    $pendingLabel  = $pendingCount > 0
-                        ? $pendingCount . ' pending'
-                        : '<span class="text-success">All done</span>';
+                ->addColumn('first_ordered', function ($row) {
+                    $item = $row->items->sortBy('id')->first();
+                    if (! $item) {
+                        return '—';
+                    }
 
-                    return '<div class="ol-dispatch-cell">'
-                        . '<div class="progress ol-dispatch-bar">'
-                        . '<div class="progress-bar ' . $barClass . '" style="width:' . $pct . '%"></div>'
-                        . '</div>'
-                        . '<div class="ol-dispatch-meta small">'
-                        . '<span class="fw-semibold">' . $pct . '%</span>'
-                        . '<span class="text-muted"> · ' . $productCount . ' product'
-                        . ($productCount !== 1 ? 's' : '') . ' · ' . $pendingLabel . '</span>'
-                        . '</div></div>';
+                    return '<span title="'.e($item->product?->name ?? 'First product').'">'.(int) $item->qty.'</span>';
+                })
+                ->addColumn('first_pending', function ($row) {
+                    $item = $row->items->sortBy('id')->first();
+                    if (! $item) {
+                        return '—';
+                    }
+                    $pending = $item->pendingQty();
+
+                    return '<span class="'.($pending > 0 ? 'ol-badge-pending' : 'ol-badge-done').'" title="'
+                        .e($item->product?->name ?? 'First product').'">'.$pending.'</span>';
+                })
+                ->addColumn('first_dispatched', function ($row) {
+                    $item = $row->items->sortBy('id')->first();
+                    if (! $item) {
+                        return '—';
+                    }
+
+                    return '<span class="ol-badge-dispatched" title="'.e($item->product?->name ?? 'First product').'">'
+                        .$item->dispatchedQty().'</span>';
                 })
                 ->addColumn('receivable_summary', function ($row) use ($receivableService) {
                     $summary = $receivableService->summarizeOrderPendingDispatches($row->dispatches);
@@ -250,7 +258,7 @@ class OrderManagementController extends Controller
                     );
                 })
                 ->rawColumns([
-                    'expand_control', 'amount_summary', 'dispatch_summary', 'receivable_summary', 'return_summary',
+                    'expand_control', 'amount_summary', 'first_ordered', 'first_pending', 'first_dispatched', 'receivable_summary', 'return_summary',
                     'checkbox', 'payment_status', 'order_status', 'action',
                 ])
                 ->with('bag_summary', $bagSummary)
@@ -1033,16 +1041,18 @@ class OrderManagementController extends Controller
     private function downloadOrderPdf($summary, $orders, string $title, string $filename)
     {
         ini_set('memory_limit', '512M');
-        $rows = SodaOrderExportRows::build($summary, $orders);
+        $simple = SodaOrderExportRows::simple($summary, $orders);
+        $orderCount = $orders->count();
         $orders->each(fn ($order) => $order->unsetRelations());
 
         return Pdf::loadView('order_management.pdf_export', [
             'title' => $title,
-            'cardHeadings' => SodaOrderExportRows::cardHeadings(),
-            'lineHeadings' => SodaOrderExportRows::lineHeadings(),
-            'dispatchHeadings' => SodaOrderExportRows::dispatchHeadings(),
-            'cards' => $rows['cards'],
-            'groups' => $rows['groups'],
+            'headings' => SodaOrderExportRows::simpleHeadings(),
+            'lines' => $simple['lines'],
+            'summary' => $simple['summary'],
+            'retail' => $simple['retail'],
+            'soda' => $simple['soda'],
+            'orderCount' => $orderCount,
         ])->setPaper('a4', 'landscape')->download($filename);
     }
 
@@ -1057,6 +1067,7 @@ class OrderManagementController extends Controller
                 'broker',
                 'brand',
                 'dealer.user',
+                'dealer.city',
                 'items.product',
                 'items.dispatches',
                 'dispatches.orderItem.product',

@@ -1193,14 +1193,16 @@ class DispatchManagementController extends Controller
                 $validated['late_fee_dispatch_id'] ?? $dispatch->late_fee_dispatch_id,
                 (int) $dispatch->order_id,
                 (float) $validated['accrued_late_fee'],
-                (int) $dispatch->id
+                (int) $dispatch->id,
+                $dispatch->late_fee_dispatch_id ? (int) $dispatch->late_fee_dispatch_id : null
             );
         } else {
             $lateFeeError = $receivableService->lateFeeDispatchError(
                 $validated['late_fee_dispatch_id'] ?? $dispatch->late_fee_dispatch_id,
                 (int) ($dispatch->order?->dealer_id ?? 0),
                 (float) $validated['accrued_late_fee'],
-                (int) $dispatch->id
+                (int) $dispatch->id,
+                $dispatch->late_fee_dispatch_id ? (int) $dispatch->late_fee_dispatch_id : null
             );
         }
         if ($lateFeeError) {
@@ -1315,20 +1317,16 @@ class DispatchManagementController extends Controller
         SalesScope::authorizeOrderAccess($order);
 
         $retail = $order->isRetail();
+        $excludeId = $request->integer('exclude_id') ?: null;
+        $keepId = $request->integer('selected_id') ?: null;
 
         return response()->json([
             'placeholder' => $retail
                 ? '— Select an unpaid or partial dispatch —'
                 : '— Select a paid dispatch —',
             'results' => $retail
-                ? $receivableService->lateFeeDispatchOptionsForOrder(
-                    (int) $order->id,
-                    $request->integer('exclude_id') ?: null
-                )
-                : $receivableService->lateFeeDispatchOptions(
-                    (int) $order->dealer_id,
-                    $request->integer('exclude_id') ?: null
-                ),
+                ? $receivableService->lateFeeDispatchOptionsForOrder((int) $order->id, $excludeId, $keepId)
+                : $receivableService->lateFeeDispatchOptions((int) $order->dealer_id, $excludeId, $keepId),
         ]);
     }
 

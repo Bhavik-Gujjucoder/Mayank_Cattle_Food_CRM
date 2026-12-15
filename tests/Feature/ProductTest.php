@@ -419,6 +419,55 @@ describe('bulkDelete', function () {
     });
 });
 
+describe('payment days letter', function () {
+    it('leaves the letter off unless the product is included', function () {
+        $actor = prodActor(['add-product']);
+        $brand = mkProdBrand();
+        $name = 'LetterOff-'.uniqid();
+
+        $this->actingAs($actor)
+            ->postJson(route('product.store'), prodPayload($brand->id, ['name' => $name]))
+            ->assertOk();
+
+        $this->assertDatabaseHas('products', [
+            'name' => $name,
+            'show_first_letter_on_payment_days' => 0,
+        ]);
+    });
+
+    it('stores the letter when the product is included', function () {
+        $actor = prodActor(['add-product']);
+        $brand = mkProdBrand();
+        $name = 'LetterOn-'.uniqid();
+
+        $this->actingAs($actor)
+            ->postJson(route('product.store'), prodPayload($brand->id, [
+                'name' => $name,
+                'show_first_letter_on_payment_days' => 1,
+            ]))
+            ->assertOk();
+
+        $this->assertDatabaseHas('products', [
+            'name' => $name,
+            'show_first_letter_on_payment_days' => 1,
+        ]);
+    });
+
+    it('toggles the letter from the product list', function () {
+        $actor = prodActor(['edit-product']);
+        $product = mkProd(mkProdBrand()->id);
+
+        $this->actingAs($actor)
+            ->patchJson(route('product.paymentDaysLetter', $product), [
+                'show_first_letter_on_payment_days' => 1,
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        expect($product->refresh()->show_first_letter_on_payment_days)->toBeTrue();
+    });
+});
+
 // ─────────────────────────────────────────────
 
 describe('model-methods', function () {

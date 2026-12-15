@@ -49,7 +49,8 @@
         $select.prop('disabled', true).html('<option value="">Loading…</option>');
         $.get(@json(route('dispatch.lateFeeDispatches')), {
             order_id: orderId,
-            exclude_id: excludeId
+            exclude_id: excludeId,
+            selected_id: selectedId
         }, function (res) {
             var html = '<option value="">' + (res.placeholder || '— Select a dispatch —') + '</option>';
             (res.results || []).forEach(function (row) {
