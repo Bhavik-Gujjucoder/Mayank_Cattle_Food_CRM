@@ -10,6 +10,12 @@
         border-top: 2px solid #e4e7ec;
         vertical-align: middle;
     }
+    #dispatch_table tbody tr.dispatch-group-row.sales-return-row > td,
+    #dispatch_table tbody tr.dispatch-group-row.sales-return-row:hover > td,
+    #dispatch_table tbody tr.dispatch-row-expanded.sales-return-row > td {
+        background: #fff7ed !important;
+        background-color: #fff7ed !important;
+    }
     #dispatch_table tbody tr.dispatch-row-expanded > td {
         background: #f8fafc;
         border-top: 2px solid #3554d1;
@@ -303,6 +309,11 @@
                                 <label class="col-form-label">Balance due</label>
                                 <input type="text" class="form-control fw-medium" id="dm_trip_due" readonly>
                             </div>
+                            <div class="col-12" id="dm_trip_late_fee_wrap" hidden>
+                                <label class="col-form-label" for="dm_trip_late_fee">Late fee for this trip</label>
+                                <input type="number" class="form-control" id="dm_trip_late_fee" min="0" step="0.01" placeholder="Optional">
+                                <small class="text-muted">Payment is late. This fee is charged once on this same trip.</small>
+                            </div>
                         </div>
                         <div class="row">
                             @include('dispatch_management.partials.status-field', [
@@ -403,11 +414,31 @@ withDataTable(function () {
     };
 
     const urlParams = new URLSearchParams(window.location.search);
-    Object.entries(filterParams).forEach(function ([key, selector]) {
-        if ($(selector).length && urlParams.has(key)) {
-            $(selector).val(urlParams.get(key)).trigger('change.select2');
+
+    function applyUrlFilters() {
+        Object.entries(filterParams).forEach(function ([key, selector]) {
+            if ($(selector).length && urlParams.has(key)) {
+                $(selector).val(urlParams.get(key)).trigger('change.select2');
+            }
+        });
+    }
+
+    function clearFiltersMissingFromUrl() {
+        if (!urlParams.has('trip_id')) {
+            return;
         }
-    });
+        Object.entries(filterParams).forEach(function ([key, selector]) {
+            if (!$(selector).length || urlParams.has(key)) {
+                return;
+            }
+            $(selector).val(key === 'date_from' || key === 'date_to' ? '' : 'all');
+            if ($(selector).hasClass('select2-hidden-accessible')) {
+                $(selector).trigger('change.select2');
+            }
+        });
+    }
+
+    applyUrlFilters();
 
     function syncFilterUrl() {
         const params = new URLSearchParams();
@@ -540,7 +571,7 @@ withDataTable(function () {
             d.trip_id    = $('#tripFilter').val() || 'all';
         }
     });
-    var dispatch_table = $('#dispatch_table').DataTable($.extend({}, dataTablePageMemory('#dispatch_table', [
+    var dispatchPageMemory = dataTablePageMemory('#dispatch_table', [
         { selector: '#dateFrom', key: 'date_from' },
         { selector: '#dateTo', key: 'date_to' },
         { selector: '#dealerFilter', key: 'dealer_id', select2: true },
@@ -549,7 +580,11 @@ withDataTable(function () {
         { selector: '#orderFilter', key: 'order_id', select2: true },
         { selector: '#productFilter', key: 'product_id', select2: true },
         { selector: '#tripFilter', key: 'trip_id', select2: true }
-    ]), {
+    ]);
+    clearFiltersMissingFromUrl();
+    applyUrlFilters();
+
+    var dispatch_table = $('#dispatch_table').DataTable($.extend({}, dispatchPageMemory, {
         pageLength  : 10,
         deferRender : true,
         processing  : true,
@@ -585,6 +620,9 @@ withDataTable(function () {
         createdRow: function (row, data) {
             if (data.soda_trip) {
                 $(row).addClass('dispatch-group-row');
+            }
+            if (data.has_return) {
+                $(row).addClass('sales-return-row');
             }
             if (data.is_complete) {
                 $(row).addClass('dispatch-row-complete');
@@ -748,6 +786,9 @@ withDataTable(function () {
                 $('#dm_trip_qty').val(res.dispatch.no_of_bags || '—');
                 $('#dm_trip_total').val(dmMoney(res.receivable.total_receivable));
                 $('#dm_trip_due').val(dmMoney(res.receivable.balance_due));
+                var ownFee = res.receivable.own_late_fee || {};
+                $('#dm_trip_late_fee_wrap').prop('hidden', !ownFee.allowed);
+                $('#dm_trip_late_fee').val(ownFee.allowed && ownFee.amount > 0 ? ownFee.amount : '');
                 dmSetTripStatus(res.dispatch.status, res.dispatch.partial_paid_amount);
             })
             .fail(function () {
@@ -772,14 +813,18 @@ withDataTable(function () {
         }
         var $btn = $('#dmTripPaymentSave');
         $btn.prop('disabled', true);
+        var payload = {
+            _token: $('meta[name="csrf-token"]').attr('content'),
+            status: status,
+            partial_paid_amount: partial
+        };
+        if (!$('#dm_trip_late_fee_wrap').prop('hidden')) {
+            payload.accrued_late_fee = $('#dm_trip_late_fee').val();
+        }
         $.ajax({
             url: @json(route('dispatch.trips.updatePaymentStatus', ['dispatchTrip' => '__TRIP__'])).replace('__TRIP__', tripId),
             method: 'PATCH',
-            data: {
-                _token: $('meta[name="csrf-token"]').attr('content'),
-                status: status,
-                partial_paid_amount: partial
-            },
+            data: payload,
             headers: { 'Accept': 'application/json' },
             success: function () {
                 tripPaymentModal.hide();
@@ -890,7 +935,7 @@ $(function () {
                 lines = selected;
                 renderLines();
                 if (window.loadLateFeeDispatches) {
-                    window.loadLateFeeDispatches($('.soda-trip-late-fee'), selected[0] ? selected[0].order_id : null);
+                    window.loadLateFeeDispatches($('.soda-trip-late-fee'), selected[0] ? selected[0].order_id : null, '', '', true);
                 }
             }
         });

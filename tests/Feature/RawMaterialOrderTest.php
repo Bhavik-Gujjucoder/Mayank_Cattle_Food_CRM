@@ -272,7 +272,9 @@ describe('index', function () {
             ->assertViewHas('suppliers')
             ->assertViewHas('page_title')
             ->assertSee('Received Qty', false)
+            ->assertSee('On Road Qty', false)
             ->assertSee('Pending Qty', false)
+            ->assertSee('value="on_road"', false)
             ->assertSee('Write Off', false)
             ->assertSee('Price/kg', false)
             ->assertSee('>Materials<', false)
@@ -282,6 +284,12 @@ describe('index', function () {
             ->assertDontSee('>Order ID<', false)
             ->assertDontSee('>Total Price<', false)
             ->assertDontSee('>Supplier Order ID<', false);
+
+        actingAs(rmoActor(['view-raw-material-purchas-order', 'export-raw-material-purchas-order']))
+            ->get(route('raw-material.order.index'))
+            ->assertOk()
+            ->assertSee('Export Orders', false)
+            ->assertDontSee('Full Export', false);
     });
 
     it('returns DataTables JSON on AJAX request', function () {
@@ -324,6 +332,28 @@ describe('index', function () {
             ->and((float) $summary['received'])->toEqual(4.0);
     });
 
+    it('subtracts on road qty from the pending qty card', function () {
+        $s = rmoSetup();
+        RawMaterialReceive::create([
+            'raw_material_id' => $s['material']->id,
+            'raw_material_order_id' => $s['order']->id,
+            'raw_material_order_item_id' => $s['item']->id,
+            'qty' => 4,
+            'freight' => 0,
+            'on_road_date' => now()->toDateString(),
+            'status' => 0,
+        ]);
+
+        $summary = actingAs(rmoActor(['view-raw-material-purchas-order']))
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.order.index'))
+            ->assertOk()
+            ->json('qty_summary');
+
+        expect((float) $summary['pending'])->toEqual(6.0)
+            ->and((float) $summary['received'])->toEqual(0.0);
+    });
+
     it('filters orders by status in AJAX response', function () {
         $s = rmoSetup();
         mkRmoOrder($s['broker']->id, $s['supplier']->id, ['status' => 2]);
@@ -336,26 +366,155 @@ describe('index', function () {
         expect($response->json('recordsFiltered'))->toBe(1);
     });
 
-    it('places each receive under its material in the order export', function () {
+    it('shows on road qty and subtracts it from pending qty', function () {
         $s = rmoSetup();
+        RawMaterialReceive::create([
+            'raw_material_id' => $s['material']->id,
+            'raw_material_order_id' => $s['order']->id,
+            'raw_material_order_item_id' => $s['item']->id,
+            'qty' => 4,
+            'freight' => 0,
+            'on_road_date' => now()->toDateString(),
+            'status' => 0,
+        ]);
+
+        $row = actingAs(rmoActor(['view-raw-material-purchas-order']))
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.order.index'))
+            ->assertOk()
+            ->json('data.0');
+
+        expect($row['on_road_qty'])->toBe(rmQtyFormat(4) . ' tons')
+            ->and($row['pending_qty'])->toBe(rmQtyFormat(6) . ' tons')
+            ->and($row['status'])->toContain('Pending');
+    });
+
+    it('shows On Road status when every remaining ton is on road', function () {
+        $s = rmoSetup();
+        RawMaterialReceive::create([
+            'raw_material_id' => $s['material']->id,
+            'raw_material_order_id' => $s['order']->id,
+            'raw_material_order_item_id' => $s['item']->id,
+            'qty' => 10,
+            'freight' => 0,
+            'on_road_date' => now()->toDateString(),
+            'status' => 0,
+        ]);
+
+        $actor = rmoActor(['view-raw-material-purchas-order']);
+        $row = actingAs($actor)
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.order.index'))
+            ->assertOk()
+            ->json('data.0');
+
+        expect($row['pending_qty'])->toBe(rmQtyFormat(0) . ' tons')
+            ->and($row['status'])->toContain('On Road');
+
+        $pending = actingAs($actor)
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.order.index', ['status' => 0]))
+            ->assertOk();
+        $onRoad = actingAs($actor)
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.order.index', ['status' => 'on_road']))
+            ->assertOk();
+
+        expect($pending->json('recordsFiltered'))->toBe(0)
+            ->and($onRoad->json('recordsFiltered'))->toBe(1);
+    });
+
+    it('keeps a partly on road order in the pending filter', function () {
+        $s = rmoSetup();
+        RawMaterialReceive::create([
+            'raw_material_id' => $s['material']->id,
+            'raw_material_order_id' => $s['order']->id,
+            'raw_material_order_item_id' => $s['item']->id,
+            'qty' => 3,
+            'freight' => 0,
+            'on_road_date' => now()->toDateString(),
+            'status' => 0,
+        ]);
+
+        $response = actingAs(rmoActor(['view-raw-material-purchas-order']))
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.order.index', ['status' => 0]))
+            ->assertOk();
+
+        expect($response->json('recordsFiltered'))->toBe(1)
+            ->and($response->json('data.0.pending_qty'))->toBe(rmQtyFormat(7) . ' tons');
+    });
+
+    it('exports one row per order item with the parent order details', function () {
+        $s = rmoSetup();
+        $secondMaterial = mkRmoMaterial($s['category']->id);
+        $secondItem = mkRmoOrderItem($s['order']->id, $secondMaterial->id, [
+            'total_qty' => 4,
+            'price' => 250,
+            'tax_percent' => 5,
+            'other_expense' => 20,
+            'tds_amount' => 10,
+            'total_price' => 1070,
+            'pending_qty' => 4,
+        ]);
         RawMaterialReceive::create([
             'raw_material_id' => $s['material']->id,
             'raw_material_order_id' => $s['order']->id,
             'raw_material_order_item_id' => $s['item']->id,
             'qty' => 2.5,
             'freight' => 100,
-            'received_date' => '2026-08-01',
+            'on_road_date' => '2026-08-01',
+            'status' => 0,
+        ]);
+        RawMaterialReceive::create([
+            'raw_material_id' => $s['material']->id,
+            'raw_material_order_id' => $s['order']->id,
+            'raw_material_order_item_id' => $s['item']->id,
+            'qty' => 1,
+            'freight' => 0,
+            'received_date' => '2026-08-02',
             'status' => 1,
         ]);
 
         $order = $s['order']->fresh()->load(['supplier', 'supplierBroker', 'items.rawMaterial.category', 'receives']);
-        $built = \App\Support\RawMaterialOrderExportRows::build(collect([$order]));
-        $receive = $built['groups'][0]['materials'][0]['receives'][0];
+        $built = \App\Support\RawMaterialOrderExportRows::listing(collect([$order]));
+        $headings = \App\Support\RawMaterialOrderExportRows::listingHeadings();
 
-        expect($built['groups'][0]['materials'][0]['line'][1])->toBe($s['material']->name)
-            ->and($receive[0])->toBe('01-08-2026')
-            ->and($receive[1])->toEqual(2.5)
-            ->and($receive[4])->toBe('Received');
+        expect($built['lines'])->toHaveCount(2)
+            ->and($headings)->toBe([
+                'Order ID',
+                'Supplier Broker',
+                'Supplier',
+                'Supplier Order ID',
+                'Category',
+                'Raw Material',
+                'Price Basis',
+                'Order Date',
+                'Total Qty',
+                'Received Qty',
+                'On Road Qty',
+                'Pending Qty',
+                'Write Off',
+                'Price/kg',
+                'Tax (%)',
+                'Other Expense',
+                'TDS',
+                'Total Price',
+                'Advance Payment',
+                'Total Freight',
+                'Status',
+            ])
+            ->and($built['lines'][0][array_search('Order ID', $headings, true)])->toBe($s['order']->order_unique_id)
+            ->and($built['lines'][1][array_search('Order ID', $headings, true)])->toBe($s['order']->order_unique_id)
+            ->and($built['lines'][0][array_search('Category', $headings, true)])->toBe($s['category']->name)
+            ->and($built['lines'][0][array_search('Raw Material', $headings, true)])->toBe($s['material']->name)
+            ->and($built['lines'][1][array_search('Raw Material', $headings, true)])->toBe($secondMaterial->name)
+            ->and($built['lines'][0][array_search('On Road Qty', $headings, true)])->toEqual(2.5)
+            ->and($built['lines'][1][array_search('On Road Qty', $headings, true)])->toEqual(0)
+            ->and($built['lines'][1][array_search('Tax (%)', $headings, true)])->toBe('5')
+            ->and($built['lines'][1][array_search('Other Expense', $headings, true)])->toBe('20.00')
+            ->and($built['lines'][1][array_search('TDS', $headings, true)])->toBe('10.00')
+            ->and($built['lines'][1][array_search('Total Price', $headings, true)])->toBe(number_format((float) $secondItem->fresh()->total_price, 2, '.', ''));
     });
 
     it('filters orders by active material in AJAX response', function () {

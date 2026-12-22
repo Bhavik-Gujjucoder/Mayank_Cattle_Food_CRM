@@ -197,7 +197,7 @@ function initReceiveCascadeForm(options) {
     }
 
     function clearFieldErrors() {
-        $('.receive_supplier_broker_id_error, .receive_supplier_id_error, .raw_material_order_id_error, .raw_material_order_item_id_error, .qty_error, .freight_error, .bill_no_error, .on_road_date_error, .received_date_error, .status_error').text('');
+        $('.receive_supplier_broker_id_error, .receive_supplier_id_error, .raw_material_order_id_error, .raw_material_order_item_id_error, .qty_error, .freight_error, .transport_error, .bill_no_error, .on_road_date_error, .received_date_error, .status_error').text('');
         rmSetInvalid($('#receive_supplier_broker_id'), false);
         rmSetInvalid($('#receive_supplier_id'), false);
         rmSetInvalid($('#receive_material_id'), false);

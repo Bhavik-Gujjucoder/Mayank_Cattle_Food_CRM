@@ -153,7 +153,7 @@ class DispatchListingController extends Controller
             'order.broker:id,name',
 
             // Dispatched product (name and unit for display).
-            'product:id,name,unit',
+            'product:id,name,unit,price',
 
             /*
              * Transporter — transport_id FK maps to the users table.
@@ -171,7 +171,7 @@ class DispatchListingController extends Controller
              * every individual dispatch record, which would cause N+1.
              */
             'orderItem' => function ($q) {
-                $q->select('id', 'qty', 'unit_price')
+                $q->select('id', 'product_id', 'qty', 'unit_price')
                   ->withSum('dispatches', 'no_of_bags');
             },
         ]);

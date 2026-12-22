@@ -68,6 +68,19 @@ class OrderBulkImportService
             $productName = SpreadsheetImport::text($data, 'product');
             $qty = SpreadsheetImport::wholeNumber($data['qty'] ?? null);
             $price = SpreadsheetImport::number($data['unit_price'] ?? null);
+            $contractRaw = $data['contract_kg'] ?? '';
+            $contractKg = null;
+            if ($contractRaw !== null && $contractRaw !== '') {
+                $contractKg = SpreadsheetImport::number($contractRaw);
+                if ($contractKg === null || $contractKg < 0) {
+                    $errors[] = "Row {$rowNo}: Contract KG must be a number of 0 or more.";
+                    $contractKg = null;
+                } elseif ($contractKg == 0.0) {
+                    $contractKg = null;
+                } else {
+                    $contractKg = round($contractKg, 2);
+                }
+            }
 
             if (! $date) {
                 $errors[] = "Row {$rowNo}: Order date must be YYYY-MM-DD.";
@@ -91,8 +104,13 @@ class OrderBulkImportService
             if ($productName === '') {
                 $errors[] = "Row {$rowNo}: Product is required.";
             }
-            if ($qty === null || $qty < 1) {
-                $errors[] = "Row {$rowNo}: Qty must be a whole number of at least 1.";
+            if ($contractKg !== null && ($data['qty'] ?? '') === '') {
+                $qty = 0;
+            }
+            if ($qty === null || $qty < 0 || ($contractKg === null && $qty < 1)) {
+                $errors[] = $contractKg === null
+                    ? "Row {$rowNo}: Qty must be a whole number of at least 1."
+                    : "Row {$rowNo}: Qty must be a whole number of 0 or more when Contract KG is filled.";
             }
             if ($price === null || $price < 0) {
                 $errors[] = "Row {$rowNo}: Unit price must be a number of 0 or more.";
@@ -131,7 +149,23 @@ class OrderBulkImportService
                 'product' => $productName,
                 'qty' => $qty,
                 'price' => $price,
+                'contract_kg' => $contractKg,
             ];
+        }
+
+        foreach ($groups as $groupKey => $group) {
+            $kgRows = 0;
+            $qtyRows = 0;
+            foreach ($group['lines'] as $line) {
+                if ($line['contract_kg'] !== null) {
+                    $kgRows++;
+                } else {
+                    $qtyRows++;
+                }
+            }
+            if ($kgRows > 0 && $qtyRows > 0) {
+                $errors[] = 'Total Product Order ID ' . $groupKey . ': every product line must use the same booking mode. Use Qty on every row, or Contract KG on every row.';
+            }
         }
 
         $user = auth()->user();
@@ -177,6 +211,9 @@ class OrderBulkImportService
                 if ($line['product'] === '' || $line['qty'] === null || $line['price'] === null || ! $brand) {
                     continue;
                 }
+                if ($line['contract_kg'] === null && $line['qty'] < 1) {
+                    continue;
+                }
                 $matches = $products->filter(function (Product $product) use ($brand, $line) {
                     return (int) $product->brand_id === (int) $brand->id
                         && mb_strtolower(trim($product->name)) === mb_strtolower($line['product']);
@@ -193,8 +230,9 @@ class OrderBulkImportService
                 $lines[] = [
                     'product_id' => $productId,
                     'qty' => (int) $line['qty'],
+                    'contract_qty_kg' => $line['contract_kg'],
                     'unit_price' => round((float) $line['price'], 2),
-                    'total_price' => round((int) $line['qty'] * (float) $line['price'], 2),
+                    'total_price' => app(\App\Services\KgContract::class)->lineAmount((int) $line['qty'], (float) $line['price'], $line['contract_kg']),
                 ];
             }
 

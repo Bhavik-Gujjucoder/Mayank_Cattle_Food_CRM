@@ -121,9 +121,15 @@
             /* Pre-compute pending items for the blocking order */
             $blockingPendingItems = $blockingOrder->items
                 ->map(function ($item) {
-                    $dispatched = (int) $item->dispatches->sum('no_of_bags');
-                    $total      = (int) $item->qty;
-                    $pending    = max(0, $total - $dispatched);
+                    $dispatched = $item->usesKgContract()
+                        ? app(\App\Services\KgContract::class)->dispatchedKg($item)
+                        : $item->dispatchedQty();
+                    $total      = $item->usesKgContract()
+                        ? app(\App\Services\KgContract::class)->contractKg($item)
+                        : (int) $item->qty;
+                    $pending    = $item->usesKgContract()
+                        ? app(\App\Services\KgContract::class)->pendingKg($item)
+                        : $item->pendingQty();
                     $pct        = $total > 0 ? round(($dispatched / $total) * 100) : 0;
                     return [
                         'name'       => $item->product?->name ?? '—',
@@ -269,8 +275,8 @@
                 <div class="dh-order-fact">
                     <span class="dh-order-fact-label">Average</span>
                     <span class="dh-order-fact-value">
-                        @if ($order->totalOrderedQty() > 0)
-                            ₹ {{ number_format($order->weightedAvgUnitPrice(), 2) }} / bag
+                        @if ($order->averageUnitLabel() && ($order->bookingMode() === 'kg' || $order->totalOrderedQty() > 0))
+                            ₹ {{ number_format($order->weightedAvgUnitPrice(), 2) }} / {{ $order->averageUnitLabel() === 'KG' ? 'KG' : strtolower($order->averageUnitLabel()) }}
                         @else
                             —
                         @endif
@@ -313,10 +319,19 @@
             <div class="pd-summary-grid pd-cols-{{ $pdCols }}">
                 @foreach ($order->items as $item)
                     @php
-                        $totalQty = (int) $item->qty;
-                        $pendingQty = $item->pendingQty();
-                        $dispatchedQty = $totalQty - $pendingQty;
+                        $kg = app(\App\Services\KgContract::class);
+                        $usesKg = $kg->usesKg($item);
+                        $totalQty = $usesKg ? $kg->contractKg($item) : (int) $item->qty;
+                        $pendingQty = $usesKg ? $kg->pendingKg($item) : $item->pendingQty();
+                        $dispatchedQty = $usesKg ? $kg->dispatchedKg($item) : max(0, $totalQty - $pendingQty);
                         $pct = $totalQty > 0 ? round(($dispatchedQty / $totalQty) * 100) : 0;
+                        $qtyText = fn ($qty) => $usesKg
+                            ? rtrim(rtrim(number_format((float) $qty, 2, '.', ''), '0'), '.')
+                            : (string) (int) $qty;
+                        $lineAmount = $usesKg
+                            ? round($totalQty * (float) $item->unit_price, 2)
+                            : (float) $item->total_price;
+                        $priceUnit = $usesKg ? 'KG' : 'bag';
                     @endphp
                     <div class="pd-item-card">
 
@@ -326,8 +341,8 @@
                             {{ $item->product?->name ?? '—' }}
                         </div>
                         <div class="pd-item-money">
-                            ₹ {{ number_format((float) $item->unit_price, 2) }} / bag
-                            · Line ₹ {{ number_format((float) $item->total_price, 2) }}
+                            ₹ {{ number_format((float) $item->unit_price, 2) }} / {{ $priceUnit }}
+                            · Line ₹ {{ number_format($lineAmount, 2) }}
                             @if ($pendingQty > 0)
                                 · Pending ₹ {{ number_format($pendingQty * (float) $item->unit_price, 2) }}
                             @endif
@@ -337,18 +352,18 @@
                         <div class="pd-item-stats">
                             <div class="pd-stat">
                                 <span class="pd-stat-value {{ $pendingQty > 0 ? 'pd-val-pending' : 'pd-val-done' }}">
-                                    {{ $pendingQty }}
+                                    {{ $qtyText($pendingQty) }}{{ $usesKg ? ' KG' : '' }}
                                 </span>
                                 <span class="pd-stat-label">Pending</span>
                             </div>
                             <div class="pd-stat-divider"></div>
                             <div class="pd-stat">
-                                <span class="pd-stat-value pd-val-dispatched">{{ $dispatchedQty }}</span>
+                                <span class="pd-stat-value pd-val-dispatched">{{ $qtyText($dispatchedQty) }}{{ $usesKg ? ' KG' : '' }}</span>
                                 <span class="pd-stat-label">Dispatched</span>
                             </div>
                             <div class="pd-stat-divider"></div>
                             <div class="pd-stat">
-                                <span class="pd-stat-value pd-val-total">{{ $totalQty }}</span>
+                                <span class="pd-stat-value pd-val-total">{{ $qtyText($totalQty) }}{{ $usesKg ? ' KG' : '' }}</span>
                                 <span class="pd-stat-label">Total Order</span>
                             </div>
                         </div>
@@ -373,8 +388,13 @@
          COMPLETION BANNER — shown only when every item is 100% done
     ══════════════════════════════════════════════════════════════ --}}
         @php
-            $allFullyDispatched =
-                $order->items->isNotEmpty() && $order->items->every(fn($item) => $item->pendingQty() === 0);
+            $allFullyDispatched = $order->items->isNotEmpty() && $order->items->every(function ($item) {
+                if ($item->usesKgContract()) {
+                    return app(\App\Services\KgContract::class)->pendingKg($item) <= 0;
+                }
+
+                return $item->pendingQty() === 0;
+            });
         @endphp
         @if ($allFullyDispatched)
             <div class="px-4 pt-3">
@@ -463,8 +483,13 @@
                                     $tripWeeklyCount = (int) ($tripWeeklyCounts[$dispatch->dispatch_trip_id] ?? 0);
                                     $tripStays = $tripCount > 1 || $tripWeeklyCount > 0 || (bool) $dispatch->weekly_report_item_id;
                                     $dailyTrip = (bool) ($dispatch->trip?->weekly_report_id || $tripWeeklyCount > 0 || $dispatch->weekly_report_item_id);
+                                    $rowProductName = $dispatch->product?->name ?? $item->product?->name ?? '';
+                                    $rowQtyLabel = app(\App\Services\KgContract::class)->qtyLabel((int) $dispatch->no_of_bags, $dispatch->product?->unit ?? $item->product?->unit, $dispatch->bag_kg, $dispatch->dispatch_kg, $dispatch->line_role);
+                                    $rowReturnedBags = (int) ($creditNotes ?? collect())->where('dispatch_id', $dispatch->id)->sum('bags');
+                                    $rowReturnCut = (float) ($creditNotes ?? collect())->where('dispatch_id', $dispatch->id)->sum('cut_amount');
+                                    $rowAmountAfterReturn = max(0, round((float) $recv['gross_amount'] - $rowReturnCut, 2));
                                 @endphp
-                                <tr>
+                                <tr class="{{ $rowReturnedBags > 0 ? 'sales-return-row' : '' }}">
                                     <td class="text-center">{{ $itemIndex + 1 }}</td>
                                     @unless ($order->isRetail())
                                         <td>
@@ -477,9 +502,28 @@
                                             @endif
                                         </td>
                                     @endunless
-                                    <td>{{ $item->product?->name ?? '—' }}</td>
-                                    <td>{{ \App\Support\ProductUnit::formatWithUnit($dispatch->no_of_bags, $item->product?->unit) }}</td>
-                                    <td class="text-end text-nowrap">{{ PaymentReceivableService::formatMoney($recv['gross_amount']) }}</td>
+                                    <td>{{ ($dispatch->line_role === 'sub' ? 'Sub · ' : '').($dispatch->product?->name ?? $item->product?->name ?? '—') }}</td>
+                                    <td>
+                                        {{ $rowQtyLabel }}
+                                        @if ($rowReturnedBags > 0)
+                                            @php
+                                                $historyReturnKg = ((float) ($dispatch->bag_kg ?? 0) > 0 && (float) ($dispatch->dispatch_kg ?? 0) > 0)
+                                                    ? round($rowReturnedBags * (float) $dispatch->bag_kg, 2)
+                                                    : 0;
+                                                $historyReturnQty = $historyReturnKg > 0
+                                                    ? app(\App\Services\KgContract::class)->qtyLabel($rowReturnedBags, $dispatch->product?->unit ?? $item->product?->unit, $dispatch->bag_kg, $historyReturnKg, $dispatch->line_role)
+                                                    : $rowReturnedBags.' Bag';
+                                            @endphp
+                                            <div class="small">Returned {{ $historyReturnQty }}</div>
+                                        @endif
+                                    </td>
+                                    <td class="text-end text-nowrap">
+                                        {{ PaymentReceivableService::formatMoney($recv['gross_amount']) }}
+                                        @if ($rowReturnCut > 0)
+                                            <div class="small text-muted">− {{ PaymentReceivableService::formatMoney($rowReturnCut) }} return</div>
+                                            <div class="small fw-medium">{{ PaymentReceivableService::formatMoney($rowAmountAfterReturn) }}</div>
+                                        @endif
+                                    </td>
                                     <td class="text-end text-nowrap fw-medium">{{ $showTrip ? '—' : PaymentReceivableService::formatMoney($recv['base_amount']) }}</td>
                                     <td>{{ $dispatch->dispatch_date?->format('d M Y') ?? '—' }}</td>
                                     <td>{{ $dispatch->transporter?->name ?? '—' }}</td>
@@ -494,6 +538,10 @@
                                                 <small class="d-block text-muted mt-1">₹{{ number_format((float) $dispatch->partial_paid_amount, 2) }}</small>
                                             @endif
                                         @endif
+                                        @php $historyReturnBadge = app(\App\Services\DispatchReturn::class)->badge($rowReturnedBags, (int) $dispatch->no_of_bags); @endphp
+                                        @if ($historyReturnBadge !== '')
+                                            <div class="mt-1">{!! $historyReturnBadge !!}</div>
+                                        @endif
                                     </td>
                                     <td class="text-end text-nowrap fw-medium">
                                         {{ $showTrip ? '—' : $receivableService->formatBalanceDueDisplay($dispatch) }}
@@ -506,7 +554,7 @@
                                                     title="Edit" data-id="{{ $dispatch->id }}"
                                                     data-no-of-bags="{{ $dispatch->no_of_bags }}"
                                                     data-less-freight="{{ $dispatch->less_freight_per_qty }}"
-                                                    data-unit-price="{{ $item->unit_price }}"
+                                                    data-unit-price="{{ app(\App\Services\KgContract::class)->billingUnitPrice($dispatch) }}"
                                                     data-dispatch-date="{{ $dispatch->dispatch_date?->format('Y-m-d') }}"
                                                     data-transport-id="{{ $dispatch->transport_id }}"
                                                     data-truck-number="{{ $dispatch->truck_number }}"
@@ -516,9 +564,15 @@
                                                     data-accrued-late-fee="{{ $dispatch->accrued_late_fee }}"
                                                     data-late-fee-dispatch-id="{{ $dispatch->late_fee_dispatch_id }}"
                                                     data-late-fee-source-label="{{ PaymentReceivableService::lateFeeSourceLabel($dispatch->late_fee_source) }}"
-                                                    data-product-name="{{ $item->product?->name ?? '' }}"
-                                                    data-product-unit="{{ $item->product?->unit ?? '' }}"
-                                                    data-effective-pending="{{ $item->maxBagsWhenEditing($dispatch) }}"
+                                                    data-product-name="{{ $rowProductName }}"
+                                                    data-product-unit="{{ $dispatch->product?->unit ?? $item->product?->unit ?? '' }}"
+                                                    data-uses-kg="{{ $item->usesKgContract() ? 1 : 0 }}"
+                                                    data-line-role="{{ $dispatch->line_role ?: 'main' }}"
+                                                    data-bag-kg="{{ $dispatch->bag_kg }}"
+                                                    data-dispatch-kg="{{ $dispatch->dispatch_kg }}"
+                                                    data-product-id="{{ $dispatch->product_id }}"
+                                                    data-main-product-id="{{ $item->product_id }}"
+                                                    data-effective-pending="{{ $item->usesKgContract() ? app(\App\Services\KgContract::class)->remainingKg($item, null, null) + (float) $dispatch->dispatch_kg : $item->maxBagsWhenEditing($dispatch) }}"
                                                     data-update-url="{{ route('dispatch.update', $dispatch->id) }}">
                                                     <i class="ti ti-edit"></i>
                                                 </button>
@@ -536,7 +590,7 @@
                                                         data-bs-toggle="modal" data-bs-target="#returnBagsModal"
                                                         data-action="{{ route('dispatch.returns.store', $dispatch->id) }}"
                                                         data-max="{{ $returnable }}"
-                                                        data-label="{{ $item->product?->name }} · {{ $showTrip ? $dispatch->trip?->displayLabel() : $order->unique_order_id }}">
+                                                        data-label="{{ $rowProductName }} · {{ $rowQtyLabel }} · {{ $showTrip ? $dispatch->trip?->displayLabel() : $order->unique_order_id }}">
                                                         <i class="ti ti-arrow-back-up"></i>
                                                     </button>
                                                 @endif
@@ -556,10 +610,11 @@
                                                         data-trip-count="{{ $showTrip ? $tripCount : 0 }}"
                                                         data-trip-stays="{{ $showTrip && $tripStays ? '1' : '0' }}"
                                                         data-daily-trip="{{ $showTrip && $dailyTrip ? '1' : '0' }}"
-                                                        data-product-name="{{ $item->product?->name ?? '' }}"
+                                                        data-product-name="{{ $rowProductName }}"
                                                         data-dispatch-date="{{ $dispatch->dispatch_date?->format('d M Y') ?? '' }}"
                                                         data-no-of-bags="{{ $dispatch->no_of_bags }}"
-                                                        data-product-unit="{{ $item->product?->unit ?? '' }}"
+                                                        data-qty-label="{{ $rowQtyLabel }}"
+                                                        data-product-unit="{{ $dispatch->product?->unit ?? $item->product?->unit ?? '' }}"
                                                         data-trip-label="{{ $showTrip ? $dispatch->trip?->displayLabel() : '' }}">
                                                         <i class="ti ti-trash"></i>
                                                     </button>
@@ -663,19 +718,49 @@
                                     <select name="order_item_id" id="dispatchOrderItemId" class="form-select">
                                         <option value="">-- Select Product --</option>
                                         @foreach ($order->items as $item)
-                                            @php $pending = $item->pendingQty(); @endphp
+                                            @php
+                                                $kg = app(\App\Services\KgContract::class);
+                                                $usesKg = $kg->usesKg($item);
+                                                $pending = $usesKg ? $kg->pendingKg($item) : $item->pendingQty();
+                                            @endphp
                                             <option value="{{ $item->id }}" data-product-id="{{ $item->product_id }}"
                                                 data-product-unit="{{ $item->product?->unit ?? '' }}"
                                                 data-unit-price="{{ $item->unit_price }}"
+                                                data-uses-kg="{{ $usesKg ? 1 : 0 }}"
                                                 data-pending="{{ $pending }}" {{ $pending <= 0 ? 'disabled' : '' }}>
                                                 {{ $item->product?->name }}
-                                                — Ordered: {{ $item->qty }},&nbsp;Pending: {{ $pending }}
+                                                — {{ $usesKg ? 'Contract: '.$kg->formatKg($kg->contractKg($item)).', Remaining: '.$kg->formatKg($pending) : 'Ordered: '.$item->qty.', Pending: '.$pending }}
                                             </option>
                                         @endforeach
                                     </select>
                                     {{-- jQuery Validate error target --}}
                                     <span class="field-error" id="order_item_id-error"></span>
                                     <small class="text-info fw-semibold d-block mt-1" id="dispatchPendingHint"></small>
+                                </div>
+
+                                <div class="col-md-6 mb-3 d-none" id="dispatchRoleWrap">
+                                    <label class="col-form-label">Main / Sub</label>
+                                    <select name="line_role" id="dispatchLineRole" class="form-select">
+                                        <option value="main">Main product</option>
+                                        <option value="sub">Sub product</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-6 mb-3 d-none" id="dispatchSubProductWrap">
+                                    <label class="col-form-label">Sub product</label>
+                                    <select id="dispatchSubProduct" class="form-select">
+                                        <option value="">— Select sub product —</option>
+                                        @foreach (\App\Models\Product::query()->where('status', 1)->where('brand_id', $order->brand_id)->orderBy('name')->get() as $product)
+                                            <option value="{{ $product->id }}">{{ $product->name }} ({{ $product->unit }})</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div class="col-md-6 mb-3 d-none" id="dispatchBagKgWrap">
+                                    <label class="col-form-label">Per bag KG</label>
+                                    <input type="number" name="bag_kg" id="dispatchBagKg" class="form-control" min="0.01" step="0.01" placeholder="Any number">
+                                </div>
+                                <div class="col-md-6 mb-3 d-none" id="dispatchKgWrap">
+                                    <label class="col-form-label">Qty in KG</label>
+                                    <input type="number" name="dispatch_kg" id="dispatchKg" class="form-control" min="0.01" step="0.01" placeholder="0">
                                 </div>
 
                                 {{-- ── No of Bags ────────────────────────────────── --}}
@@ -829,6 +914,32 @@
                                         <span id="editProductName">—</span>
                                     </div>
                                     <small class="text-info fw-semibold d-block mt-1" id="editPendingHint"></small>
+                                </div>
+
+                                <input type="hidden" name="product_id" id="editProductId">
+                                <div class="col-md-6 mb-3 d-none" id="editRoleWrap">
+                                    <label class="col-form-label">Main / Sub</label>
+                                    <select name="line_role" id="editLineRole" class="form-select">
+                                        <option value="main">Main product</option>
+                                        <option value="sub">Sub product</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-6 mb-3 d-none" id="editSubProductWrap">
+                                    <label class="col-form-label">Sub product</label>
+                                    <select id="editSubProduct" class="form-select">
+                                        <option value="">— Select sub product —</option>
+                                        @foreach (\App\Models\Product::query()->where('status', 1)->where('brand_id', $order->brand_id)->orderBy('name')->get() as $product)
+                                            <option value="{{ $product->id }}">{{ $product->name }} ({{ $product->unit }})</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div class="col-md-6 mb-3 d-none" id="editBagKgWrap">
+                                    <label class="col-form-label">Per bag KG</label>
+                                    <input type="number" name="bag_kg" id="editBagKg" class="form-control" min="0.01" step="0.01" placeholder="Any number">
+                                </div>
+                                <div class="col-md-6 mb-3 d-none" id="editKgWrap">
+                                    <label class="col-form-label">Qty in KG</label>
+                                    <input type="number" name="dispatch_kg" id="editDispatchKg" class="form-control" min="0.01" step="0.01" placeholder="0">
                                 </div>
 
                                 {{-- ── No of Bags ────────────────────────────────── --}}
@@ -1032,7 +1143,7 @@
     <script>
         $(document).ready(function() {
 
-            window.loadLateFeeDispatches($('#dispatch_late_fee_dispatch_id'), @json($order->id), $('#dispatch_late_fee_dispatch_id').attr('data-selected'));
+            window.loadLateFeeDispatches($('#dispatch_late_fee_dispatch_id'), @json($order->id), $('#dispatch_late_fee_dispatch_id').attr('data-selected'), '', true);
 
             var qtyRequiredMsg = @json(\App\Support\ProductUnit::requiredMessage());
             var qtyGenericLabel = @json(\App\Support\ProductUnit::quantityFieldLabel());
@@ -1188,14 +1299,46 @@
             });
 
             /* ── Product select: populate product_id + pending hint ─────── */
-            $('#dispatchOrderItemId').on('change', function() {
-                var $opt = $(this).find(':selected');
-                var pending = parseInt($opt.data('pending')) || 0;
+            function toggleDispatchKg() {
+                var usesKg = String($('#dispatchOrderItemId option:selected').data('uses-kg')) === '1';
+                var sub = $('#dispatchLineRole').val() === 'sub';
+                $('#dispatchRoleWrap, #dispatchBagKgWrap, #dispatchKgWrap').toggleClass('d-none', !usesKg);
+                $('#dispatchSubProductWrap').toggleClass('d-none', !usesKg || !sub);
+                $('#dispatchNoBags').prop('readonly', usesKg);
+                if (usesKg && sub) {
+                    var productId = $('#dispatchSubProduct').val();
+                    if (productId) $('#dispatchProductId').val(productId);
+                }
+                if (usesKg) {
+                    var bagKg = parseFloat($('#dispatchBagKg').val()) || 0;
+                    var qtyKg = parseFloat($('#dispatchKg').val()) || 0;
+                    if (bagKg > 0 && qtyKg > 0) {
+                        var bags = qtyKg / bagKg;
+                        if (Math.abs(bags - Math.round(bags)) < 0.001) {
+                            $('#dispatchNoBags').val(Math.round(bags));
+                        } else {
+                            $('#dispatchNoBags').val('');
+                        }
+                    } else {
+                        $('#dispatchNoBags').val('');
+                    }
+                }
+            }
+
+            $('#dispatchOrderItemId, #dispatchLineRole, #dispatchSubProduct, #dispatchBagKg, #dispatchKg').on('change input', function() {
+                var $opt = $('#dispatchOrderItemId').find(':selected');
+                var pending = $opt.data('pending');
                 var prodId = $opt.data('product-id') || '';
                 var unit = $opt.data('product-unit') || '';
-                $('#dispatchProductId').val(prodId);
-                $('#dispatchQtyLabel').text(quantityFieldLabel(unit));
-                $('#dispatchPendingHint').text($opt.val() ? 'Available pending qty: ' + pending + (unit ? ' ' + unit : '') : '');
+                var usesKg = String($opt.data('uses-kg')) === '1';
+                if (!usesKg || $('#dispatchLineRole').val() !== 'sub') {
+                    $('#dispatchProductId').val(prodId);
+                }
+                $('#dispatchQtyLabel').text(usesKg ? 'Calculated bags' : quantityFieldLabel(unit));
+                $('#dispatchPendingHint').text($opt.val()
+                    ? (usesKg ? 'Remaining contract: ' + pending + ' KG' : 'Available pending qty: ' + pending + (unit ? ' ' + unit : ''))
+                    : '');
+                toggleDispatchKg();
             });
 
             /* ── Transporter change — load trucks + auto-fill driver contact */
@@ -1221,6 +1364,7 @@
             $('#editDispatchForm').on('input change', '#editNoBags, #editLessFreight', function () {
                 refreshDispatchFreightPreview('#editNoBags', '#editLessFreight', $('#editDispatchForm').data('unitPrice'), '#editLessFreightPreview');
             });
+            $('#editLineRole, #editSubProduct, #editBagKg, #editDispatchKg').on('change input', toggleEditKg);
 
             $('#addDispatchModal').on('show.bs.modal', function() {
                 /* Reset truck dropdown to initial disabled state */
@@ -1396,6 +1540,10 @@
 
             /* ── Custom rule: bags ≤ effective pending (Edit form) ──────── */
             $.validator.addMethod('maxEditPending', function(value) {
+                if (String($('#editDispatchForm').attr('data-uses-kg')) === '1') {
+                    return true;
+                }
+
                 var qty = parseInt(value, 10);
                 if (isNaN(qty)) {
                     return false;
@@ -1564,13 +1712,51 @@
                 $(previewSelector).text(text);
             }
 
-            function populateEditModal(dispatchId, transportId, truckNumber, driverContact, status, partialPaidAmount, noBags, dispatchDate, productName, effectivePending, updateUrl, productUnit, validationErrors, lessFreight, unitPrice, accruedLateFee, lateFeeSourceLabel, lateFeeDispatchId) {
+            function toggleEditKg() {
+                var usesKg = String($('#editDispatchForm').attr('data-uses-kg')) === '1';
+                var sub = $('#editLineRole').val() === 'sub';
+                $('#editRoleWrap, #editBagKgWrap, #editKgWrap').toggleClass('d-none', !usesKg);
+                $('#editSubProductWrap').toggleClass('d-none', !usesKg || !sub);
+                $('#editNoBags').prop('readonly', usesKg);
+                if (usesKg && sub) {
+                    var productId = $('#editSubProduct').val();
+                    if (productId) $('#editProductId').val(productId);
+                } else if (usesKg) {
+                    $('#editProductId').val($('#editDispatchForm').attr('data-main-product-id') || '');
+                }
+                if (usesKg) {
+                    var bagKg = parseFloat($('#editBagKg').val()) || 0;
+                    var qtyKg = parseFloat($('#editDispatchKg').val()) || 0;
+                    if (bagKg > 0 && qtyKg > 0) {
+                        var bags = qtyKg / bagKg;
+                        if (Math.abs(bags - Math.round(bags)) < 0.001) {
+                            $('#editNoBags').val(Math.round(bags));
+                        } else {
+                            $('#editNoBags').val('');
+                        }
+                    } else {
+                        $('#editNoBags').val('');
+                    }
+                }
+            }
+
+            function populateEditModal(dispatchId, transportId, truckNumber, driverContact, status, partialPaidAmount, noBags, dispatchDate, productName, effectivePending, updateUrl, productUnit, validationErrors, lessFreight, unitPrice, accruedLateFee, lateFeeSourceLabel, lateFeeDispatchId, kg) {
+                kg = kg || {};
+                var usesKg = String(kg.usesKg || '0') === '1';
                 editOriginalNoOfBags = parseInt(noBags, 10) || 0;
                 editEffectivePending = parseInt(effectivePending, 10) || 0;
                 editMaxAllowedBags = Math.max(editEffectivePending, editOriginalNoOfBags);
                 clearDispatchFormValidation($('#editDispatchForm'));
                 $('#editDispatchForm').attr('action', updateUrl || '');
+                $('#editDispatchForm').attr('data-uses-kg', usesKg ? '1' : '0');
+                $('#editDispatchForm').attr('data-main-product-id', kg.mainProductId || '');
                 $('#editProductName').text(productName || '—');
+                $('#editLineRole').val(kg.lineRole || 'main');
+                $('#editSubProduct').val(kg.lineRole === 'sub' ? (kg.productId || '') : '');
+                $('#editProductId').val(kg.productId || kg.mainProductId || '');
+                $('#editBagKg').val(kg.bagKg || '');
+                $('#editDispatchKg').val(kg.dispatchKg || '');
+                toggleEditKg();
                 $('#editNoBags').val(noBags);
                 $('#editLessFreight').val(lessFreight || '');
                 $('#editDispatchForm').data('unitPrice', unitPrice || 0);
@@ -1580,10 +1766,12 @@
                 $('#edit_accrued_late_fee').val(accruedLateFee === undefined || accruedLateFee === null ? '' : accruedLateFee);
                 $('#edit_late_fee_source_label').text(lateFeeSourceLabel ? 'Saved as ' + lateFeeSourceLabel : '');
                 $('#edit_late_fee_dispatch_id').attr('data-selected', lateFeeDispatchId || '');
-                window.loadLateFeeDispatches($('#edit_late_fee_dispatch_id'), @json($order->id), lateFeeDispatchId || '', dispatchId);
+                window.loadLateFeeDispatches($('#edit_late_fee_dispatch_id'), @json($order->id), lateFeeDispatchId || '', '', true, dispatchId);
                 editDatePicker.setDate(dispatchDate, false);
-                $('#editDispatchQtyLabel').text(quantityFieldLabel(productUnit || ''));
-                $('#editPendingHint').text(maxAllowedHint(effectivePending, productUnit || ''));
+                $('#editDispatchQtyLabel').text(usesKg ? 'Calculated bags' : quantityFieldLabel(productUnit || ''));
+                $('#editPendingHint').text(usesKg
+                    ? ('Remaining contract: ' + (kg.remainingKg || effectivePending || 0) + ' KG')
+                    : maxAllowedHint(effectivePending, productUnit || ''));
 
                 window.dispatchReceivableHelpers.loadForDispatch(
                     'edit_recv',
@@ -1655,7 +1843,16 @@
                     $btn.attr('data-unit-price') || 0,
                     $btn.attr('data-accrued-late-fee') || '',
                     $btn.attr('data-late-fee-source-label') || '',
-                    $btn.attr('data-late-fee-dispatch-id') || ''
+                    $btn.attr('data-late-fee-dispatch-id') || '',
+                    {
+                        usesKg: $btn.attr('data-uses-kg') || '0',
+                        lineRole: $btn.attr('data-line-role') || 'main',
+                        productId: $btn.attr('data-product-id') || '',
+                        mainProductId: $btn.attr('data-main-product-id') || '',
+                        bagKg: $btn.attr('data-bag-kg') || '',
+                        dispatchKg: $btn.attr('data-dispatch-kg') || '',
+                        remainingKg: $btn.attr('data-effective-pending') || ''
+                    }
                 );
             });
 
@@ -1685,7 +1882,16 @@
                         payload.unitPrice || 0,
                         payload.accruedLateFee || '',
                         payload.lateFeeSourceLabel || '',
-                        payload.lateFeeDispatchId || ''
+                        payload.lateFeeDispatchId || '',
+                        {
+                            usesKg: payload.usesKg || '0',
+                            lineRole: payload.lineRole || 'main',
+                            productId: payload.productId || '',
+                            mainProductId: payload.mainProductId || '',
+                            bagKg: payload.bagKg || '',
+                            dispatchKg: payload.dispatchKg || '',
+                            remainingKg: payload.remainingKg || payload.effectivePending || ''
+                        }
                     );
                 } catch (e) {
                     console.error('Failed to reopen edit dispatch modal', e);
@@ -1954,7 +2160,7 @@
                 var productUnit = $btn.data('product-unit') || '';
                 var tripLabel = $btn.data('trip-label') || '';
                 var tripCount = parseInt($btn.data('trip-count') || '0', 10);
-                var qtyLabel = productUnit ? (noOfBags + ' ' + productUnit) : noOfBags;
+                var qtyLabel = $btn.attr('data-qty-label') || (productUnit ? (noOfBags + ' ' + productUnit) : noOfBags);
                 var detailParts = [productName];
 
                 if (tripLabel) {

@@ -34,6 +34,7 @@ class WeeklyReportSimpleSheet implements FromArray, WithEvents, WithTitle
         'Trip',
         'Reference',
         'Order',
+        'Type',
         'Dealer',
         'City',
         'Product',
@@ -98,7 +99,7 @@ class WeeklyReportSimpleSheet implements FromArray, WithEvents, WithTitle
                 $retail = (bool) $item->order?->isRetail();
                 $trip = (! $retail && $item->dispatch_trip_id) ? $item->trip : null;
                 $qty = (int) $item->quantity;
-                $amount = LessFreight::gross($qty, (float) ($item->orderItem?->unit_price ?? 0));
+                $amount = app(\App\Services\KgContract::class)->goodsAmount($item);
                 $reference = trim((string) ($trip?->reference ?? ''));
 
                 if ($reference !== '') {
@@ -110,10 +111,11 @@ class WeeklyReportSimpleSheet implements FromArray, WithEvents, WithTitle
                     $trip?->label() ?? '—',
                     $reference !== '' ? $reference : '—',
                     $item->order?->unique_order_id ?? '—',
+                    $item->order?->orderTypeLabel() ?? '—',
                     $item->order?->partyLabel() ?? '—',
                     $item->order?->dealer?->city?->city_name ?? '—',
                     $item->product?->name ?? '—',
-                    ProductUnit::formatWithUnit($qty, $item->product?->unit),
+                    app(\App\Services\KgContract::class)->qtyLabel($qty, $item->product?->unit, $item->bag_kg, $item->dispatch_kg, $item->line_role),
                     number_format($amount, 2),
                     $retail ? '—' : ($trip?->transporter?->name ?: ($item->transporter?->name ?? '—')),
                     $retail ? '—' : ($trip?->truck_number ?: ($item->truck_number ?: '—')),
@@ -151,20 +153,20 @@ class WeeklyReportSimpleSheet implements FromArray, WithEvents, WithTitle
             AfterSheet::class => function (AfterSheet $event) {
                 $sheet = $event->sheet->getDelegate();
                 $last = $sheet->getHighestRow();
-                $sheet->mergeCells('A1:N1');
-                $sheet->mergeCells('A2:N2');
+                $sheet->mergeCells('A1:O1');
+                $sheet->mergeCells('A2:O2');
                 $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(14);
                 $sheet->getStyle('A2')->getFont()->setItalic(true)->setSize(9)->getColor()->setRGB('64748B');
                 $sheet->freezePane('A5');
-                $sheet->setAutoFilter('A4:N'.$this->lastDataRow);
-                $sheet->getStyle('A1:N'.$last)->getAlignment()->setVertical(Alignment::VERTICAL_CENTER)->setWrapText(true);
-                $sheet->getStyle('A4:N4')->applyFromArray([
+                $sheet->setAutoFilter('A4:O'.$this->lastDataRow);
+                $sheet->getStyle('A1:O'.$last)->getAlignment()->setVertical(Alignment::VERTICAL_CENTER)->setWrapText(true);
+                $sheet->getStyle('A4:O4')->applyFromArray([
                     'font' => ['bold' => true, 'color' => ['rgb' => '1E3A5F']],
                     'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'E8F1FB']],
                 ]);
 
                 foreach ($this->sectionRows as $row) {
-                    $sheet->getStyle('A'.$row.':N'.$row)->applyFromArray([
+                    $sheet->getStyle('A'.$row.':O'.$row)->applyFromArray([
                         'font' => ['bold' => true, 'color' => ['rgb' => '1E3A5F']],
                         'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'E8F1FB']],
                     ]);
@@ -182,7 +184,7 @@ class WeeklyReportSimpleSheet implements FromArray, WithEvents, WithTitle
                     ]);
                 }
 
-                $widths = [14, 12, 16, 22, 28, 16, 26, 12, 14, 20, 16, 16, 24, 12];
+                $widths = [14, 12, 16, 22, 12, 28, 16, 26, 12, 14, 20, 16, 16, 24, 12];
                 foreach ($widths as $index => $width) {
                     $sheet->getColumnDimensionByColumn($index + 1)->setWidth($width);
                 }

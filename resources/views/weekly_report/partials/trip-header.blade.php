@@ -4,34 +4,40 @@
     $pending = $tripRows->filter(fn ($row) => ! $row->isLocked())->values();
     $canEditTrip = ! empty($canEdit) && $pending->isNotEmpty() && $trip;
     $behalf = \App\Services\PaymentReceivableService::lateFeeBehalfLabel($trip?->lateFeeDispatch);
-    $confirmLines = $pending->map(function ($row) {
-        $price = (float) ($row->orderItem?->unit_price ?? 0);
-
+    $kgListing = app(\App\Services\KgContract::class);
+    $confirmLines = $pending->map(function ($row) use ($kgListing) {
         return [
             'id' => $row->id,
             'order' => $row->order?->unique_order_id ?? '—',
             'product' => $row->product?->name ?? '—',
-            'qty' => (int) $row->quantity,
-            'goods' => round($price * (int) $row->quantity, 2),
+            'qty' => $kgListing->usesListingKg($row)
+                ? $kgListing->qtyLabel((int) $row->quantity, $row->product?->unit, $row->bag_kg, $row->dispatch_kg, $row->line_role)
+                : (int) $row->quantity,
+            'goods' => $kgListing->goodsAmount($row),
         ];
     })->values();
-    $tripQty = (int) $tripRows->sum(fn ($row) => (int) $row->quantity);
-    $tripGoods = round((float) $tripRows->sum(function ($row) {
-        return \App\Support\LessFreight::gross(
-            (int) $row->quantity,
-            (float) ($row->orderItem?->unit_price ?? 0)
-        );
-    }), 2);
+    $tripBagQty = (int) $tripRows->reject(fn ($row) => $kgListing->usesListingKg($row))->sum(fn ($row) => (int) $row->quantity);
+    $tripKgQty = round((float) $tripRows->filter(fn ($row) => $kgListing->usesListingKg($row))->sum(fn ($row) => (float) $row->dispatch_kg), 2);
+    $tripQty = $tripBagQty + $tripKgQty;
+    $tripGoods = round((float) $tripRows->sum(fn ($row) => $kgListing->goodsAmount($row)), 2);
+    $tripBagCount = (int) $tripRows->sum(fn ($row) => (int) $row->quantity);
     $tripFreight = $trip
-        ? \App\Support\LessFreight::deduction($tripQty, $trip->less_freight_per_qty)
+        ? \App\Support\LessFreight::deduction($tripBagCount, $trip->less_freight_per_qty)
         : 0.0;
     $tripLate = round((float) ($trip->accrued_late_fee ?? 0), 2);
     $tripCreditOff = $trip ? app(\App\Services\DealerCreditService::class)->tripReduction((int) $trip->id) : 0.0;
     $tripTotal = round(max(0, $tripGoods - $tripFreight - $tripCreditOff) + $tripLate, 2);
-    $qtyUnits = $tripRows->map(fn ($row) => $row->product?->unit)->filter()->unique()->values();
-    $tripQtyLabel = $qtyUnits->count() === 1
-        ? \App\Support\ProductUnit::formatWithUnit($tripQty, $qtyUnits->first())
-        : (string) $tripQty;
+    $qtyUnits = $tripRows->reject(fn ($row) => $kgListing->usesListingKg($row))->map(fn ($row) => $row->product?->unit)->filter()->unique()->values();
+    $tripQtyParts = [];
+    if ($tripBagQty > 0) {
+        $tripQtyParts[] = $qtyUnits->count() === 1
+            ? \App\Support\ProductUnit::formatWithUnit($tripBagQty, $qtyUnits->first())
+            : (string) $tripBagQty;
+    }
+    if ($tripKgQty > 0) {
+        $tripQtyParts[] = $kgListing->formatKg($tripKgQty);
+    }
+    $tripQtyLabel = $tripQtyParts !== [] ? implode(' + ', $tripQtyParts) : '0';
     $tripStatusLabel = match ((int) ($trip->status ?? 0)) {
         \App\Models\DispatchManagement::STATUS_PAID => 'Paid',
         \App\Models\DispatchManagement::STATUS_PARTIAL => 'Partial',
@@ -144,6 +150,10 @@
     <td data-sort="{{ $tripStatusLabel }}">
         @if ($trip)
             {!! $trip->statusBadge() !!}
+            @php $tripReturnBadge = app(\App\Services\DispatchReturn::class)->badgeForTrip((int) $trip->id); @endphp
+            @if ($tripReturnBadge !== '')
+                <div class="mt-1">{!! $tripReturnBadge !!}</div>
+            @endif
             @if ((int) $trip->status === \App\Models\DispatchManagement::STATUS_PARTIAL && $trip->partial_paid_amount !== null)
                 <small class="d-block text-muted mt-1">Paid ₹ {{ number_format((float) $trip->partial_paid_amount, 2) }}</small>
             @endif
@@ -196,6 +206,20 @@
                     <button type="submit" class="btn btn-sm btn-outline-success">
                         <i class="ti ti-cash"></i><span>Mark as paid</span>
                     </button>
+                </form>
+            @endif
+            @php
+                $ownLateFee = ($trip && $trip->dispatches->isNotEmpty() && auth()->user()->can('edit-dispatch'))
+                    ? app(\App\Services\WeeklyReportService::class)->ownTripLateFeeState($trip)
+                    : ['allowed' => false, 'amount' => 0];
+            @endphp
+            @if ($ownLateFee['allowed'])
+                <form method="POST" action="{{ route('dispatch.trips.ownLateFee', $trip) }}" class="own-trip-late-fee-form d-flex align-items-center gap-1">
+                    @csrf
+                    @method('PATCH')
+                    <input type="number" name="accrued_late_fee" class="form-control form-control-sm" min="0" step="0.01"
+                        value="{{ $ownLateFee['amount'] > 0 ? $ownLateFee['amount'] : '' }}" placeholder="Late fee" style="width: 7rem;">
+                    <button type="submit" class="btn btn-sm btn-outline-primary">Save late fee</button>
                 </form>
             @endif
         </div>

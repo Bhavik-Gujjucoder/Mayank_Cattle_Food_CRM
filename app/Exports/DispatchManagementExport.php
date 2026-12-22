@@ -228,15 +228,15 @@ class DispatchManagementExport implements FromArray, WithStyles, WithEvents
     private function tripLine(DispatchTrip $trip, DispatchManagement $line): array
     {
         $qty = (int) $line->no_of_bags;
-        $price = (float) ($line->orderItem?->unit_price ?? 0);
+        $price = app(\App\Services\KgContract::class)->billingUnitPrice($line);
 
         return [
             '↳ '.$trip->displayLabel(),
             'On this trip',
             $line->order?->unique_order_id ?? '—',
-            $line->orderItem?->product?->name ?? '—',
-            ProductUnit::formatWithUnit($qty, $line->orderItem?->product?->unit),
-            $this->money(LessFreight::gross($qty, $price)),
+            ($line->line_role === 'sub' ? 'Sub · ' : '').($line->product?->name ?? $line->orderItem?->product?->name ?? '—'),
+            app(\App\Services\KgContract::class)->qtyLabel($qty, $line->product?->unit ?? $line->orderItem?->product?->unit, $line->bag_kg, $line->dispatch_kg, $line->line_role),
+            $this->money(app(\App\Services\KgContract::class)->goodsAmount($line)),
             '—',
             '—',
             '—',

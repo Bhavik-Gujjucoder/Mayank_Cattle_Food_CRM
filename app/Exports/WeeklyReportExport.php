@@ -243,9 +243,7 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents, WithTitle
         $trip = $rows->first()?->trip;
         $lead = $rows->first();
         $qty = (int) $rows->sum(fn (WeeklyReportItem $row) => (int) $row->quantity);
-        $goods = round((float) $rows->sum(function (WeeklyReportItem $row) {
-            return LessFreight::gross((int) $row->quantity, (float) ($row->orderItem?->unit_price ?? 0));
-        }), 2);
+        $goods = round((float) $rows->sum(fn (WeeklyReportItem $row) => app(\App\Services\KgContract::class)->goodsAmount($row)), 2);
         $freight = $trip ? LessFreight::deduction($qty, $trip->less_freight_per_qty) : 0.0;
         $late = round((float) ($trip?->accrued_late_fee ?? 0), 2);
         $creditOff = $trip ? app(\App\Services\DealerCreditService::class)->tripReduction((int) $trip->id) : 0.0;
@@ -284,18 +282,18 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents, WithTitle
     protected function tripOrderLine(WeeklyReportItem $item): array
     {
         $qty = (int) $item->quantity;
-        $price = (float) ($item->orderItem?->unit_price ?? 0);
+        $price = app(\App\Services\KgContract::class)->billingUnitPrice($item);
 
         return [
             '↳ '.$item->sort_order,
             $item->order?->unique_order_id ?? '—',
             'On this trip',
-            $item->product?->name ?? '—',
+            ($item->line_role === 'sub' ? 'Sub · ' : '').($item->product?->name ?? '—'),
             '',
             '',
             '',
-            ProductUnit::formatWithUnit($item->quantity, $item->product?->unit),
-            $this->money(LessFreight::gross($qty, $price)),
+            app(\App\Services\KgContract::class)->qtyLabel($qty, $item->product?->unit, $item->bag_kg, $item->dispatch_kg, $item->line_role),
+            $this->money(app(\App\Services\KgContract::class)->goodsAmount($item)),
             '',
             '',
             '',
@@ -315,9 +313,10 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents, WithTitle
         $qty = (int) $item->quantity;
         $price = (float) ($item->orderItem?->unit_price ?? 0);
         $less = $retail ? 0.0 : LessFreight::deduction($qty, $item->less_freight_per_qty);
+        $goods = app(\App\Services\KgContract::class)->goodsAmount($item);
         $base = $retail
-            ? LessFreight::gross($qty, $price)
-            : LessFreight::finalAmount($qty, $price, $item->less_freight_per_qty);
+            ? $goods
+            : round(max(0, $goods - $less), 2);
         $lateFeeRow = $item->isConfirmed() && $item->dispatch ? $item->dispatch : $item;
         $late = $retail ? 0.0 : round((float) ($lateFeeRow->accrued_late_fee ?? 0), 2);
 
@@ -329,8 +328,8 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents, WithTitle
             $item->order?->partyLabel() ?? '—',
             '—',
             $item->order?->dealer?->city?->city_name ?? ($retail ? '—' : '—'),
-            ProductUnit::formatWithUnit($item->quantity, $item->product?->unit),
-            $this->money(LessFreight::gross($qty, $price)),
+            app(\App\Services\KgContract::class)->qtyLabel($qty, $item->product?->unit, $item->bag_kg, $item->dispatch_kg, $item->line_role),
+            $this->money($goods),
             ! $retail && $item->less_freight_per_qty !== null ? number_format((float) $item->less_freight_per_qty, 2) : '—',
             $less > 0 ? $this->money($less) : '—',
             $late > 0 ? $this->money($late) : '—',

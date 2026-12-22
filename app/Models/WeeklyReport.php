@@ -72,6 +72,10 @@ class WeeklyReport extends Model
             return false;
         }
 
+        if ($item->dispatch_kg !== null && (float) $item->dispatch_kg > 0) {
+            return true;
+        }
+
         return (int) ($item->product?->include_in_production_summary ?? 1) === 1;
     }
 
@@ -96,11 +100,30 @@ class WeeklyReport extends Model
                 return 0;
             }
 
-            return ProductUnit::toBags(
-                (float) $item->quantity,
-                $item->product?->unit
-            );
+            return $this->productionBags($item);
         });
+    }
+
+    /**
+     * Bags counted in the production summary.
+     * Contract KG lines already store bags, so they are not converted again by product unit.
+     * Other lines keep the bag, KG, and ton conversion.
+     */
+    public function productionBags(WeeklyReportItem $item): float
+    {
+        if ($item->dispatch_kg !== null && (float) $item->dispatch_kg > 0) {
+            $bagKg = (float) ($item->bag_kg ?? 0);
+            if ($bagKg > 0) {
+                return round((float) $item->dispatch_kg / $bagKg, 2);
+            }
+
+            return (float) $item->quantity;
+        }
+
+        return ProductUnit::toBags(
+            (float) $item->quantity,
+            $item->product?->unit
+        );
     }
 
     /**
@@ -176,8 +199,9 @@ class WeeklyReport extends Model
         $sodaByProduct = [];
         foreach ($items as $item) {
             $type = $item->order?->order_type ?: OrderManagement::TYPE_SODA;
-            $qty = (float) $item->quantity;
-            $unit = (string) ($item->product?->unit ?? '');
+            $contractKg = $item->dispatch_kg !== null && (float) $item->dispatch_kg > 0;
+            $qty = $contractKg ? $this->productionBags($item) : (float) $item->quantity;
+            $unit = $contractKg ? 'Bag' : (string) ($item->product?->unit ?? '');
             if ($type === OrderManagement::TYPE_RETAIL) {
                 $retailByUnit[$unit] = ($retailByUnit[$unit] ?? 0) + $qty;
                 continue;

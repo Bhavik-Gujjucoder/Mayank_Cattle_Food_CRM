@@ -150,6 +150,13 @@
         .sales-return-card {
             padding: 0.65rem 0.75rem;
             border-top: 1px solid #f1ebe4;
+            background: #fff7ed;
+        }
+        tr.sales-return-row > td,
+        tr.sales-return-row:hover > td {
+            background: #fff7ed !important;
+            background-color: #fff7ed !important;
+            color: #9a3412;
         }
         .sales-return-card:first-child { border-top: 0; }
         .sales-return-links {

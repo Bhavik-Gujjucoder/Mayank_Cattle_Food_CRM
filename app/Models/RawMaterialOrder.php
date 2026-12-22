@@ -65,6 +65,16 @@ class RawMaterialOrder extends Model
         };
     }
 
+    /** Listing badge: a pending order whose remaining tons are all On Road shows On Road. */
+    public function listingStatusBadge(float $onRoadQty, float $displayPendingQty): string
+    {
+        if ((int) $this->status === 0 && $onRoadQty > 0 && $displayPendingQty <= 0) {
+            return '<span class="badge badge-pill badge-status bg-secondary">On Road</span>';
+        }
+
+        return $this->statusBadge();
+    }
+
     public function isEditable(): bool
     {
         return (int) $this->status === 0;

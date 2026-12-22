@@ -33,6 +33,15 @@
         background-color: #d1fae5 !important;
     }
 
+    .weekly-report-module .weekly-report-items-table tbody tr.sales-return-row > td,
+    .weekly-report-module .weekly-report-items-table tbody tr.sales-return-row:hover > td,
+    .weekly-report-module .weekly-report-items-table tbody tr.wr-row-confirmed.sales-return-row > td,
+    .weekly-report-module .weekly-report-items-table tbody tr.wr-row-confirmed.sales-return-row:hover > td {
+        background: #fff7ed !important;
+        background-color: #fff7ed !important;
+        color: #9a3412;
+    }
+
     .weekly-report-module .weekly-report-items-table tbody tr.wr-row-confirmed > td:first-child {
         box-shadow: inset 4px 0 0 #10b981 !important;
     }

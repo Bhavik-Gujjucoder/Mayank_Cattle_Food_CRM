@@ -46,18 +46,30 @@ class RawMaterialOrderController extends Controller
                 ->withSum('items as received_qty_total', 'received_qty')
                 ->withSum('items as pending_qty_total', 'pending_qty')
                 ->withSum('items as write_off_qty_total', 'write_off_qty')
+                ->withSum(['receives as on_road_qty_total' => fn ($receives) => $receives->where('status', 0)], 'qty')
                 ->with(['items:id,raw_material_order_id,raw_material_id,price', 'items.rawMaterial:id,name'])
                 ->reorder();
 
             $orderIds = (clone $query)->pluck('raw_material_orders.id');
-            $totals = RawMaterialOrderItem::query()
+            $lineTotals = RawMaterialOrderItem::query()
                 ->whereIn('raw_material_order_id', $orderIds)
-                ->selectRaw('COALESCE(SUM(total_qty), 0) as total_qty, COALESCE(SUM(pending_qty), 0) as pending_qty, COALESCE(SUM(received_qty), 0) as received_qty')
-                ->first();
+                ->selectRaw('raw_material_order_id, COALESCE(SUM(total_qty), 0) as total_qty, COALESCE(SUM(pending_qty), 0) as pending_qty, COALESCE(SUM(received_qty), 0) as received_qty')
+                ->groupBy('raw_material_order_id')
+                ->get();
+            $onRoadByOrder = RawMaterialReceive::query()
+                ->whereIn('raw_material_order_id', $orderIds)
+                ->where('status', 0)
+                ->selectRaw('raw_material_order_id, COALESCE(SUM(qty), 0) as on_road_qty')
+                ->groupBy('raw_material_order_id')
+                ->pluck('on_road_qty', 'raw_material_order_id');
+            $pendingDisplay = 0.0;
+            foreach ($lineTotals as $line) {
+                $pendingDisplay += max(0, rmQty($line->pending_qty) - rmQty($onRoadByOrder[$line->raw_material_order_id] ?? 0));
+            }
             $qtySummary = [
-                'total' => rmQty($totals->total_qty ?? 0),
-                'pending' => rmQty($totals->pending_qty ?? 0),
-                'received' => rmQty($totals->received_qty ?? 0),
+                'total' => rmQty($lineTotals->sum('total_qty')),
+                'pending' => rmQty($pendingDisplay),
+                'received' => rmQty($lineTotals->sum('received_qty')),
             ];
 
             return DataTables::of($query)
@@ -75,7 +87,14 @@ class RawMaterialOrderController extends Controller
                     );
                 })
                 ->orderColumn('received_qty', 'received_qty_total $1')
-                ->orderColumn('pending_qty', 'pending_qty_total $1')
+                ->orderColumn('on_road_qty', function ($query, $order) {
+                    $direction = strtolower((string) $order) === 'desc' ? 'desc' : 'asc';
+                    $query->orderByRaw(RawMaterialFilterService::orderOnRoadQtySql() . ' ' . $direction);
+                })
+                ->orderColumn('pending_qty', function ($query, $order) {
+                    $direction = strtolower((string) $order) === 'desc' ? 'desc' : 'asc';
+                    $query->orderByRaw(RawMaterialFilterService::orderDisplayPendingSql() . ' ' . $direction);
+                })
                 ->orderColumn('write_off_qty', 'write_off_qty_total $1')
                 ->orderColumn('price_per_kg', function ($query, $order) {
                     $aggregate = strtolower((string) $order) === 'desc' ? 'max(price)' : 'min(price)';
@@ -102,12 +121,22 @@ class RawMaterialOrderController extends Controller
                 ->editColumn('order_date', fn($row) => $row->order_date?->format('d M Y') ?? '—')
                 ->editColumn('total_qty', fn($row) => rmQtyFormat($row->total_qty) . ' tons')
                 ->addColumn('received_qty', fn($row) => rmQtyFormat($row->received_qty_total ?? 0) . ' tons')
-                ->addColumn('pending_qty', fn($row) => rmQtyFormat($row->pending_qty_total ?? 0) . ' tons')
+                ->addColumn('on_road_qty', fn($row) => rmQtyFormat($row->on_road_qty_total ?? 0) . ' tons')
+                ->addColumn('pending_qty', function ($row) {
+                    $pending = max(0, rmQty($row->pending_qty_total ?? 0) - rmQty($row->on_road_qty_total ?? 0));
+
+                    return rmQtyFormat($pending) . ' tons';
+                })
                 ->addColumn('write_off_qty', fn($row) => rmQtyFormat($row->write_off_qty_total ?? 0) . ' tons')
                 ->addColumn('price_per_kg', fn($row) => $this->formatOrderPricePerKg($row))
                 ->editColumn('advance_payment', fn($row) => '₹ ' . number_format((float) $row->advance_payment, 2))
                 ->editColumn('total_freight', fn($row) => '₹ ' . number_format($row->total_freight, 2))
-                ->editColumn('status', fn($row) => $row->statusBadge())
+                ->editColumn('status', function ($row) {
+                    $onRoad = rmQty($row->on_road_qty_total ?? 0);
+                    $pending = max(0, rmQty($row->pending_qty_total ?? 0) - $onRoad);
+
+                    return $row->listingStatusBadge($onRoad, $pending);
+                })
                 ->addColumn('checkbox', function ($row) {
                     return '<label class="checkboxs">
                                 <input type="checkbox" class="checkbox-item rmo_checkbox"
@@ -503,7 +532,7 @@ class RawMaterialOrderController extends Controller
             return redirect()->back()->with('error', 'No records found to export for the current filters.');
         }
 
-        return $this->downloadReportExcel($orderIds, 'Raw Material Orders', 'raw-material-orders-' . now()->format('Y-m-d') . '.xlsx');
+        return $this->downloadReportExcel($orderIds, 'Raw Material Orders', 'raw-material-orders-' . now()->format('Y-m-d') . '.xlsx', true);
     }
 
     public function exportListPdf(Request $request)
@@ -515,7 +544,7 @@ class RawMaterialOrderController extends Controller
             return redirect()->back()->with('error', 'No records found to export for the current filters.');
         }
 
-        return $this->downloadReportPdf($orderIds, 'Raw Material Orders', 'raw-material-orders-' . now()->format('Y-m-d') . '.pdf');
+        return $this->downloadReportPdf($orderIds, 'Raw Material Orders', 'raw-material-orders-' . now()->format('Y-m-d') . '.pdf', true);
     }
 
     public function exportFull()
@@ -577,9 +606,9 @@ class RawMaterialOrderController extends Controller
     }
 
     /** @param  list<int>|null  $orderIds */
-    protected function downloadReportExcel(array $orderIds, string $title, string $filename)
+    protected function downloadReportExcel(array $orderIds, string $title, string $filename, bool $listing = false)
     {
-        $export = new RawMaterialOrderReportExport($orderIds, $title);
+        $export = new RawMaterialOrderReportExport($orderIds, $title, $listing);
 
         if (count($orderIds) > 1000) {
             Excel::queue($export, $filename);
@@ -594,14 +623,14 @@ class RawMaterialOrderController extends Controller
     }
 
     /** @param  list<int>|null  $orderIds */
-    protected function downloadReportPdf(?array $orderIds, string $title, string $filename)
+    protected function downloadReportPdf(?array $orderIds, string $title, string $filename, bool $listing = false)
     {
         $query = RawMaterialOrder::query()
             ->with([
                 'supplier',
                 'supplierBroker',
                 'items.rawMaterial.category',
-                'receives',
+                'receives.rawMaterial',
             ])
             ->orderByDesc('id');
 
@@ -609,13 +638,31 @@ class RawMaterialOrderController extends Controller
             $query->whereIn('id', $orderIds);
         }
 
-        $built = RawMaterialOrderExportRows::build($query->get());
+        $orders = $query->get();
 
-        return Pdf::loadView('raw_material_order.pdf_report', [
+        if ($listing) {
+            $built = RawMaterialOrderExportRows::listing($orders);
+
+            return Pdf::loadView('raw_material_order.pdf_orders_listing', [
+                'title' => $title,
+                'headings' => RawMaterialOrderExportRows::listingHeadings(),
+                'lines' => $built['lines'],
+                'summary' => $built['summary'],
+                'recordCount' => $orders->count(),
+            ])->setPaper('a4', 'landscape')->download($filename);
+        }
+
+        $built = RawMaterialOrderExportRows::build($orders);
+
+        return Pdf::loadView('raw_material.partials.detail-export-pdf', [
             'title' => $title,
-            'lineHeadings' => RawMaterialOrderExportRows::lineHeadings(),
-            'receiveHeadings' => RawMaterialOrderExportRows::receiveHeadings(),
-            'groups' => $built['groups'],
+            'headings' => RawMaterialOrderExportRows::headings(),
+            'groups' => RawMaterialOrderExportRows::pdfGroups(),
+            'lines' => $built['lines'],
+            'summary' => $built['summary'],
+            'recordCount' => $orders->count(),
+            'recordLabel' => 'orders',
+            'emptyLabel' => 'No orders',
         ])->setPaper('a4', 'landscape')->download($filename);
     }
 

@@ -24,10 +24,7 @@
             if (! $report->itemCountsTowardProduction($summaryItem)) {
                 continue;
             }
-            $hiddenProductionBags += ProductUnit::toBags(
-                (float) $summaryItem->quantity,
-                $summaryItem->product?->unit
-            );
+            $hiddenProductionBags += $report->productionBags($summaryItem);
         }
     }
 @endphp

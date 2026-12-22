@@ -34,11 +34,9 @@ class DispatchEmailPresenter
         $orderItem = $dispatch->orderItem;
         $receivable = $this->receivableService->summarizeDispatch($dispatch);
 
-        $dispatchedQty = $orderItem
-            ? (int) $orderItem->dispatches->sum('no_of_bags')
-            : 0;
+        $dispatchedQty = $orderItem ? $orderItem->dispatchedQty() : 0;
         $orderedQty = $orderItem ? (int) $orderItem->qty : 0;
-        $pendingQty = max(0, $orderedQty - $dispatchedQty);
+        $pendingQty = $orderItem ? $orderItem->pendingQty() : 0;
 
         $productUnit = $dispatch->product?->unit
             ?? $orderItem?->product?->unit

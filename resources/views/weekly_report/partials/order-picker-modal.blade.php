@@ -1,3 +1,9 @@
+@php
+    $kgPickerProducts = \App\Models\Product::query()->where('status', 1)->orderBy('name')->get(['id', 'name', 'unit', 'brand_id', 'price']);
+@endphp
+<script>
+    window.kgContractProducts = @json($kgPickerProducts);
+</script>
 <div class="modal fade" id="sodaOrderPickerModal" tabindex="-1" aria-hidden="true" style="z-index: 1065;">
     <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content">
@@ -29,5 +35,8 @@
         pointer-events: auto;
         position: relative;
         z-index: 1;
+    }
+    #sodaOrderPickerModal .soda-kg-fields [hidden] {
+        display: none !important;
     }
 </style>

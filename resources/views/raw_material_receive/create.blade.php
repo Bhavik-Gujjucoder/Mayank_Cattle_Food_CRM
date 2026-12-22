@@ -42,6 +42,12 @@
                     <span class="text-danger small freight_error">@error('freight'){{ $message }}@enderror</span>
                 </div>
                 <div class="col-12 col-md-4 mb-3">
+                    <label class="col-form-label">Transport</label>
+                    <input type="text" name="transport" id="transport" value="{{ old('transport') }}"
+                           class="form-control" maxlength="100" placeholder="Optional">
+                    <span class="text-danger small transport_error">@error('transport'){{ $message }}@enderror</span>
+                </div>
+                <div class="col-12 col-md-4 mb-3">
                     <label class="col-form-label">Vehicle Number</label>
                     <input type="text" name="vehicle_number" id="vehicle_number" value="{{ old('vehicle_number') }}"
                            class="form-control" maxlength="30" placeholder="Optional">

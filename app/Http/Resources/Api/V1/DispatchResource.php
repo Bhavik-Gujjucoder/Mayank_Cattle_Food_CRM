@@ -64,11 +64,12 @@ class DispatchResource extends JsonResource
         // ── Payment receivable (computed inline — no extra queries) ────────────
         // All inputs are already loaded: orderItem.unit_price, no_of_bags,
         // accrued_late_fee, status, partial_paid_amount.
-        $unitPrice       = (float) ($this->orderItem?->unit_price ?? 0);
+        $kg              = app(\App\Services\KgContract::class);
+        $unitPrice       = $kg->billingUnitPrice($this->resource);
         $bags            = (int) $this->no_of_bags;
-        $grossAmount     = LessFreight::gross($bags, $unitPrice);
+        $grossAmount     = $kg->goodsAmount($this->resource);
         $lessFreight     = LessFreight::deduction($bags, $this->less_freight_per_qty);
-        $baseAmount      = LessFreight::finalAmount($bags, $unitPrice, $this->less_freight_per_qty);
+        $baseAmount      = round(max(0, $grossAmount - $lessFreight), 2);
         $lateFee         = round((float) ($this->accrued_late_fee ?? 0), 2);
         $totalReceivable = round($baseAmount + $lateFee, 2);
         $amountPaid      = match ((int) $this->status) {

@@ -52,7 +52,7 @@
         </div>
         <div class="col-12 col-sm-6 col-lg-6 col-xl">
             <div class="wr-footer-card h-100">
-                <label class="wr-footer-label footer-hours-label">Production hours (÷ {{ number_format($bagsPerHour, 0, '.', '') }})</label>
+                <label class="wr-footer-label footer-hours-label">Production hours (÷ {{ rtrim(rtrim(number_format($bagsPerHour, 2, '.', ''), '0'), '.') }})</label>
                 <input type="number" class="form-control wr-footer-input footer-hours"
                     step="0.01"
                     value="{{ number_format($hours, 2, '.', '') }}"
@@ -69,8 +69,9 @@
         $sodaByProduct = [];
         foreach ($countItems as $countItem) {
             $countType = $countItem->order?->order_type ?: 'soda';
-            $countQty = (float) $countItem->quantity;
-            $countUnit = (string) ($countItem->product?->unit ?? '');
+            $countContractKg = $countItem->dispatch_kg !== null && (float) $countItem->dispatch_kg > 0;
+            $countQty = $countContractKg ? $report->productionBags($countItem) : (float) $countItem->quantity;
+            $countUnit = $countContractKg ? 'Bag' : (string) ($countItem->product?->unit ?? '');
             if ($countType === 'retail') {
                 $retailByUnit[$countUnit] = ($retailByUnit[$countUnit] ?? 0) + $countQty;
                 continue;
@@ -97,8 +98,8 @@
                 'type' => $countItem->order?->order_type ?: 'soda',
                 'product_id' => (int) $countItem->product_id,
                 'name' => $countItem->product?->name ?: 'Unknown product',
-                'unit' => (string) ($countItem->product?->unit ?? ''),
-                'qty' => (float) $countItem->quantity,
+                'unit' => ($countItem->dispatch_kg !== null && (float) $countItem->dispatch_kg > 0) ? 'Bag' : (string) ($countItem->product?->unit ?? ''),
+                'qty' => ($countItem->dispatch_kg !== null && (float) $countItem->dispatch_kg > 0) ? $report->productionBags($countItem) : (float) $countItem->quantity,
             ])
             ->values();
     @endphp

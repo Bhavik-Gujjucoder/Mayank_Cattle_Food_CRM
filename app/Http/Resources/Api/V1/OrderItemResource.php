@@ -27,8 +27,8 @@ class OrderItemResource extends JsonResource
         // ── Dispatch progress ─────────────────────────────────────────────────
         // Sum bags across all non-deleted dispatches (soft-deleted already
         // excluded by Eloquent's global scope when the relation was loaded).
-        $dispatchedQty = (int) $this->dispatches->sum('no_of_bags');
-        $pendingQty    = max(0, (int) $this->qty - $dispatchedQty);
+        $dispatchedQty = $this->dispatchedQty();
+        $pendingQty    = $this->pendingQty();
 
         // Derive a simple dispatch state so the mobile app can gate-keep UI.
         $dispatchStatus = match (true) {

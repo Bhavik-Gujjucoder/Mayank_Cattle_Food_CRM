@@ -144,6 +144,7 @@
                         <th scope="col">Qty (tons)</th>
                         <th scope="col">Price / Amount</th>
                         <th scope="col">Freight</th>
+                        <th scope="col">Transport</th>
                         <th scope="col">Vehicle No</th>
                         <th scope="col">Bill No</th>
                         <th scope="col">On Road Date</th>
@@ -231,6 +232,7 @@ withDataTable(function () {
             { data: 'qty', name: 'qty', searchable: false },
             { data: 'price_amount', name: 'price_amount', searchable: false },
             { data: 'freight', name: 'freight', searchable: false },
+            { data: 'transport', name: 'transport', searchable: false },
             { data: 'vehicle_number', name: 'vehicle_number', searchable: false },
             { data: 'bill_no', name: 'bill_no', searchable: false },
             { data: 'on_road_date', name: 'on_road_date', searchable: false },

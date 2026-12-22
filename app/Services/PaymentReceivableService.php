@@ -24,6 +24,8 @@ class PaymentReceivableService
 
     public const LATE_FEE_SOURCE_MIXED = 'mixed';
 
+    public const LATE_FEE_SELF = 'self';
+
     public function normalizePaymentType(?string $type): string
     {
         return $type === self::PAYMENT_TYPE_CREDIT
@@ -130,81 +132,142 @@ class PaymentReceivableService
     }
 
     /**
-     * Paid dispatches for this dealer. The new row is not included.
+     * This dispatch, older unpaid or partial dispatches that are past due,
+     * and paid dispatches of this dealer.
      *
-     * @return list<array{id: int, label: string}>
+     * @return list<array{id: int|string, label: string}>
      */
-    public function lateFeeDispatchOptions(int $dealerId, ?int $excludeDispatchId = null, ?int $keepLateFeeDispatchId = null): array
+    public function lateFeeDispatchOptions(int $dealerId, ?int $excludeDispatchId = null, ?int $keepLateFeeDispatchId = null, ?int $currentDispatchId = null): array
     {
+        $paymentStatuses = [
+            DispatchManagement::STATUS_UNPAID,
+            DispatchManagement::STATUS_PARTIAL,
+            DispatchManagement::STATUS_PAID,
+        ];
+
         $query = DispatchManagement::query()
             ->forUser()
-            ->where(function ($rows) {
-                $rows->whereNull('dispatch_trip_id')
-                    ->orWhereIn('id', function ($lead) {
+            ->where(function ($rows) use ($paymentStatuses) {
+                $rows->where(function ($standalone) use ($paymentStatuses) {
+                    $standalone->whereNull('dispatch_trip_id')
+                        ->whereIn('status', $paymentStatuses);
+                })->orWhere(function ($tripLead) use ($paymentStatuses) {
+                    $tripLead->whereIn('id', function ($lead) {
                         $lead->selectRaw('MIN(id)')
                             ->from('dispatch_management')
                             ->whereNull('deleted_at')
                             ->whereNotNull('dispatch_trip_id')
                             ->groupBy('dispatch_trip_id');
-                    });
+                    })->whereHas('trip', fn ($trip) => $trip->whereIn('status', $paymentStatuses));
+                });
             })
-            ->where('status', DispatchManagement::STATUS_PAID)
             ->whereNotNull('dispatch_date')
             ->whereHas('order', fn ($q) => $q->where('dealer_id', $dealerId)->whereNull('deleted_at'))
             ->with([
-                'order:id,unique_order_id,dealer_id',
+                'order:id,unique_order_id,dealer_id,payment_type,order_type',
                 'product:id,name',
                 'orderItem:id,unit_price',
-                'trip:id,dispatch_date',
-                'trip.dispatches:id,dispatch_trip_id,order_id,product_id,no_of_bags',
+                'trip:id,dispatch_date,status,less_freight_per_qty,accrued_late_fee,partial_paid_amount',
+                'trip.dispatches:id,dispatch_trip_id,order_id,product_id,no_of_bags,order_item_id,dispatch_kg,bag_kg,line_role,unit_price',
                 'trip.dispatches.order:id,unique_order_id',
-                'trip.dispatches.product:id,name',
+                'trip.dispatches.product:id,name,price',
+                'trip.dispatches.orderItem:id,unit_price,product_id',
             ])
             ->orderByDesc('dispatch_date')
             ->orderByDesc('id');
 
         if ($excludeDispatchId) {
-            $query->whereKeyNot($excludeDispatchId);
+            $exclude = DispatchManagement::query()->find($excludeDispatchId);
+            if ($exclude?->dispatch_trip_id) {
+                $query->where(function ($rows) use ($exclude) {
+                    $rows->whereNull('dispatch_trip_id')
+                        ->orWhere('dispatch_trip_id', '!=', $exclude->dispatch_trip_id);
+                });
+            } else {
+                $query->whereKeyNot($excludeDispatchId);
+            }
         }
         $this->hideTakenLateFeeDispatches($query, $keepLateFeeDispatchId);
 
-        return $query->get()->map(function (DispatchManagement $dispatch) {
-            $trip = $dispatch->dispatch_trip_id ? $dispatch->trip : null;
-            if ($trip) {
-                $orders = $trip->dispatches
-                    ->map(fn (DispatchManagement $line) => $line->order?->unique_order_id)
-                    ->filter()
-                    ->unique()
-                    ->implode(', ');
-                $date = $trip->dispatch_date?->format('d M Y') ?? $dispatch->dispatch_date?->format('d M Y');
+        $currentTripId = $currentDispatchId
+            ? DispatchManagement::query()->whereKey($currentDispatchId)->value('dispatch_trip_id')
+            : null;
+
+        return $query->get()
+            ->filter(function (DispatchManagement $dispatch) use ($currentDispatchId, $currentTripId) {
+                $isCurrent = $currentDispatchId && (
+                    (int) $dispatch->id === (int) $currentDispatchId
+                    || ($currentTripId && (int) $dispatch->dispatch_trip_id === (int) $currentTripId)
+                );
+                if ($isCurrent) {
+                    return true;
+                }
+
+                $status = $dispatch->dispatch_trip_id
+                    ? (int) ($dispatch->trip?->status ?? $dispatch->status)
+                    : (int) $dispatch->status;
+                if ($status === DispatchManagement::STATUS_PAID) {
+                    return true;
+                }
+                if (! in_array($status, DispatchManagement::pendingPaymentStatuses(), true)) {
+                    return false;
+                }
+
+                if ($dispatch->dispatch_trip_id && $dispatch->trip) {
+                    return (int) $this->summarizeTrip($dispatch->trip)['overdue_days'] > 0;
+                }
+
+                return $this->overdueDays($dispatch) > 0;
+            })
+            ->map(function (DispatchManagement $dispatch) use ($currentDispatchId, $currentTripId) {
+                $isCurrent = $currentDispatchId && (
+                    (int) $dispatch->id === (int) $currentDispatchId
+                    || ($currentTripId && (int) $dispatch->dispatch_trip_id === (int) $currentTripId)
+                );
+                $trip = $dispatch->dispatch_trip_id ? $dispatch->trip : null;
+                if ($trip) {
+                    $orders = $trip->dispatches
+                        ->map(fn (DispatchManagement $line) => $line->order?->unique_order_id)
+                        ->filter()
+                        ->unique()
+                        ->implode(', ');
+                    $date = $trip->dispatch_date?->format('d M Y') ?? $dispatch->dispatch_date?->format('d M Y');
+
+                    return [
+                        'id' => (int) $dispatch->id,
+                        'label' => trim(implode(' · ', array_filter([
+                            $isCurrent ? 'This dispatch' : null,
+                            $trip->displayLabel(),
+                            $date,
+                            $orders !== '' ? $orders : null,
+                            $this->lateFeeStatusLabel((int) ($trip->status ?? $dispatch->status)),
+                        ]))),
+                    ];
+                }
 
                 return [
-                    'id' => (int) $dispatch->id,
+                    'id'    => (int) $dispatch->id,
                     'label' => trim(implode(' · ', array_filter([
-                        $trip->displayLabel(),
-                        $date,
-                        $orders !== '' ? $orders : null,
-                        'Paid',
+                        $isCurrent ? 'This dispatch' : null,
+                        $dispatch->order?->unique_order_id ?? '—',
+                        $dispatch->dispatch_date?->format('d M Y'),
+                        $dispatch->product?->name,
+                        (string) (int) $dispatch->no_of_bags,
+                        $this->lateFeeStatusLabel((int) $dispatch->status),
                     ]))),
                 ];
-            }
-
-            return [
-                'id'    => (int) $dispatch->id,
-                'label' => trim(implode(' · ', array_filter([
-                    $dispatch->order?->unique_order_id ?? '—',
-                    $dispatch->dispatch_date?->format('d M Y'),
-                    $dispatch->product?->name,
-                    (string) (int) $dispatch->no_of_bags,
-                    'Paid',
-                ]))),
-            ];
-        })->all();
+            })
+            ->values()
+            ->all();
     }
 
-    public function lateFeeDispatchError(mixed $dispatchId, int $dealerId, float $fee, ?int $excludeDispatchId = null, ?int $keepLateFeeDispatchId = null): ?string
+    public function lateFeeDispatchError(mixed $dispatchId, int $dealerId, float $fee, ?int $excludeDispatchId = null, ?int $keepLateFeeDispatchId = null, ?int $currentDispatchId = null, bool $allowSelf = false): ?string
     {
         if ($fee <= 0) {
+            return null;
+        }
+
+        if ($allowSelf && $this->isSelfLateFeeDispatch($dispatchId)) {
             return null;
         }
 
@@ -213,12 +276,54 @@ class PaymentReceivableService
             return 'Please select the dispatch this late fee is for.';
         }
 
-        $allowed = collect($this->lateFeeDispatchOptions($dealerId, $excludeDispatchId, $keepLateFeeDispatchId))->pluck('id');
+        if ($allowSelf && $currentDispatchId && $id === (int) $currentDispatchId) {
+            return null;
+        }
+
+        $allowed = collect($this->lateFeeDispatchOptions($dealerId, $excludeDispatchId, $keepLateFeeDispatchId, $currentDispatchId))->pluck('id');
         if (! $allowed->contains($id)) {
-            return 'Select a paid dispatch for this dealer.';
+            return 'Select this dispatch, or an older dispatch that was not paid on time.';
         }
 
         return null;
+    }
+
+    public function isSelfLateFeeDispatch(mixed $dispatchId): bool
+    {
+        return $dispatchId === self::LATE_FEE_SELF;
+    }
+
+    public function storedLateFeeDispatchId(mixed $dispatchId, float $fee, ?int $selfId = null): ?int
+    {
+        if ($fee <= 0) {
+            return null;
+        }
+        if ($this->isSelfLateFeeDispatch($dispatchId)) {
+            return $selfId;
+        }
+
+        $id = (int) $dispatchId;
+
+        return $id > 0 ? $id : null;
+    }
+
+    /** @return list<string|\Closure> */
+    public function lateFeeDispatchIdRules(): array
+    {
+        return [
+            'nullable',
+            function (string $attribute, mixed $value, \Closure $fail): void {
+                if ($value === null || $value === '') {
+                    return;
+                }
+                if ($this->isSelfLateFeeDispatch($value)) {
+                    return;
+                }
+                if (! is_numeric($value) || ! DispatchManagement::query()->whereKey((int) $value)->exists()) {
+                    $fail('Select this dispatch, or an older dispatch that was not paid on time.');
+                }
+            },
+        ];
     }
 
     /**
@@ -307,6 +412,15 @@ class PaymentReceivableService
         if ($taken->isNotEmpty()) {
             $query->whereNotIn('id', $taken->all());
         }
+    }
+
+    private function lateFeeStatusLabel(int $status): string
+    {
+        return match ($status) {
+            DispatchManagement::STATUS_PAID => 'Paid',
+            DispatchManagement::STATUS_PARTIAL => 'Partial',
+            default => 'Unpaid',
+        };
     }
 
     /** @return array{id: int, label: string} */
@@ -484,22 +598,20 @@ class PaymentReceivableService
 
     public function baseAmount(DispatchManagement $dispatch): float
     {
-        $dispatch->loadMissing('orderItem:id,unit_price');
+        $dispatch->loadMissing(['orderItem:id,unit_price,product_id', 'product:id,price']);
 
-        $unitPrice = (float) ($dispatch->orderItem?->unit_price ?? 0);
-        $qty = max(0, (int) $dispatch->no_of_bags);
+        $kg = app(KgContract::class);
+        $gross = $kg->goodsAmount($dispatch);
+        $less = LessFreight::deduction(max(0, (int) $dispatch->no_of_bags), $dispatch->less_freight_per_qty);
 
-        return LessFreight::finalAmount($qty, $unitPrice, $dispatch->less_freight_per_qty);
+        return round(max(0, $gross - $less), 2);
     }
 
     public function grossAmount(DispatchManagement $dispatch): float
     {
-        $dispatch->loadMissing('orderItem:id,unit_price');
+        $dispatch->loadMissing(['orderItem:id,unit_price,product_id', 'product:id,price']);
 
-        return LessFreight::gross(
-            max(0, (int) $dispatch->no_of_bags),
-            (float) ($dispatch->orderItem?->unit_price ?? 0)
-        );
+        return app(KgContract::class)->goodsAmount($dispatch);
     }
 
     public function lessFreightTotal(DispatchManagement $dispatch): float
@@ -601,8 +713,10 @@ class PaymentReceivableService
     public function summarizeTrip(DispatchTrip $trip, ?Carbon $asOf = null): array
     {
         $trip->loadMissing([
-            'dispatches.orderItem:id,unit_price',
-            'weeklyItems.orderItem:id,unit_price',
+            'dispatches.orderItem:id,unit_price,product_id',
+            'dispatches.product:id,price',
+            'weeklyItems.orderItem:id,unit_price,product_id',
+            'weeklyItems.product:id,price',
         ]);
 
         $lines = $trip->dispatches->isNotEmpty() ? $trip->dispatches : $trip->weeklyItems;
@@ -613,9 +727,8 @@ class PaymentReceivableService
             $qty = $line instanceof DispatchManagement
                 ? (int) $line->no_of_bags
                 : (int) $line->quantity;
-            $price = (float) ($line->orderItem?->unit_price ?? 0);
             $quantity += $qty;
-            $gross += LessFreight::gross($qty, $price);
+            $gross += app(KgContract::class)->goodsAmount($line);
         }
 
         $gross = round($gross, 2);

@@ -44,7 +44,12 @@
                         lines: lines.map(function (line) {
                             return {
                                 order_item_id: line.order_item_id,
-                                quantity: line.quantity
+                                quantity: line.quantity,
+                                line_role: line.line_role || null,
+                                product_id: line.product_id || null,
+                                bag_kg: line.bag_kg || null,
+                                dispatch_kg: line.dispatch_kg || null,
+                                unit_price: line.line_role === 'sub' ? (line.unit_price || null) : null
                             };
                         })
                     },
@@ -92,6 +97,70 @@
         return unit ? (text + ' ' + unit) : text;
     }
 
+    function rowUsesKg($row) {
+        return String($row.data('uses-kg')) === '1';
+    }
+
+    function rowStoredBagKg($row) {
+        var $input = $row.find('.item-bag-kg');
+        var bagKg = $input.length ? parseFloat($input.val()) : parseFloat($row.attr('data-bag-kg'));
+        return !isNaN(bagKg) && bagKg > 0 ? bagKg : 0;
+    }
+
+    function rowBagQty($row) {
+        if (rowUsesKg($row)) {
+            var $qtyInput = $row.find('.item-qty');
+            var kg = $qtyInput.length
+                ? parseFloat($qtyInput.val())
+                : parseFloat($row.attr('data-dispatch-kg'));
+            var bagKg = rowStoredBagKg($row);
+            if (!isNaN(kg) && bagKg > 0) {
+                return kg / bagKg;
+            }
+            if (!$qtyInput.length) {
+                var storedBags = parseFloat($row.attr('data-qty'));
+                return !isNaN(storedBags) ? storedBags : 0;
+            }
+            return 0;
+        }
+        var qty = parseFloat($row.find('.item-qty').val());
+        if (isNaN(qty)) qty = parseFloat($row.data('qty')) || 0;
+        return qty;
+    }
+
+    function formatCalcBags(bags) {
+        if (Math.abs(bags - Math.round(bags)) < 0.001) {
+            return String(Math.round(bags));
+        }
+        return (Math.round(bags * 100) / 100).toFixed(2);
+    }
+
+    function refreshCalcBags($row) {
+        if (!rowUsesKg($row)) {
+            return true;
+        }
+        var bagKg = rowStoredBagKg($row);
+        var bags = rowBagQty($row);
+        var whole = bagKg > 0 && bags > 0 && Math.abs(bags - Math.round(bags)) < 0.001;
+        $row.attr('data-bag-kg', bagKg > 0 ? bagKg : '');
+        $row.data('bag-kg', bagKg > 0 ? bagKg : '');
+        $row.find('.wr-calc-bags').text(bags > 0 ? (formatCalcBags(bags) + ' Bag') : '');
+        if (bagKg <= 0) {
+            $row.find('.wr-kg-bag-error').text('Enter kg per bag.');
+        } else {
+            $row.find('.wr-kg-bag-error').text(whole || !(bags > 0) ? '' : 'Dispatch KG must divide evenly by kg per bag.');
+        }
+        return whole;
+    }
+
+    function rowListingQty($row) {
+        var qty = parseFloat($row.find('.item-qty').val());
+        if (isNaN(qty)) {
+            qty = rowUsesKg($row) ? (parseFloat($row.data('dispatch-kg')) || 0) : (parseFloat($row.data('qty')) || 0);
+        }
+        return qty;
+    }
+
     function refreshDispatchCounts($block) {
         var $retail = $block.find('.wr-retail-figures');
         var $soda = $block.find('.wr-soda-products');
@@ -114,9 +183,8 @@
 
         $block.find('.weekly-report-items-body tr[data-item-id]').each(function () {
             var $row = $(this);
-            var qty = parseFloat($row.find('.item-qty').val());
-            if (isNaN(qty)) qty = parseFloat($row.data('qty')) || 0;
-            addLine($row.data('order-type') || 'soda', $row.data('product-id'), $row.data('product-name'), $row.data('unit'), qty);
+            var qty = rowBagQty($row);
+            addLine($row.data('order-type') || 'soda', $row.data('product-id'), $row.data('product-name'), rowUsesKg($row) ? 'Bag' : ($row.data('unit') || 'Bag'), qty);
         });
 
         var hidden = [];
@@ -158,12 +226,11 @@
         var total = 0;
         $block.find('.weekly-report-items-body tr[data-item-id]').each(function () {
             var $row = $(this);
-            if (String($row.data('production')) === '0') {
+            if (!rowUsesKg($row) && String($row.data('production')) === '0') {
                 return;
             }
-            var qty = parseFloat($row.find('.item-qty').val());
-            if (isNaN(qty)) qty = parseFloat($row.data('qty')) || 0;
-            total += toBags(qty, $row.data('unit'));
+            var qty = rowBagQty($row);
+            total += rowUsesKg($row) ? qty : toBags(qty, $row.data('unit'));
         });
         total += parseFloat($block.data('hidden-production')) || 0;
         var $produced = $block.find('.footer-already-produced');
@@ -534,12 +601,14 @@
         }
 
         function refreshRowFinal($row) {
-            var qty = parseFloat($row.find('.item-qty').val());
-            if (isNaN(qty)) qty = parseFloat($row.data('qty')) || 0;
+            var bags = rowBagQty($row);
+            var listQty = rowListingQty($row);
             var rate = parseFloat($row.find('.item-less-freight').val()) || 0;
             var price = parseFloat($row.data('unit-price')) || 0;
-            var gross = qty * price;
-            var less = qty * rate;
+            var bagKg = parseFloat($row.data('bag-kg')) || 0;
+            var calcPrice = price;
+            var gross = rowUsesKg($row) ? (listQty * price) : (bags * price);
+            var less = bags * rate;
             var finalAmt = Math.max(0, gross - less);
             var $lateInput = $row.find('.item-late-fee');
             var late = $lateInput.length ? (parseFloat($lateInput.val()) || 0) : (parseFloat($row.data('late-fee')) || 0);
@@ -548,7 +617,7 @@
             if ($dispatch.val()) {
                 behalf = $.trim($dispatch.find('option:selected').text());
             }
-            var html = '<div>' + qty + ' × ' + wrMoney(price) + '</div>'
+            var html = '<div>' + (rowUsesKg($row) ? (listQty + ' KG') : listQty) + ' × ' + wrMoney(calcPrice) + '</div>'
                 + '<div>= ' + wrMoney(gross) + '</div>';
             if (rate > 0) html += '<div>− ' + wrMoney(less) + '</div>';
             if (late > 0) {
@@ -559,21 +628,20 @@
             $row.find('td.wr-cell-final').attr('data-sort', (finalAmt + late).toFixed(2));
             var qtyCell = $row.find('.item-qty').closest('td');
             if (qtyCell.length) {
-                qtyCell.attr('data-sort', qty);
+                qtyCell.attr('data-sort', listQty);
             }
         }
 
         function tripLinesFromRows($rows) {
             return $rows.map(function () {
                 var $row = $(this);
-                var lineQty = parseFloat($row.find('.item-qty').val());
-                if (isNaN(lineQty)) {
-                    lineQty = parseFloat($row.data('qty')) || 0;
-                }
+                var lineQty = rowBagQty($row);
                 return {
                     quantity: lineQty,
+                    listing_qty: rowListingQty($row),
+                    uses_kg: rowUsesKg($row),
                     unit_price: $row.data('unit-price'),
-                    product_unit: $row.data('unit') || ''
+                    product_unit: rowUsesKg($row) ? 'KG' : ($row.data('unit') || '')
                 };
             }).get();
         }
@@ -604,7 +672,7 @@
                 breakdown += ' + late fee ' + wrMoney(totals.late);
             }
             if (totals.rateTooHigh) {
-                breakdown += '<div class="text-danger">Freight cannot exceed ' + wrMoney(totals.minPrice) + ' per qty.</div>';
+                breakdown += '<div class="text-danger">Less freight cannot be more than the goods amount ' + wrMoney(totals.gross) + '.</div>';
             }
             $header.find('.trip-total-breakdown').html(breakdown);
         }
@@ -660,7 +728,12 @@
             refreshAddFreight($form);
         }
 
-        $block.on('input change', '.item-qty, .item-less-freight, .item-late-fee, .item-late-fee-dispatch', function () {
+        $block.on('input change', '.item-qty, .item-bag-kg, .item-unit-price, .item-less-freight, .item-late-fee, .item-late-fee-dispatch', function () {
+            var $priceRow = $(this).closest('tr');
+            if ($(this).hasClass('item-unit-price')) {
+                $priceRow.attr('data-unit-price', $(this).val() || 0);
+                $priceRow.data('unit-price', $(this).val() || 0);
+            }
             var $row = $(this).closest('tr');
             if ($(this).hasClass('item-less-freight') && $row.data('trip-id')) {
                 var rate = $(this).val();
@@ -686,7 +759,7 @@
         $block.on('change', '.wr-add-order-item', function () {
             var $form = $(this).closest('.wr-add-item-form');
             var orderId = $(this).find('option:selected').data('order-id') || '';
-            window.loadLateFeeDispatches($form.find('.wr-add-late-fee-dispatch'), orderId);
+            window.loadLateFeeDispatches($form.find('.wr-add-late-fee-dispatch'), orderId, '', '', true);
         });
 
         $block.on('change', '.wr-add-dealer', function () {
@@ -712,11 +785,17 @@
             );
         });
 
-        $block.on('input change', '.item-qty', function () {
+        $block.on('input change', '.item-qty, .item-bag-kg', function () {
             var $row = $(this).closest('tr[data-item-id]');
             if ($row.length) {
-                $row.attr('data-qty', $(this).val());
-                $row.data('qty', $(this).val());
+                var bags = rowBagQty($row);
+                $row.attr('data-qty', bags);
+                $row.data('qty', bags);
+                if (rowUsesKg($row)) {
+                    $row.attr('data-dispatch-kg', rowListingQty($row));
+                    $row.data('dispatch-kg', rowListingQty($row));
+                    refreshCalcBags($row);
+                }
             }
             recalcFooter($block);
         });
@@ -853,7 +932,7 @@
                 lines: $form.data('tripLines') || [],
                 onApply: function (lines) {
                     renderTripLines($form, lines);
-                    window.loadLateFeeDispatches($form.find('.wr-add-late-fee-dispatch'), lines[0] ? lines[0].order_id : null);
+                    window.loadLateFeeDispatches($form.find('.wr-add-late-fee-dispatch'), lines[0] ? lines[0].order_id : null, '', '', true);
                 }
             });
         }
@@ -862,6 +941,13 @@
             var $form = $(this);
             $form.data('openTripOrders', function () {
                 openAddFormOrders($form);
+            });
+            $form.data('applyTripLines', function (lines) {
+                renderTripLines($form, lines || []);
+                window.loadLateFeeDispatches($form.find('.wr-add-late-fee-dispatch'), lines && lines[0] ? lines[0].order_id : null, '', '', true);
+            });
+            $form.off('soda-orders-applied').on('soda-orders-applied', function (event, lines) {
+                $form.data('applyTripLines')(lines || []);
             });
         });
 
@@ -887,6 +973,11 @@
             lines.forEach(function (line, index) {
                 data.push({ name: 'lines[' + index + '][order_item_id]', value: line.order_item_id });
                 data.push({ name: 'lines[' + index + '][quantity]', value: line.quantity });
+                if (line.line_role) data.push({ name: 'lines[' + index + '][line_role]', value: line.line_role });
+                if (line.product_id) data.push({ name: 'lines[' + index + '][product_id]', value: line.product_id });
+                if (line.bag_kg) data.push({ name: 'lines[' + index + '][bag_kg]', value: line.bag_kg });
+                if (line.dispatch_kg) data.push({ name: 'lines[' + index + '][dispatch_kg]', value: line.dispatch_kg });
+                if (line.line_role === 'sub' && line.unit_price) data.push({ name: 'lines[' + index + '][unit_price]', value: line.unit_price });
             });
             $.ajax({
                 url: $form.attr('action'),
@@ -965,8 +1056,15 @@
         $block.on('click', '.save-item-btn', function () {
             var $row = $(this).closest('tr');
             var id = $row.data('item-id');
+            if (rowUsesKg($row) && !refreshCalcBags($row)) {
+                show_error($row.find('.wr-kg-bag-error').text() || 'Dispatch KG must divide evenly by kg per bag.');
+                return;
+            }
             var payload = {
-                quantity: $row.find('.item-qty').val(),
+                quantity: rowUsesKg($row) ? Math.round(rowBagQty($row)) : $row.find('.item-qty').val(),
+                bag_kg: rowUsesKg($row) ? (rowStoredBagKg($row) || null) : null,
+                dispatch_kg: rowUsesKg($row) ? rowListingQty($row) : null,
+                unit_price: $row.find('.item-unit-price').length ? $row.find('.item-unit-price').val() : null,
                 less_freight_per_qty: $row.find('.item-less-freight').val(),
                 accrued_late_fee: $row.find('.item-late-fee').val(),
                 late_fee_dispatch_id: $row.find('.item-late-fee-dispatch').val() || null,
@@ -1048,6 +1146,7 @@
                         $block.find('.footer-bags-per-hour').val(parseFloat(res.bags_per_hour).toFixed(2));
                         updateHoursLabel($block, parseFloat(res.bags_per_hour));
                     }
+                    refreshDispatchCounts($block);
                     if (typeof show_success === 'function') show_success('Updated');
                 },
                 error: function (xhr) {
@@ -1063,15 +1162,15 @@
             });
         });
 
-        $block.on('input', '.footer-already-produced', function () {
+        $block.on('input change', '.footer-already-produced', function () {
             recalcFooter($block, { preserveHours: false });
         });
 
-        $block.on('input', '.footer-bags-per-hour', function () {
+        $block.on('input change', '.footer-bags-per-hour', function () {
             recalcFooter($block, { preserveHours: false });
         });
 
-        $block.on('input', '.footer-hours', function () {
+        $block.on('input change', '.footer-hours', function () {
             recalcFooter($block, { preserveHours: true });
         });
 
@@ -1257,11 +1356,19 @@
         var $tripNote = $header.find('.trip-note').not('.trip-reference');
         var tripNote = $tripNote.length ? ($tripNote.val() || null) : null;
         var $tripReference = $header.find('.trip-reference');
+        var tripQtyError = '';
         $header.closest('tbody').find('tr[data-trip-id="' + $btn.data('trip-id') + '"][data-locked="0"]').each(function () {
             var $row = $(this);
+            if (rowUsesKg($row) && !refreshCalcBags($row)) {
+                tripQtyError = $row.find('.wr-kg-bag-error').text() || 'Dispatch KG must divide evenly by kg per bag.';
+                return false;
+            }
             lines.push({
                 id: $row.data('item-id'),
-                quantity: $row.find('.item-qty').val(),
+                quantity: rowUsesKg($row) ? Math.round(rowBagQty($row)) : $row.find('.item-qty').val(),
+                bag_kg: rowUsesKg($row) ? (rowStoredBagKg($row) || null) : null,
+                dispatch_kg: rowUsesKg($row) ? rowListingQty($row) : null,
+                unit_price: $row.find('.item-unit-price').length ? $row.find('.item-unit-price').val() : null,
                 transport_id: tripTransport,
                 truck_number: tripTruck,
                 driver_contact: tripContact !== undefined ? (tripContact || null) : ($row.find('.item-contact').val() || null),
@@ -1269,6 +1376,10 @@
                 sort_order: $row.find('.item-sort-order').val()
             });
         });
+        if (tripQtyError) {
+            $error.text(tripQtyError);
+            return;
+        }
         $btn.prop('disabled', true);
         $.ajax({
             url: $btn.data('save-url'),

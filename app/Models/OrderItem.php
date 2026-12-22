@@ -14,8 +14,9 @@ class OrderItem extends Model
     protected $guarded = [];
 
     protected $casts = [
-        'unit_price'  => 'decimal:2',
-        'total_price' => 'decimal:2',
+        'unit_price'       => 'decimal:2',
+        'total_price'      => 'decimal:2',
+        'contract_qty_kg'  => 'decimal:2',
     ];
 
     /* ── Relationships ───────────────────────────────────────────── */
@@ -39,16 +40,33 @@ class OrderItem extends Model
 
     public function dispatchedQty(): int
     {
-        if ($this->relationLoaded('dispatches')) {
-            return (int) $this->dispatches->sum('no_of_bags');
-        }
+        $bags = $this->relationLoaded('dispatches')
+            ? (int) $this->dispatches->sum('no_of_bags')
+            : (int) $this->dispatches()->sum('no_of_bags');
+        $returned = app(\App\Services\DispatchReturn::class)->bagsForOrderItem($this);
 
-        return (int) $this->dispatches()->sum('no_of_bags');
+        return max(0, $bags - $returned);
+    }
+
+    public function usesKgContract(): bool
+    {
+        return app(\App\Services\KgContract::class)->usesKg($this);
     }
 
     public function pendingQty(): int
     {
+        if ($this->usesKgContract()) {
+            $remaining = app(\App\Services\KgContract::class)->pendingKg($this);
+
+            return $remaining > 0 ? max(1, (int) floor($remaining)) : 0;
+        }
+
         return max(0, (int) $this->qty - $this->dispatchedQty());
+    }
+
+    public function remainingKg(): float
+    {
+        return app(\App\Services\KgContract::class)->remainingKg($this);
     }
 
     /** Max bags allowed when editing an existing dispatch (includes its current qty). */
@@ -59,6 +77,11 @@ class OrderItem extends Model
             : (int) $this->dispatches()
                 ->where('id', '!=', $dispatch->id)
                 ->sum('no_of_bags');
+        $otherBags = max(0, $otherBags - app(\App\Services\DispatchReturn::class)->bagsForOrderItem($this, (int) $dispatch->id));
+
+        if ($this->usesKgContract()) {
+            return max((int) $dispatch->no_of_bags, 1);
+        }
 
         $maxFromOrder = max(0, (int) $this->qty - $otherBags);
 

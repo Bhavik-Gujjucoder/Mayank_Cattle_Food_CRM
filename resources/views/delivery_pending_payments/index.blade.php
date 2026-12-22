@@ -214,6 +214,11 @@
                                 <label class="col-form-label">Accrued Late Fee</label>
                                 <input type="text" class="form-control" id="dpp_accrued_late_fee" readonly>
                             </div>
+                            <div class="col-md-4" id="dpp_own_late_fee_wrap" hidden>
+                                <label class="col-form-label" for="dpp_own_late_fee">Late fee for this dispatch</label>
+                                <input type="number" class="form-control" id="dpp_own_late_fee" min="0" step="0.01" placeholder="Optional">
+                                <small class="text-muted">Payment is late. This fee is charged once on this same dispatch.</small>
+                            </div>
                             <div class="col-md-4">
                                 <label class="col-form-label">Total Receivable</label>
                                 <input type="text" class="form-control fw-medium" id="dpp_total_receivable" readonly>
@@ -401,6 +406,9 @@ $(document).ready(function () {
 
                 dppSetStatus(res.dispatch.status, res.dispatch.partial_paid_amount);
                 dppSetReceivable(res.receivable);
+                var ownFee = (res.receivable && res.receivable.own_late_fee) ? res.receivable.own_late_fee : {};
+                $('#dpp_own_late_fee_wrap').prop('hidden', !ownFee.allowed);
+                $('#dpp_own_late_fee').val(ownFee.allowed && ownFee.amount > 0 ? ownFee.amount : '');
             })
             .fail(function () {
                 dppShowError('Failed to load dispatch details.');
@@ -434,16 +442,20 @@ $(document).ready(function () {
         var $btn = $('#dppSavePaymentBtn');
         $btn.prop('disabled', true);
 
+        var payload = {
+            _token: "{{ csrf_token() }}",
+            status: status,
+            partial_paid_amount: partial
+        };
+        if (!$('#dpp_own_late_fee_wrap').prop('hidden')) {
+            payload.accrued_late_fee = $('#dpp_own_late_fee').val();
+        }
         $.ajax({
             url: tripId
                 ? "{{ route('dispatch.trips.updatePaymentStatus', ':id') }}".replace(':id', tripId)
                 : "{{ route('dispatch.updatePaymentStatus', ':id') }}".replace(':id', dispatchId),
             method: 'PATCH',
-            data: {
-                _token: "{{ csrf_token() }}",
-                status: status,
-                partial_paid_amount: partial
-            },
+            data: payload,
             headers: { 'Accept': 'application/json' },
             success: function (res) {
                 if (res && res.success) {

@@ -31,7 +31,9 @@
                 · Less freight <strong>₹ {{ number_format($order->lessFreightTotal(), 2) }}</strong>
                 · Net <strong>₹ {{ number_format($order->netAmount(), 2) }}</strong>
             @endif
-            · Avg <strong>₹ {{ number_format($order->weightedAvgUnitPrice(), 2) }}</strong> / bag
+            @if ($order->averageUnitLabel())
+                · Avg <strong>₹ {{ number_format($order->weightedAvgUnitPrice(), 2) }}</strong> / {{ $order->averageUnitLabel() === 'KG' ? 'KG' : strtolower($order->averageUnitLabel()) }}
+            @endif
         </span>
     </div>
 
@@ -57,10 +59,15 @@
                 <tbody>
                     @foreach ($order->items as $item)
                         @php
-                            $ordered    = (int) $item->qty;
-                            $dispatched = (int) $item->dispatches->sum('no_of_bags');
-                            $pending    = max(0, $ordered - $dispatched);
+                            $kg = app(\App\Services\KgContract::class);
+                            $usesKg = $kg->usesKg($item);
+                            $ordered    = $usesKg ? $kg->contractKg($item) : (int) $item->qty;
+                            $dispatched = $usesKg ? $kg->dispatchedKg($item) : $item->dispatchedQty();
+                            $pending    = $usesKg ? $kg->pendingKg($item) : $item->pendingQty();
                             $pct        = $ordered > 0 ? (int) round(($dispatched / $ordered) * 100) : 0;
+                            $orderedLabel = $usesKg ? $kg->formatKg($ordered) : (string) $ordered;
+                            $dispatchedLabel = $usesKg ? $kg->formatKg($dispatched) : (string) $dispatched;
+                            $pendingLabel = $usesKg ? $kg->formatKg($pending) : (string) $pending;
                             $lineTrips  = $item->dispatches
                                 ->filter(fn ($dispatch) => $dispatch->trip)
                                 ->groupBy('dispatch_trip_id');
@@ -71,16 +78,16 @@
                                 {{ $item->product?->name ?? '—' }}
                             </td>
                             <td class="text-end">₹ {{ number_format($item->unit_price, 2) }}</td>
-                            <td class="text-center">{{ $ordered }}</td>
+                            <td class="text-center">{{ $orderedLabel }}</td>
                             <td class="text-center">
-                                <span class="ol-badge-dispatched">{{ $dispatched }}</span>
+                                <span class="ol-badge-dispatched">{{ $dispatchedLabel }}</span>
                             </td>
                             <td class="text-center">
                                 <span class="{{ $pending > 0 ? 'ol-badge-pending' : 'ol-badge-done' }}">
-                                    {{ $pending }}
+                                    {{ $pendingLabel }}
                                 </span>
                             </td>
-                            <td class="text-end fw-semibold">₹ {{ number_format($item->total_price, 2) }}</td>
+                            <td class="text-end fw-semibold">₹ {{ number_format($kg->itemAmount($item), 2) }}</td>
                             <td>
                                 <div class="d-flex align-items-center gap-2">
                                     <div class="progress ol-detail-prog flex-grow-1">

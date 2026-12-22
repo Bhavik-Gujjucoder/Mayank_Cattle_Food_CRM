@@ -77,6 +77,7 @@ class RawMaterialReceiveController extends Controller
                 ->addColumn('price_amount', fn($row) => $this->priceAmountHtml($row))
                 ->editColumn('freight', fn($row) => RawMaterialCacheService::receiveFreightHtml($row))
                 ->editColumn('vehicle_number', fn($row) => e($row->vehicle_number ?: '—'))
+                ->editColumn('transport', fn($row) => e($row->transport ?: '—'))
                 ->editColumn('bill_no', fn($row) => e($row->bill_no ?: '—'))
                 ->editColumn('on_road_date', fn($row) => $row->on_road_date?->format('d M Y') ?? '—')
                 ->editColumn('received_date', fn($row) => $row->received_date?->format('d M Y') ?? '—')
@@ -163,6 +164,7 @@ class RawMaterialReceiveController extends Controller
     protected function receiveAttributes(Request $request, RawMaterialOrderItem $item): array
     {
         $vehicle = trim((string) $request->input('vehicle_number', ''));
+        $transport = trim((string) $request->input('transport', ''));
         $billNo = trim((string) $request->input('bill_no', ''));
         $status = (int) $request->status;
 
@@ -173,6 +175,7 @@ class RawMaterialReceiveController extends Controller
             'qty'                        => rmQty($request->qty),
             'freight'                    => $request->freight ?? 0,
             'vehicle_number'             => $vehicle !== '' ? $vehicle : null,
+            'transport'                  => $transport !== '' ? $transport : null,
             'bill_no'                    => $billNo !== '' ? $billNo : null,
             'on_road_date'               => $request->on_road_date,
             'received_date'              => $status === 1 ? $request->received_date : null,
@@ -339,10 +342,19 @@ class RawMaterialReceiveController extends Controller
         }
 
         $receives = $query->get();
+        $built = \App\Support\RawMaterialReceiveExportRows::build($receives);
         $filename = 'raw-material-receives-' . now()->format('Y-m-d') . '.pdf';
 
-        $pdf = Pdf::loadView('raw_material_receive.pdf_receives_list', compact('receives'))
-            ->setPaper('a4', 'landscape');
+        $pdf = Pdf::loadView('raw_material.partials.detail-export-pdf', [
+            'title' => 'Raw Material Received',
+            'headings' => \App\Support\RawMaterialReceiveExportRows::headings(),
+            'groups' => \App\Support\RawMaterialReceiveExportRows::pdfGroups(),
+            'lines' => $built['lines'],
+            'summary' => $built['summary'],
+            'recordCount' => $receives->count(),
+            'recordLabel' => 'entries',
+            'emptyLabel' => 'No receive entries',
+        ])->setPaper('a4', 'landscape');
 
         return $pdf->download($filename);
     }

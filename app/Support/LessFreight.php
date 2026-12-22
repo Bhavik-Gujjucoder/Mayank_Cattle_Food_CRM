@@ -60,4 +60,27 @@ class LessFreight
 
         return null;
     }
+
+    public static function goodsMessage(mixed $rate, float $goods, int $qty): ?string
+    {
+        if ($rate === null || $rate === '') {
+            return null;
+        }
+
+        if (! is_numeric($rate)) {
+            return 'Please enter a valid less freight amount.';
+        }
+
+        if ((float) $rate < 0) {
+            return 'Less freight cannot be negative.';
+        }
+
+        $freight = self::deduction($qty, $rate);
+        if ($freight - round(max(0, $goods), 2) > 0.009) {
+            return 'Less freight cannot be more than the goods amount (₹ '
+                . number_format($goods, 2) . ').';
+        }
+
+        return null;
+    }
 }

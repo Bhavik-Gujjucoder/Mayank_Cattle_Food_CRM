@@ -245,6 +245,7 @@
                         <th>Material</th>
                         <th>Qty (tons)</th>
                         <th>Freight</th>
+                        <th>Transport</th>
                         <th>Bill No</th>
                         <th>On Road Date</th>
                         <th>Received Date</th>
@@ -259,6 +260,7 @@
                             <td>{{ $receive->rawMaterial?->name ?? '—' }}</td>
                             <td>{{ rmQtyFormat($receive->qty) }}</td>
                             <td>@include('raw_material.partials.receive-freight-display', ['receive' => $receive])</td>
+                            <td>{{ $receive->transport ?: '—' }}</td>
                             <td>{{ $receive->bill_no ?: '—' }}</td>
                             <td>{{ $receive->on_road_date?->format('d M Y') ?? '—' }}</td>
                             <td>{{ $receive->received_date?->format('d M Y') ?? '—' }}</td>
@@ -271,7 +273,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="9" class="text-center text-muted py-4">No receive entries yet.</td>
+                            <td colspan="10" class="text-center text-muted py-4">No receive entries yet.</td>
                         </tr>
                     @endforelse
                 </tbody>

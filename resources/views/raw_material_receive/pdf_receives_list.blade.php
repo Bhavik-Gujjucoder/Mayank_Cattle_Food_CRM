@@ -28,6 +28,7 @@
                 <th class="text-right">Qty (tons)</th>
                 <th>Price / Amount</th>
                 <th>Freight</th>
+                <th>Transport</th>
                 <th>Vehicle No</th>
                 <th>Bill No</th>
                 <th>On Road Date</th>
@@ -50,6 +51,7 @@
                     <td class="text-right">{{ rmQtyFormat($receive->qty) }}</td>
                     <td>₹ {{ number_format($price, 3) }}/kg<br><span class="freight-sub">Total: ₹ {{ number_format($total, 2) }}</span></td>
                     <td>{!! \App\Services\RawMaterialCacheService::receiveFreightPdfHtml($receive) !!}</td>
+                    <td>{{ $receive->transport ?: '—' }}</td>
                     <td>{{ $receive->vehicle_number ?: '—' }}</td>
                     <td>{{ $receive->bill_no ?: '—' }}</td>
                     <td>{{ $receive->on_road_date?->format('d M Y') ?? '—' }}</td>

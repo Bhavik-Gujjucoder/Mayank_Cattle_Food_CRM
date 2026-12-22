@@ -4,12 +4,8 @@
     $canEditTrip = ! empty($canEdit) && $trip && $tripRows->contains(fn ($row) => ! $row->isLocked());
     $behalf = \App\Services\PaymentReceivableService::lateFeeBehalfLabel($trip?->lateFeeDispatch);
     $tripQty = (int) $tripRows->sum(fn ($row) => (int) $row->quantity);
-    $tripGoods = round((float) $tripRows->sum(function ($row) {
-        return \App\Support\LessFreight::gross(
-            (int) $row->quantity,
-            (float) ($row->orderItem?->unit_price ?? 0)
-        );
-    }), 2);
+    $kgListing = app(\App\Services\KgContract::class);
+    $tripGoods = round((float) $tripRows->sum(fn ($row) => $kgListing->goodsAmount($row)), 2);
 @endphp
 @if ($trip)
     <div class="wr-trip-charges-bar">
@@ -45,8 +41,10 @@
                 @if ($canEditTrip)
                     <select class="form-select form-select-sm trip-late-fee-dispatch"
                         data-order-id="{{ $lead?->order_id }}"
-                        data-selected="{{ $trip->late_fee_dispatch_id }}">
-                        <option value="">— Select a paid dispatch —</option>
+                        data-current-id="{{ $lead?->dispatch_id }}"
+                        data-include-self="1"
+                        data-selected="{{ $trip->late_fee_dispatch_id ?: ((float) $trip->accrued_late_fee > 0 ? 'self' : '') }}">
+                        <option value="">— Select a dispatch —</option>
                         @if ($trip->late_fee_dispatch_id)
                             <option value="{{ $trip->late_fee_dispatch_id }}" selected>
                                 {{ $behalf !== '' ? $behalf : 'Selected dispatch' }}

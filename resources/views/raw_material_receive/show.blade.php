@@ -78,6 +78,10 @@
                 <div class="fw-semibold">@include('raw_material.partials.receive-freight-display', ['receive' => $receive])</div>
             </div>
             <div class="col-12 col-sm-6 col-md-4 mb-3">
+                <label class="col-form-label text-muted">Transport</label>
+                <div class="fw-semibold">{{ $receive->transport ?: '—' }}</div>
+            </div>
+            <div class="col-12 col-sm-6 col-md-4 mb-3">
                 <label class="col-form-label text-muted">Vehicle Number</label>
                 <div class="fw-semibold">{{ $receive->vehicle_number ?: '—' }}</div>
             </div>

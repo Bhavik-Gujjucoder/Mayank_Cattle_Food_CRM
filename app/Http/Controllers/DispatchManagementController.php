@@ -68,7 +68,14 @@ class DispatchManagementController extends Controller
         $data['trips'] = DispatchTrip::query()
             ->whereIn('id', $tripIds)
             ->orderByDesc('id')
-            ->get(['id']);
+            ->get(['id', 'reference']);
+
+        if ($request->filled('trip_id') && $request->trip_id !== 'all' && ! $data['trips']->contains('id', (int) $request->trip_id)) {
+            $requestedTrip = DispatchTrip::query()->find($request->trip_id, ['id', 'reference']);
+            if ($requestedTrip) {
+                $data['trips']->prepend($requestedTrip);
+            }
+        }
 
         $data['dealers'] = SalesScope::filterableDealers();
         $data['transporters'] = User::whereHas('roles', fn ($q) => $q->where('name', 'transporter'))
@@ -183,7 +190,9 @@ class DispatchManagementController extends Controller
                     $isComplete = $row->order
                         && $row->order->items->isNotEmpty()
                         && $row->order->items->every(fn($item) =>
-                            (int) $item->dispatches->sum('no_of_bags') >= (int) $item->qty
+                            $item->usesKgContract()
+                                ? app(\App\Services\KgContract::class)->pendingKg($item) <= 0
+                                : $item->dispatchedQty() >= (int) $item->qty
                         );
 
                     $chip = $isComplete
@@ -219,9 +228,13 @@ class DispatchManagementController extends Controller
 
                         return ProductUnit::formatWithUnit((int) $summary['quantity'], $unit);
                     }
-                    $unit = $row->orderItem?->product?->unit;
-
-                    return ProductUnit::formatWithUnit((int) $row->no_of_bags, $unit);
+                    return app(\App\Services\KgContract::class)->qtyLabel(
+                        (int) $row->no_of_bags,
+                        $row->product?->unit ?? $row->orderItem?->product?->unit,
+                        $row->bag_kg,
+                        $row->dispatch_kg,
+                        $row->line_role
+                    );
                 })
                 ->addColumn('dispatch_amount', function ($row) use ($receivableService, $summaryFor) {
                     if ($summary = $summaryFor($row)) {
@@ -293,14 +306,32 @@ class DispatchManagementController extends Controller
 
                     return $receivableService->formatBalanceDueDisplay($row);
                 })
-                ->addColumn('status', fn ($row) => ($row->trip && ! $row->order?->isRetail()) ? $row->trip->statusBadge(true) : $row->statusBadge())
+                ->addColumn('status', function ($row) {
+                    $returns = app(\App\Services\DispatchReturn::class);
+                    $payment = ($row->trip && ! $row->order?->isRetail()) ? $row->trip->statusBadge(true) : $row->statusBadge();
+                    $returned = ($row->trip && ! $row->order?->isRetail())
+                        ? $returns->badgeForTrip((int) $row->trip->id)
+                        : $returns->badgeForDispatch($row);
+
+                    return $payment.($returned !== '' ? '<div class="mt-1">'.$returned.'</div>' : '');
+                })
                 ->addColumn('soda_trip', fn ($row) => ($row->dispatch_trip_id && ! $row->order?->isRetail()) ? 1 : 0)
+                ->addColumn('has_return', function ($row) {
+                    $returns = app(\App\Services\DispatchReturn::class);
+                    if ($row->trip && ! $row->order?->isRetail()) {
+                        return $returns->badgeForTrip((int) $row->trip->id) !== '' ? 1 : 0;
+                    }
+
+                    return $returns->bagsForDispatch((int) $row->id) > 0 ? 1 : 0;
+                })
 
                 /* 1/0 flag — used by DataTables createdRow to highlight complete rows */
                 ->addColumn('is_complete', function ($row) {
                     if (!$row->order || $row->order->items->isEmpty()) return 0;
                     return $row->order->items->every(fn($item) =>
-                        (int) $item->dispatches->sum('no_of_bags') >= (int) $item->qty
+                        $item->usesKgContract()
+                            ? app(\App\Services\KgContract::class)->pendingKg($item) <= 0
+                            : $item->dispatchedQty() >= (int) $item->qty
                     ) ? 1 : 0;
                 })
 
@@ -555,6 +586,10 @@ class DispatchManagementController extends Controller
             'order_item_id'  => ['required', Rule::exists('order_items', 'id')->whereNull('deleted_at')],
             'product_id'     => 'required|exists:products,id',
             'no_of_bags'     => 'required|integer|min:1',
+            'line_role'      => 'nullable|in:main,sub',
+            'bag_kg'         => 'nullable|numeric|min:0.01',
+            'dispatch_kg'    => 'nullable|numeric|min:0.01',
+            'unit_price'     => 'nullable|numeric|min:0',
             'less_freight_per_qty' => 'nullable|numeric|min:0',
             'dispatch_date'  => 'required|date',
             'transport_id'   => ($isRetail ? 'nullable' : 'required').'|exists:users,id',
@@ -582,10 +617,10 @@ class DispatchManagementController extends Controller
             'partial_paid_amount.min'         => 'Paid amount cannot be negative.',
             'accrued_late_fee.numeric'        => 'Please enter a valid late fee.',
             'accrued_late_fee.min'            => 'Late fee cannot be negative.',
-            'late_fee_dispatch_id.exists'     => 'Select an unpaid or partial dispatch for this dealer.',
+            'late_fee_dispatch_id.exists'     => 'Select a dispatch for this dealer.',
         ];
         $rules['accrued_late_fee'] = 'nullable|numeric|min:0';
-        $rules['late_fee_dispatch_id'] = 'nullable|integer|exists:dispatch_management,id';
+        $rules['late_fee_dispatch_id'] = $receivableService->lateFeeDispatchIdRules();
 
         $validated = $request->validate($rules, $messages);
         $validated = $this->normalizeDispatchPayment($validated);
@@ -608,22 +643,44 @@ class DispatchManagementController extends Controller
             $validated['transport_id'] = null;
             $validated['truck_number'] = null;
         }
-        $freightError = LessFreight::validationMessage(
+        $validated['less_freight_per_qty'] = LessFreight::normalize($validated['less_freight_per_qty'] ?? null);
+        $kgContract = app(\App\Services\KgContract::class);
+        $validated['unit_price'] = null;
+        if ($kgContract->usesKg($orderItem)) {
+            try {
+                $kgLine = $kgContract->normalizeDispatchLine($orderItem, array_merge($validated, $request->all()));
+                $kgContract->assertFits($orderItem, $kgLine['dispatch_kg'], null, null, 'dispatch_kg');
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                return $this->dispatchStoreErrorResponse($request, $e->errors());
+            }
+            $validated['no_of_bags'] = $kgLine['quantity'];
+            $validated['product_id'] = $kgLine['product_id'];
+            $validated['line_role'] = $kgLine['line_role'];
+            $validated['bag_kg'] = $kgLine['bag_kg'];
+            $validated['dispatch_kg'] = $kgLine['dispatch_kg'];
+            $validated['unit_price'] = $kgContract->storedSubPrice($kgLine['line_role'], $kgLine['unit_price']);
+        } else {
+            $dispatched = (int) $orderItem->dispatches()->sum('no_of_bags');
+            $pending    = max(0, (int) $orderItem->qty - $dispatched);
+
+            if ((int) $validated['no_of_bags'] > $pending) {
+                return $this->dispatchStoreErrorResponse($request, [
+                    'no_of_bags' => 'The entered quantity cannot exceed the pending quantity.',
+                ]);
+            }
+        }
+
+        $storeGoods = $kgContract->usesKg($orderItem)
+            ? round((float) $validated['dispatch_kg'] * (float) ($validated['unit_price'] ?: $orderItem->unit_price), 2)
+            : LessFreight::gross((int) $validated['no_of_bags'], (float) $orderItem->unit_price);
+        $freightError = LessFreight::goodsMessage(
             $validated['less_freight_per_qty'] ?? null,
-            (float) $orderItem->unit_price
+            $storeGoods,
+            (int) $validated['no_of_bags']
         );
         if ($freightError) {
             return $this->dispatchStoreErrorResponse($request, [
                 'less_freight_per_qty' => $freightError,
-            ]);
-        }
-        $validated['less_freight_per_qty'] = LessFreight::normalize($validated['less_freight_per_qty'] ?? null);
-        $dispatched = (int) $orderItem->dispatches()->sum('no_of_bags');
-        $pending    = max(0, (int) $orderItem->qty - $dispatched);
-
-        if ((int) $validated['no_of_bags'] > $pending) {
-            return $this->dispatchStoreErrorResponse($request, [
-                'no_of_bags' => 'The entered quantity cannot exceed the pending quantity.',
             ]);
         }
 
@@ -660,7 +717,11 @@ class DispatchManagementController extends Controller
             $lateFeeError = $receivableService->lateFeeDispatchError(
                 $request->input('late_fee_dispatch_id'),
                 (int) $parentOrder->dealer_id,
-                (float) $validated['accrued_late_fee']
+                (float) $validated['accrued_late_fee'],
+                null,
+                null,
+                null,
+                true
             );
         }
         if ($lateFeeError) {
@@ -668,17 +729,25 @@ class DispatchManagementController extends Controller
                 'late_fee_dispatch_id' => $lateFeeError,
             ]);
         }
-        $validated['late_fee_dispatch_id'] = ((float) $validated['accrued_late_fee'] > 0 && $request->filled('late_fee_dispatch_id'))
-            ? (int) $request->input('late_fee_dispatch_id')
-            : null;
+        $validated['late_fee_dispatch_id'] = $receivableService->storedLateFeeDispatchId(
+            $request->input('late_fee_dispatch_id'),
+            (float) $validated['accrued_late_fee']
+        );
+        $lateFeeForSelf = (float) $validated['accrued_late_fee'] > 0
+            && $receivableService->isSelfLateFeeDispatch($request->input('late_fee_dispatch_id'));
 
         if ((int) $validated['status'] === DispatchManagement::STATUS_PARTIAL) {
             $preview = new DispatchManagement([
                 'no_of_bags'           => (int) $validated['no_of_bags'],
+                'product_id'           => $validated['product_id'] ?? $orderItem->product_id,
+                'line_role'            => $validated['line_role'] ?? null,
+                'dispatch_kg'          => $validated['dispatch_kg'] ?? null,
+                'unit_price'           => $validated['unit_price'] ?? null,
                 'less_freight_per_qty' => $validated['less_freight_per_qty'],
                 'accrued_late_fee'     => $validated['accrued_late_fee'],
             ]);
             $preview->setRelation('orderItem', $orderItem);
+            $preview->setRelation('product', $orderItem->product);
             $totalReceivable = $receivableService->totalReceivable($preview);
             if ((float) $validated['partial_paid_amount'] > $totalReceivable) {
                 return $this->dispatchStoreErrorResponse($request, [
@@ -704,6 +773,11 @@ class DispatchManagementController extends Controller
         $validated['dispatch_trip_id'] = $trip->id;
 
         $dispatch = DispatchManagement::create($validated);
+
+        if (! empty($lateFeeForSelf)) {
+            $dispatch->update(['late_fee_dispatch_id' => $dispatch->id]);
+            $trip->update(['late_fee_dispatch_id' => $dispatch->id]);
+        }
 
         $dispatch->refresh();
         $this->syncOrderPaymentFromDispatches($dispatch);
@@ -735,7 +809,7 @@ class DispatchManagementController extends Controller
             'dispatch_date' => 'required|date',
             'less_freight_per_qty' => 'nullable|numeric|min:0',
             'accrued_late_fee' => 'nullable|numeric|min:0',
-            'late_fee_dispatch_id' => 'nullable|integer|exists:dispatch_management,id',
+            'late_fee_dispatch_id' => app(PaymentReceivableService::class)->lateFeeDispatchIdRules(),
             'transport_id' => 'required|exists:users,id',
             'truck_number' => 'required|string|max:100',
             'driver_contact' => 'required|string|max:20',
@@ -750,6 +824,11 @@ class DispatchManagementController extends Controller
             'lines' => 'required|array|min:1',
             'lines.*.order_item_id' => ['required', Rule::exists('order_items', 'id')->whereNull('deleted_at')],
             'lines.*.quantity' => 'required|integer|min:1',
+            'lines.*.line_role' => 'nullable|in:main,sub',
+            'lines.*.product_id' => 'nullable|integer|exists:products,id',
+            'lines.*.bag_kg' => 'nullable|numeric|min:0.01',
+            'lines.*.dispatch_kg' => 'nullable|numeric|min:0.01',
+            'lines.*.unit_price' => 'nullable|numeric|min:0',
         ], [
             'dealer_id.required' => 'Please select a dealer.',
             'lines.required' => 'Select at least one order and enter a quantity.',
@@ -863,6 +942,7 @@ class DispatchManagementController extends Controller
                 'overdue_days' => $summary['overdue_days'],
                 'payment_due_days' => $receivableService->paymentDueDays($order),
                 'payment_type' => $summary['payment_type'] ?? $receivableService->paymentTypeFor($order),
+                'own_late_fee' => $this->weeklyReports->ownTripLateFeeState($dispatchTrip),
             ],
             'order' => [
                 'id' => (int) ($order?->id ?? 0),
@@ -884,14 +964,21 @@ class DispatchManagementController extends Controller
         $validated = $request->validate([
             'status' => 'required|in:0,1,2',
             'partial_paid_amount' => 'nullable|numeric|min:0|required_if:status,2',
+            'accrued_late_fee' => 'nullable|numeric|min:0',
         ], [
             'status.required' => 'Please select a payment status.',
             'partial_paid_amount.required_if' => 'Please enter the paid amount.',
             'partial_paid_amount.numeric' => 'Please enter a valid paid amount.',
             'partial_paid_amount.min' => 'Paid amount cannot be negative.',
+            'accrued_late_fee.numeric' => 'Please enter a valid late fee.',
+            'accrued_late_fee.min' => 'Late fee cannot be negative.',
         ]);
 
         try {
+            if ($request->exists('accrued_late_fee')) {
+                $this->weeklyReports->saveOwnTripLateFee($dispatchTrip, $request->input('accrued_late_fee'));
+                $dispatchTrip->refresh();
+            }
             $this->weeklyReports->updateTripPayment($dispatchTrip, $validated);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
@@ -904,6 +991,44 @@ class DispatchManagementController extends Controller
             'success' => true,
             'message' => 'Trip payment updated.',
         ]);
+    }
+
+    public function updateTripOwnLateFee(Request $request, DispatchTrip $dispatchTrip)
+    {
+        $dispatch = $dispatchTrip->dispatches()->first();
+        if (! $dispatch) {
+            abort(404);
+        }
+        SalesScope::authorizeDispatchAccess($dispatch);
+
+        $validated = $request->validate([
+            'accrued_late_fee' => 'nullable|numeric|min:0',
+        ], [
+            'accrued_late_fee.numeric' => 'Please enter a valid late fee.',
+            'accrued_late_fee.min' => 'Late fee cannot be negative.',
+        ]);
+
+        try {
+            $this->weeklyReports->saveOwnTripLateFee($dispatchTrip, $validated['accrued_late_fee'] ?? null);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => collect($e->errors())->flatten()->first(),
+                    'errors' => $e->errors(),
+                ], 422);
+            }
+
+            return back()->with('error', collect($e->errors())->flatten()->first());
+        }
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Late fee saved for this trip.',
+            ]);
+        }
+
+        return back()->with('success', 'Late fee saved for this trip.');
     }
 
     /* ------------------------------------------------------------------ */
@@ -1032,6 +1157,7 @@ class DispatchManagementController extends Controller
                 'overdue_days'     => $summary['overdue_days'],
                 'payment_due_days' => $receivableService->paymentDueDays($dispatch),
                 'payment_type'     => $summary['payment_type'],
+                'own_late_fee'     => $this->weeklyReports->ownDispatchLateFeeState($dispatch),
             ],
             'order' => [
                 'id'            => (int) ($dispatch->order?->id ?? 0),
@@ -1058,13 +1184,28 @@ class DispatchManagementController extends Controller
         $validated = $request->validate([
             'status'              => 'required|in:0,1,2',
             'partial_paid_amount' => 'nullable|numeric|min:0|required_if:status,2',
+            'accrued_late_fee'    => 'nullable|numeric|min:0',
         ], [
             'status.required'                 => 'Please select a payment status.',
             'status.in'                       => 'Invalid payment status selected.',
             'partial_paid_amount.required_if' => 'Please enter the paid amount.',
             'partial_paid_amount.numeric'     => 'Please enter a valid paid amount.',
             'partial_paid_amount.min'         => 'Paid amount cannot be negative.',
+            'accrued_late_fee.numeric'        => 'Please enter a valid late fee.',
+            'accrued_late_fee.min'            => 'Late fee cannot be negative.',
         ]);
+
+        if ($request->exists('accrued_late_fee')) {
+            try {
+                $this->weeklyReports->saveOwnDispatchLateFee($dispatch, $request->input('accrued_late_fee'));
+                $dispatch->refresh();
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                return response()->json([
+                    'message' => 'The given data was invalid.',
+                    'errors' => $e->errors(),
+                ], 422);
+            }
+        }
 
         $validated = $this->normalizeDispatchPayment($validated);
 
@@ -1111,6 +1252,11 @@ class DispatchManagementController extends Controller
 
         $rules = [
             'no_of_bags'     => 'required|integer|min:1',
+            'line_role'      => 'nullable|in:main,sub',
+            'bag_kg'         => 'nullable|numeric|min:0.01',
+            'dispatch_kg'    => 'nullable|numeric|min:0.01',
+            'unit_price'     => 'nullable|numeric|min:0',
+            'product_id'     => 'nullable|exists:products,id',
             'less_freight_per_qty' => 'nullable|numeric|min:0',
             'dispatch_date'  => 'required|date',
             'transport_id'   => ($isRetail ? 'nullable' : 'required').'|exists:users,id',
@@ -1119,7 +1265,7 @@ class DispatchManagementController extends Controller
             'status'              => $isRetail ? 'required|in:0,1' : 'required|in:0,1,2',
             'partial_paid_amount' => 'nullable|numeric|min:0|required_if:status,2',
             'accrued_late_fee' => 'nullable|numeric|min:0',
-            'late_fee_dispatch_id' => 'nullable|integer|exists:dispatch_management,id',
+            'late_fee_dispatch_id' => app(PaymentReceivableService::class)->lateFeeDispatchIdRules(),
         ];
 
         $validator = Validator::make($request->all(), $rules, [
@@ -1139,7 +1285,7 @@ class DispatchManagementController extends Controller
             'partial_paid_amount.min'         => 'Paid amount cannot be negative.',
             'accrued_late_fee.numeric'        => 'Please enter a valid late fee.',
             'accrued_late_fee.min'            => 'Late fee cannot be negative.',
-            'late_fee_dispatch_id.exists'     => 'Select an unpaid or partial dispatch for this dealer.',
+            'late_fee_dispatch_id.exists'     => 'Select a dispatch for this dealer.',
         ]);
 
         if ($validator->fails()) {
@@ -1201,8 +1347,10 @@ class DispatchManagementController extends Controller
                 $validated['late_fee_dispatch_id'] ?? $dispatch->late_fee_dispatch_id,
                 (int) ($dispatch->order?->dealer_id ?? 0),
                 (float) $validated['accrued_late_fee'],
+                null,
+                $dispatch->late_fee_dispatch_id ? (int) $dispatch->late_fee_dispatch_id : null,
                 (int) $dispatch->id,
-                $dispatch->late_fee_dispatch_id ? (int) $dispatch->late_fee_dispatch_id : null
+                true
             );
         }
         if ($lateFeeError) {
@@ -1213,23 +1361,14 @@ class DispatchManagementController extends Controller
                 ->with('edit_dispatch_id', $dispatch->id);
         }
         $linkedLateFeeDispatch = $validated['late_fee_dispatch_id'] ?? $dispatch->late_fee_dispatch_id;
-        $validated['late_fee_dispatch_id'] = ((float) $validated['accrued_late_fee'] > 0 && ! empty($linkedLateFeeDispatch))
-            ? (int) $linkedLateFeeDispatch
-            : null;
+        $validated['late_fee_dispatch_id'] = $receivableService->storedLateFeeDispatchId(
+            $linkedLateFeeDispatch,
+            (float) $validated['accrued_late_fee'],
+            (int) $dispatch->id
+        );
         $orderItem = null;
         if (! $isTripLine || $soloTrip) {
             $orderItem = $dispatch->orderItem;
-            $freightError = LessFreight::validationMessage(
-                $validated['less_freight_per_qty'] ?? null,
-                (float) ($orderItem?->unit_price ?? 0)
-            );
-            if ($freightError) {
-                return redirect()
-                    ->route('dispatch.orderHistory', $dispatch->order_id)
-                    ->withInput()
-                    ->withErrors(['less_freight_per_qty' => $freightError])
-                    ->with('edit_dispatch_id', $dispatch->id);
-            }
             $validated['less_freight_per_qty'] = LessFreight::normalize($validated['less_freight_per_qty'] ?? null);
         }
 
@@ -1258,18 +1397,65 @@ class DispatchManagementController extends Controller
          * Payment-only updates (same bag qty) must not be blocked.
          */
         $orderItem = $orderItem ?? $dispatch->orderItem;
-        $maxAllowedBags = $orderItem->maxBagsWhenEditing($dispatch);
+        $kgContract = app(\App\Services\KgContract::class);
+        $kgUpdate = [];
+        if ($orderItem && $kgContract->usesKg($orderItem)) {
+            try {
+                $kgLine = $kgContract->normalizeDispatchLine($orderItem, array_merge($validated, [
+                    'line_role' => $request->input('line_role', $dispatch->line_role ?: 'main'),
+                    'product_id' => $request->input('product_id', $dispatch->product_id),
+                    'quantity' => $validated['no_of_bags'],
+                    'no_of_bags' => $validated['no_of_bags'],
+                ]));
+                $kgContract->assertFits($orderItem, $kgLine['dispatch_kg'], (int) $dispatch->id, null, 'dispatch_kg');
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                return redirect()
+                    ->route('dispatch.orderHistory', $dispatch->order_id)
+                    ->withInput()
+                    ->withErrors($e->errors())
+                    ->with('edit_dispatch_id', $dispatch->id);
+            }
+            $validated['no_of_bags'] = $kgLine['quantity'];
+            $kgUpdate = [
+                'product_id' => $kgLine['product_id'],
+                'line_role' => $kgLine['line_role'],
+                'bag_kg' => $kgLine['bag_kg'],
+                'dispatch_kg' => $kgLine['dispatch_kg'],
+                'unit_price' => $kgContract->storedSubPrice($kgLine['line_role'], $kgLine['unit_price']),
+            ];
+        } else {
+            $kgUpdate = ['unit_price' => null];
+            $maxAllowedBags = $orderItem->maxBagsWhenEditing($dispatch);
 
-        if ((int) $validated['no_of_bags'] !== (int) $dispatch->no_of_bags
-            && (int) $validated['no_of_bags'] > $maxAllowedBags) {
-            return redirect()
-                ->route('dispatch.orderHistory', $dispatch->order_id)
-                ->withInput()
-                ->withErrors(['no_of_bags' => 'The entered quantity cannot exceed the pending quantity.'])
-                ->with('edit_dispatch_id', $dispatch->id);
+            if ((int) $validated['no_of_bags'] !== (int) $dispatch->no_of_bags
+                && (int) $validated['no_of_bags'] > $maxAllowedBags) {
+                return redirect()
+                    ->route('dispatch.orderHistory', $dispatch->order_id)
+                    ->withInput()
+                    ->withErrors(['no_of_bags' => 'The entered quantity cannot exceed the pending quantity.'])
+                    ->with('edit_dispatch_id', $dispatch->id);
+            }
         }
 
-        $dispatch->update([
+        if (! $isTripLine || $soloTrip) {
+            $updateGoods = ! empty($kgUpdate['dispatch_kg'])
+                ? round((float) $kgUpdate['dispatch_kg'] * (float) (($kgUpdate['unit_price'] ?? null) ?: ($orderItem?->unit_price ?? 0)), 2)
+                : LessFreight::gross((int) $validated['no_of_bags'], (float) ($orderItem?->unit_price ?? 0));
+            $freightError = LessFreight::goodsMessage(
+                $validated['less_freight_per_qty'] ?? null,
+                $updateGoods,
+                (int) $validated['no_of_bags']
+            );
+            if ($freightError) {
+                return redirect()
+                    ->route('dispatch.orderHistory', $dispatch->order_id)
+                    ->withInput()
+                    ->withErrors(['less_freight_per_qty' => $freightError])
+                    ->with('edit_dispatch_id', $dispatch->id);
+            }
+        }
+
+        $dispatch->update(array_merge([
             'no_of_bags'          => (int) $validated['no_of_bags'],
             'less_freight_per_qty' => $validated['less_freight_per_qty'],
             'dispatch_date'       => $validated['dispatch_date'],
@@ -1283,7 +1469,7 @@ class DispatchManagementController extends Controller
             'accrued_late_fee'    => $validated['accrued_late_fee'],
             'late_fee_source'     => $validated['late_fee_source'],
             'late_fee_dispatch_id' => $validated['late_fee_dispatch_id'],
-        ]);
+        ], $kgUpdate));
 
         $dispatch->refresh();
         if ($soloTrip && $dispatch->trip) {
@@ -1319,14 +1505,23 @@ class DispatchManagementController extends Controller
         $retail = $order->isRetail();
         $excludeId = $request->integer('exclude_id') ?: null;
         $keepId = $request->integer('selected_id') ?: null;
+        $currentId = $request->integer('current_id') ?: null;
+        $results = $retail
+            ? $receivableService->lateFeeDispatchOptionsForOrder((int) $order->id, $excludeId, $keepId)
+            : $receivableService->lateFeeDispatchOptions((int) $order->dealer_id, $excludeId, $keepId, $currentId);
+
+        if (! $retail && $request->boolean('include_self') && ! $currentId) {
+            array_unshift($results, [
+                'id' => PaymentReceivableService::LATE_FEE_SELF,
+                'label' => 'This dispatch',
+            ]);
+        }
 
         return response()->json([
             'placeholder' => $retail
                 ? '— Select an unpaid or partial dispatch —'
-                : '— Select a paid dispatch —',
-            'results' => $retail
-                ? $receivableService->lateFeeDispatchOptionsForOrder((int) $order->id, $excludeId, $keepId)
-                : $receivableService->lateFeeDispatchOptions((int) $order->dealer_id, $excludeId, $keepId),
+                : '— Select this dispatch or an older one —',
+            'results' => $results,
         ]);
     }
 
@@ -1345,7 +1540,10 @@ class DispatchManagementController extends Controller
         $blockingOrder = null;
 
         $items = $order->items->map(function ($item) {
+            $kg = app(\App\Services\KgContract::class);
+            $usesKg = $kg->usesKg($item);
             $pending = $item->pendingQty();
+            $remainingKg = $usesKg ? $kg->pendingKg($item) : null;
 
             return [
                 'id'           => $item->id,
@@ -1354,10 +1552,18 @@ class DispatchManagementController extends Controller
                 'product_unit' => $item->product?->unit,
                 'qty'          => (int) $item->qty,
                 'unit_price'   => (string) $item->unit_price,
-                'pending'      => $pending,
-                'disabled'     => $pending <= 0,
+                'pending'      => $usesKg ? $remainingKg : $pending,
+                'remaining_kg' => $remainingKg,
+                'uses_kg'      => $usesKg,
+                'disabled'     => $usesKg ? $remainingKg <= 0 : $pending <= 0,
             ];
         })->values();
+
+        $brandProducts = Product::query()
+            ->where('status', 1)
+            ->where('brand_id', $order->brand_id)
+            ->orderBy('name')
+            ->get(['id', 'name', 'unit', 'price']);
 
         if ($blockingOrder) {
             $pendingItems = $blockingOrder->items
@@ -1390,6 +1596,7 @@ class DispatchManagementController extends Controller
         return response()->json([
             'eligible' => true,
             'items'    => $items,
+            'products' => $brandProducts,
         ]);
     }
 
@@ -1450,7 +1657,7 @@ class DispatchManagementController extends Controller
      */
     private function buildEditModalPayload(OrderManagement $order, int $dispatchId, bool $useOldInput): ?array
     {
-        $order->loadMissing(['items.dispatches', 'items.product']);
+        $order->loadMissing(['items.dispatches.product', 'items.product']);
 
         foreach ($order->items as $item) {
             foreach ($item->dispatches as $dispatch) {
@@ -1458,7 +1665,11 @@ class DispatchManagementController extends Controller
                     continue;
                 }
 
-                $effectivePending = $item->maxBagsWhenEditing($dispatch);
+                $kg = app(\App\Services\KgContract::class);
+                $usesKg = $kg->usesKg($item);
+                $effectivePending = $usesKg
+                    ? $kg->remainingKg($item, null, null) + (float) $dispatch->dispatch_kg
+                    : $item->maxBagsWhenEditing($dispatch);
 
                 return [
                     'dispatchId'        => (int) $dispatch->id,
@@ -1472,12 +1683,19 @@ class DispatchManagementController extends Controller
                     'lateFeeSourceLabel' => PaymentReceivableService::lateFeeSourceLabel($dispatch->late_fee_source),
                     'noOfBags'          => (int) ($useOldInput ? old('no_of_bags', $dispatch->no_of_bags) : $dispatch->no_of_bags),
                     'lessFreight'       => (string) ($useOldInput ? old('less_freight_per_qty', $dispatch->less_freight_per_qty ?? '') : ($dispatch->less_freight_per_qty ?? '')),
-                    'unitPrice'         => (string) $item->unit_price,
+                    'unitPrice'         => (string) $kg->billingUnitPrice($dispatch),
                     'dispatchDate'      => (string) ($useOldInput ? old('dispatch_date', $dispatch->dispatch_date?->format('Y-m-d')) : ($dispatch->dispatch_date?->format('Y-m-d') ?? '')),
-                    'productName'       => (string) ($item->product?->name ?? ''),
+                    'productName'       => (string) ($dispatch->product?->name ?? $item->product?->name ?? ''),
                     'effectivePending'  => $effectivePending,
                     'updateUrl'         => route('dispatch.update', $dispatch->id),
-                    'productUnit'       => (string) ($item->product?->unit ?? ''),
+                    'productUnit'       => (string) ($dispatch->product?->unit ?? $item->product?->unit ?? ''),
+                    'usesKg'            => $usesKg ? '1' : '0',
+                    'lineRole'          => (string) ($dispatch->line_role ?: 'main'),
+                    'productId'         => (string) ($dispatch->product_id ?: $item->product_id),
+                    'mainProductId'     => (string) $item->product_id,
+                    'bagKg'             => (string) ($dispatch->bag_kg ?? ''),
+                    'dispatchKg'        => (string) ($dispatch->dispatch_kg ?? ''),
+                    'remainingKg'       => $usesKg ? (string) $effectivePending : '',
                 ];
             }
         }
@@ -1661,9 +1879,10 @@ class DispatchManagementController extends Controller
             FROM dispatch_management d_qty
             WHERE d_qty.dispatch_trip_id = dispatch_management.dispatch_trip_id
               AND d_qty.deleted_at IS NULL)";
-        $tripGoods = "(SELECT COALESCE(SUM(d_goods.no_of_bags * COALESCE(oi_goods.unit_price, 0)), 0)
+        $tripGoods = "(SELECT COALESCE(SUM(CASE WHEN COALESCE(d_goods.dispatch_kg, 0) > 0 THEN d_goods.dispatch_kg * COALESCE(NULLIF(d_goods.unit_price, 0), CASE WHEN d_goods.product_id <> oi_goods.product_id AND COALESCE(p_goods.price, 0) > 0 THEN p_goods.price ELSE oi_goods.unit_price END, 0) ELSE d_goods.no_of_bags * COALESCE(NULLIF(d_goods.unit_price, 0), CASE WHEN d_goods.product_id <> oi_goods.product_id AND COALESCE(p_goods.price, 0) > 0 THEN p_goods.price ELSE oi_goods.unit_price END, 0) END), 0)
             FROM dispatch_management d_goods
             LEFT JOIN order_items oi_goods ON oi_goods.id = d_goods.order_item_id AND oi_goods.deleted_at IS NULL
+            LEFT JOIN products p_goods ON p_goods.id = d_goods.product_id
             WHERE d_goods.dispatch_trip_id = dispatch_management.dispatch_trip_id
               AND d_goods.deleted_at IS NULL)";
         $tripRate = "(SELECT COALESCE(dt_rate.less_freight_per_qty, 0) FROM dispatch_trips dt_rate
@@ -1683,11 +1902,27 @@ class DispatchManagementController extends Controller
                 WHERE dcl.from_trip_id = dispatch_management.dispatch_trip_id
                   AND dcl.entry_type = '".\App\Models\DealerCreditLedger::CUT_DUE."')
         )";
-        $lineGoods = "(dispatch_management.no_of_bags * COALESCE((
-            SELECT oi_line.unit_price FROM order_items oi_line
-            WHERE oi_line.id = dispatch_management.order_item_id AND oi_line.deleted_at IS NULL
-            LIMIT 1
-        ), 0))";
+        $lineGoods = "(CASE WHEN COALESCE(dispatch_management.dispatch_kg, 0) > 0
+            THEN dispatch_management.dispatch_kg * COALESCE(NULLIF(dispatch_management.unit_price, 0), (
+                SELECT CASE
+                    WHEN dispatch_management.product_id <> oi_line.product_id AND COALESCE(p_line.price, 0) > 0 THEN p_line.price
+                    ELSE oi_line.unit_price
+                END
+                FROM order_items oi_line
+                LEFT JOIN products p_line ON p_line.id = dispatch_management.product_id
+                WHERE oi_line.id = dispatch_management.order_item_id AND oi_line.deleted_at IS NULL
+                LIMIT 1
+            ), 0)
+            ELSE dispatch_management.no_of_bags * COALESCE(NULLIF(dispatch_management.unit_price, 0), (
+                SELECT CASE
+                    WHEN dispatch_management.product_id <> oi_line.product_id AND COALESCE(p_line.price, 0) > 0 THEN p_line.price
+                    ELSE oi_line.unit_price
+                END
+                FROM order_items oi_line
+                LEFT JOIN products p_line ON p_line.id = dispatch_management.product_id
+                WHERE oi_line.id = dispatch_management.order_item_id AND oi_line.deleted_at IS NULL
+                LIMIT 1
+            ), 0) END)";
         $lineCut = "(SELECT COALESCE(SUM(dcl_line.amount), 0) FROM dealer_credit_ledger dcl_line
             WHERE dcl_line.from_dispatch_id = dispatch_management.id
               AND dcl_line.entry_type = '".\App\Models\DealerCreditLedger::CUT_DUE."')";

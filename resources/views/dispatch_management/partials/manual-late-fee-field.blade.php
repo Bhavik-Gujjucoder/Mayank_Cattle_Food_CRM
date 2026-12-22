@@ -35,10 +35,11 @@
     <select name="{{ $lateFeeDispatchName }}"
         id="{{ $lateFeePrefix }}_late_fee_dispatch_id"
         class="form-select late-fee-dispatch-select"
+        data-include-self="1"
         data-selected="{{ $lateFeeDispatchValue }}">
-        <option value="">— Select an unpaid or partial dispatch —</option>
+        <option value="">— Select a dispatch —</option>
     </select>
-    <small class="text-muted">Required when a late fee is entered. Same dealer, already saved, and not this row.</small>
+    <small class="text-muted">Required when a late fee is entered. This dispatch, or an older dispatch that was not paid on time.</small>
     <span class="field-error" id="{{ $lateFeePrefix }}_late_fee_dispatch_id-error"></span>
     @error($lateFeeDispatchName)
         <span class="text-danger small d-block">{{ $message }}</span>

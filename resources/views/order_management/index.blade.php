@@ -53,6 +53,12 @@
         padding-top: 10px;
         padding-bottom: 10px;
     }
+    #order_table tbody tr.order-group-row.sales-return-row > td,
+    #order_table tbody tr.order-group-row.sales-return-row:hover > td,
+    #order_table tbody tr.order-row-expanded.sales-return-row > td {
+        background: #fff7ed !important;
+        background-color: #fff7ed !important;
+    }
     #order_table tbody tr.order-group-row:first-child > td {
         border-top: none;
     }
@@ -914,8 +920,11 @@
                     visible: isShowAction
                 },
             ],
-            createdRow: function(row) {
+            createdRow: function(row, data) {
                 $(row).addClass('order-group-row');
+                if (data.has_return) {
+                    $(row).addClass('sales-return-row');
+                }
             },
             initComplete: function() {
                 adjustOrderTableLayout();

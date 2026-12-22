@@ -260,6 +260,17 @@ $(function () {
         }
         window.location.href = "{{ route('weekly-report.index') }}?" + params.toString();
     });
+
+    $('.wr-export-print-actions a').on('click', function () {
+        var orderType = $('#filterOrderType').val();
+        var url = new URL(this.href, window.location.origin);
+        if (orderType && orderType !== 'all') {
+            url.searchParams.set('order_type', orderType);
+        } else {
+            url.searchParams.delete('order_type');
+        }
+        this.href = url.pathname + url.search;
+    });
 });
 </script>
 @endsection

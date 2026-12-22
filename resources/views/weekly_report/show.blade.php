@@ -293,10 +293,10 @@
                         </div>
                         <div class="col-md-6">
                             <label class="col-form-label">Late fee for dispatch</label>
-                            <select name="late_fee_dispatch_id" id="addLateFeeDispatch" class="form-select" disabled>
+                            <select name="late_fee_dispatch_id" id="addLateFeeDispatch" class="form-select" data-include-self="1" disabled>
                                 <option value="">— Select an order line first —</option>
                             </select>
-                            <small class="text-muted">Paid dispatches of this dealer. Used only on the first entry.</small>
+                            <small class="text-muted">This dispatch, or an older dispatch that was not paid on time. Used only on the first entry.</small>
                             <span class="text-danger small d-block late_fee_dispatch_id_error"></span>
                         </div>
                         <div class="col-md-3">
@@ -503,7 +503,10 @@
         $('.quantity_error, .no_of_entries_error').text('');
         window.loadLateFeeDispatches(
             $('#addLateFeeDispatch'),
-            $(this).find(':selected').data('order-id') || ''
+            $(this).find(':selected').data('order-id') || '',
+            '',
+            '',
+            true
         );
     });
 

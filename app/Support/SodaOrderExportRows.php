@@ -144,15 +144,19 @@ class SodaOrderExportRows
                 $itemDispatches = $order->dispatches
                     ->filter(fn (DispatchManagement $dispatch) => (int) $dispatch->order_item_id === (int) $item->id)
                     ->values();
-                $ordered = (int) $item->qty;
-                $dispatched = (int) $itemDispatches->sum('no_of_bags');
+                $kg = app(\App\Services\KgContract::class);
+                $usesKg = $kg->usesKg($item);
+                $orderedQty = $usesKg ? $kg->contractKg($item) : (int) $item->qty;
+                $ordered = $usesKg ? $kg->formatKg($orderedQty) : $orderedQty;
+                $dispatched = $usesKg ? $kg->formatKg($kg->dispatchedKg($item)) : $item->dispatchedQty();
+                $pending = $usesKg ? $kg->formatKg($kg->pendingKg($item)) : $item->pendingQty();
                 $productCells = [
                     $item->product?->name ?? '—',
                     self::money((float) $item->unit_price),
                     $ordered,
                     $dispatched,
-                    max(0, $ordered - $dispatched),
-                    self::money((float) $item->total_price),
+                    $pending,
+                    self::money($kg->itemAmount($item)),
                 ];
                 $dispatchRows = $itemDispatches->isEmpty() ? [null] : $itemDispatches->all();
                 foreach ($dispatchRows as $dispatch) {
@@ -165,7 +169,15 @@ class SodaOrderExportRows
                     );
                 }
 
-                self::addQuantity($retail, $item->product?->name, (string) ($item->product?->unit ?? ''), $ordered, (int) $item->product_id, $retailByUnit, $sodaByProduct);
+                self::addQuantity(
+                    $retail,
+                    $item->product?->name,
+                    $usesKg ? 'KG' : (string) ($item->product?->unit ?? ''),
+                    $orderedQty,
+                    (int) $item->product_id,
+                    $retailByUnit,
+                    $sodaByProduct
+                );
             }
 
             $orphans = $order->dispatches->reject(
@@ -233,9 +245,9 @@ class SodaOrderExportRows
             'Reference',
             'Product',
             'Unit Price',
-            'Ordered Bags',
-            'Dispatched Bags',
-            'Pending Bags',
+            'Ordered',
+            'Dispatched',
+            'Pending',
             'Line Total',
             'Dispatch Date',
             'Dispatch Bags',
@@ -279,15 +291,17 @@ class SodaOrderExportRows
         }
 
         $bags = (int) $dispatch->no_of_bags;
-        $unitPrice = (float) ($dispatch->orderItem?->unit_price ?? 0);
+        $unitPrice = app(\App\Services\KgContract::class)->billingUnitPrice($dispatch);
         $onTrip = ! $retail && $dispatch->dispatch_trip_id !== null;
 
         return [
             $dispatch->dispatch_date?->format('d-m-Y') ?? '—',
-            $bags,
-            self::money(LessFreight::gross($bags, $unitPrice)),
+            app(\App\Services\KgContract::class)->qtyLabel($bags, $dispatch->product?->unit ?? $dispatch->orderItem?->product?->unit, $dispatch->bag_kg, $dispatch->dispatch_kg, $dispatch->line_role),
+            self::money(app(\App\Services\KgContract::class)->goodsAmount($dispatch)),
             $onTrip ? '—' : self::money(LessFreight::deduction($bags, $dispatch->less_freight_per_qty)),
-            self::money(LessFreight::finalAmount($bags, $unitPrice, $onTrip ? null : $dispatch->less_freight_per_qty)),
+            self::money($onTrip
+                ? app(\App\Services\KgContract::class)->goodsAmount($dispatch)
+                : app(\App\Services\PaymentReceivableService::class)->baseAmount($dispatch)),
             $dispatch->transporter?->name ?? '—',
             $dispatch->truck_number ?: '—',
             $dispatch->driver_contact ?: '—',
@@ -301,7 +315,7 @@ class SodaOrderExportRows
      * @param  array<string, float>  $retailByUnit
      * @param  array<string, array{name: string, unit: string, qty: float}>  $sodaByProduct
      */
-    private static function addQuantity(bool $retail, ?string $name, string $unit, int $qty, int $productId, array &$retailByUnit, array &$sodaByProduct): void
+    private static function addQuantity(bool $retail, ?string $name, string $unit, float $qty, int $productId, array &$retailByUnit, array &$sodaByProduct): void
     {
         if ($retail) {
             $retailByUnit[$unit] = ($retailByUnit[$unit] ?? 0) + $qty;
@@ -377,7 +391,7 @@ class SodaOrderExportRows
     /** @return list<string> */
     public static function lineHeadings(): array
     {
-        return ['Product', 'Unit Price', 'Ordered Bags', 'Dispatched Bags', 'Pending Bags', 'Line Total'];
+        return ['Product', 'Unit Price', 'Ordered', 'Dispatched', 'Pending', 'Line Total'];
     }
 
     /** @return list<string> */
@@ -445,17 +459,20 @@ class SodaOrderExportRows
         $products = [];
 
         foreach ($order->items as $item) {
-            $ordered = (int) $item->qty;
+            $kg = app(\App\Services\KgContract::class);
+            $usesKg = $kg->usesKg($item);
             $itemDispatches = $dispatchesByItem->get($item->id, collect());
-            $dispatched = (int) $itemDispatches->sum('no_of_bags');
+            $ordered = $usesKg ? $kg->formatKg($kg->contractKg($item)) : (int) $item->qty;
+            $dispatched = $usesKg ? $kg->formatKg($kg->dispatchedKg($item)) : $item->dispatchedQty();
+            $pending = $usesKg ? $kg->formatKg($kg->pendingKg($item)) : $item->pendingQty();
             $products[] = [
                 'line' => [
                     $item->product?->name ?? '—',
                     number_format((float) $item->unit_price, 2, '.', ''),
                     $ordered,
                     $dispatched,
-                    max(0, $ordered - $dispatched),
-                    number_format((float) $item->total_price, 2, '.', ''),
+                    $pending,
+                    number_format($kg->itemAmount($item), 2, '.', ''),
                 ],
                 'dispatch_headings' => $dispatchHeadings,
                 'dispatches' => self::dispatchRows($itemDispatches, $receivable, $withTrip),
@@ -492,15 +509,16 @@ class SodaOrderExportRows
     {
         return $dispatches->map(function (DispatchManagement $dispatch) use ($receivable, $withTrip) {
             $bags = (int) $dispatch->no_of_bags;
-            $unitPrice = (float) ($dispatch->orderItem?->unit_price ?? 0);
+            $kg = app(\App\Services\KgContract::class);
             $onTrip = $withTrip && $dispatch->dispatch_trip_id !== null;
+            $goods = $kg->goodsAmount($dispatch);
 
             $row = [
                 $dispatch->dispatch_date?->format('d-m-Y') ?? '—',
-                $bags,
-                number_format(LessFreight::gross($bags, $unitPrice), 2, '.', ''),
+                $kg->usesListingKg($dispatch) ? $kg->listingQty($dispatch) : $bags,
+                number_format($goods, 2, '.', ''),
                 $onTrip ? '—' : number_format(LessFreight::deduction($bags, $dispatch->less_freight_per_qty), 2, '.', ''),
-                number_format(LessFreight::finalAmount($bags, $unitPrice, $onTrip ? null : $dispatch->less_freight_per_qty), 2, '.', ''),
+                number_format($onTrip ? $goods : $receivable->baseAmount($dispatch), 2, '.', ''),
                 $dispatch->transporter?->name ?? '—',
                 $dispatch->truck_number ?: '—',
                 $dispatch->driver_contact ?: '—',

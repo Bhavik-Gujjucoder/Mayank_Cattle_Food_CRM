@@ -26,6 +26,9 @@ class DispatchManagement extends Model
         'less_freight_per_qty'    => 'decimal:2',
         'accrued_late_fee'        => 'decimal:2',
         'late_fee_last_accrued_on' => 'date',
+        'bag_kg'                  => 'decimal:2',
+        'dispatch_kg'             => 'decimal:2',
+        'unit_price'              => 'decimal:2',
     ];
 
     /** @return list<int> */

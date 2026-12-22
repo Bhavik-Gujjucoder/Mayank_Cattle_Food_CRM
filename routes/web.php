@@ -211,6 +211,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->name('dispatch.trips.paymentPopupData')->middleware('permission:edit-dispatch');
     Route::match(['put', 'patch'], 'dispatch/trips/{dispatchTrip}/payment-status', [DispatchManagementController::class, 'updateTripPayment'])
         ->name('dispatch.trips.updatePaymentStatus')->middleware('permission:edit-dispatch');
+    Route::match(['put', 'patch'], 'dispatch/trips/{dispatchTrip}/own-late-fee', [DispatchManagementController::class, 'updateTripOwnLateFee'])
+        ->name('dispatch.trips.ownLateFee')->middleware('permission:edit-dispatch');
     Route::post('dispatch', [DispatchManagementController::class, 'store'])
         ->name('dispatch.store')->middleware('permission:add-dispatch');
     Route::match(['put', 'patch'], 'dispatch/{dispatch}', [DispatchManagementController::class, 'update'])

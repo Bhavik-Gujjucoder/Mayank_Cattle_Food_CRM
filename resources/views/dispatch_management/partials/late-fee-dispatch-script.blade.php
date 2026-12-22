@@ -29,13 +29,15 @@
         });
     };
 
-    window.loadLateFeeDispatches = function ($select, orderId, selectedId, excludeId) {
+    window.loadLateFeeDispatches = function ($select, orderId, selectedId, excludeId, includeSelf, currentId) {
         if (!$select || !$select.length) {
             return;
         }
 
         selectedId = selectedId || $select.attr('data-selected') || '';
         excludeId = excludeId || '';
+        includeSelf = includeSelf || $select.attr('data-include-self') === '1';
+        currentId = currentId || $select.attr('data-current-id') || '';
 
         if ($select.hasClass('select2-hidden-accessible')) {
             try { $select.select2('destroy'); } catch (err) {}
@@ -50,7 +52,9 @@
         $.get(@json(route('dispatch.lateFeeDispatches')), {
             order_id: orderId,
             exclude_id: excludeId,
-            selected_id: selectedId
+            selected_id: selectedId,
+            include_self: includeSelf ? 1 : 0,
+            current_id: currentId
         }, function (res) {
             var html = '<option value="">' + (res.placeholder || '— Select a dispatch —') + '</option>';
             (res.results || []).forEach(function (row) {
@@ -79,11 +83,15 @@
             if (!$cell.length) {
                 return;
             }
-            var qty = parseFloat($row.find('.item-qty').val());
-            if (isNaN(qty)) qty = parseFloat($row.data('qty')) || 0;
+            var usesKg = String($row.data('uses-kg')) === '1';
+            var bagKg = parseFloat($row.data('bag-kg')) || 0;
+            var listQty = parseFloat($row.find('.item-qty').val());
+            if (isNaN(listQty)) listQty = usesKg ? (parseFloat($row.data('dispatch-kg')) || 0) : (parseFloat($row.data('qty')) || 0);
+            var qty = usesKg && bagKg > 0 ? (listQty / bagKg) : listQty;
             var rate = parseFloat($row.find('.item-less-freight').val()) || 0;
             var price = parseFloat($row.data('unit-price')) || 0;
-            var gross = qty * price;
+            var calcPrice = price;
+            var gross = usesKg ? (listQty * price) : (qty * price);
             var less = qty * rate;
             var finalAmt = Math.max(0, gross - less);
             var $lateInput = $row.find('.item-late-fee');
@@ -93,7 +101,7 @@
             if ($dispatch.val()) {
                 behalf = $.trim($dispatch.find('option:selected').text());
             }
-            var html = '<div>' + qty + ' × ' + wrMoney(price) + '</div>'
+            var html = '<div>' + (usesKg ? (listQty + ' KG') : qty) + ' × ' + wrMoney(calcPrice) + '</div>'
                 + '<div>= ' + wrMoney(gross) + '</div>';
             if (rate > 0) html += '<div>− ' + wrMoney(less) + '</div>';
             if (late > 0) {
@@ -108,7 +116,10 @@
             window.loadLateFeeDispatches(
                 $select,
                 $select.closest('tr').data('order-id'),
-                $select.attr('data-selected')
+                $select.attr('data-selected'),
+                '',
+                true,
+                $select.attr('data-current-id')
             );
         });
 
@@ -117,7 +128,10 @@
             window.loadLateFeeDispatches(
                 $select,
                 $select.data('order-id'),
-                $select.attr('data-selected')
+                $select.attr('data-selected'),
+                '',
+                true,
+                $select.attr('data-current-id')
             );
         });
 

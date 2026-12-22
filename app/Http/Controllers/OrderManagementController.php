@@ -59,6 +59,7 @@ class OrderManagementController extends Controller
                 'broker', 'brand', 'dealer.user',
                 'items.product', 'items.dispatches',
                 'dispatches.orderItem',
+                'dispatches.product',
                 'creditNotes' => fn ($notes) => $notes->forDisplay(),
                 'creditAllocation',
             ]);
@@ -78,8 +79,9 @@ class OrderManagementController extends Controller
                     $reserved = (float) ($row->creditAllocation->amount ?? 0);
                     $lessFreight = $row->lessFreightTotal();
                     $final = max(0, round($goods - $lessFreight - $reserved, 2));
-                    $avg   = $row->totalOrderedQty() > 0
-                        ? 'Avg ₹ ' . number_format($row->weightedAvgUnitPrice(), 2) . ' / bag'
+                    $avgUnit = $row->averageUnitLabel();
+                    $avg   = $avgUnit && ($row->bookingMode() === 'kg' || $row->totalOrderedQty() > 0)
+                        ? 'Avg ₹ ' . number_format($row->weightedAvgUnitPrice(), 2) . ' / ' . strtolower($avgUnit === 'KG' ? 'KG' : $avgUnit)
                         : '—';
                     $freightLine = '';
                     if ($lessFreight > 0 && $reserved <= 0) {
@@ -113,32 +115,32 @@ class OrderManagementController extends Controller
                         . '</div>';
                 })
                 ->addColumn('first_ordered', function ($row) {
-                    $item = $row->items->sortBy('id')->first();
-                    if (! $item) {
+                    if ($row->items->isEmpty()) {
                         return '—';
                     }
+                    $summary = $row->listingQtySummary();
 
-                    return '<span title="'.e($item->product?->name ?? 'First product').'">'.(int) $item->qty.'</span>';
+                    return '<span title="All products on this order">'.e($summary['ordered']).'</span>';
                 })
                 ->addColumn('first_pending', function ($row) {
-                    $item = $row->items->sortBy('id')->first();
-                    if (! $item) {
+                    if ($row->items->isEmpty()) {
                         return '—';
                     }
-                    $pending = $item->pendingQty();
+                    $summary = $row->listingQtySummary();
 
-                    return '<span class="'.($pending > 0 ? 'ol-badge-pending' : 'ol-badge-done').'" title="'
-                        .e($item->product?->name ?? 'First product').'">'.$pending.'</span>';
+                    return '<span class="'.($summary['pending_open'] ? 'ol-badge-pending' : 'ol-badge-done').'" title="All products on this order">'
+                        .e($summary['pending']).'</span>';
                 })
                 ->addColumn('first_dispatched', function ($row) {
-                    $item = $row->items->sortBy('id')->first();
-                    if (! $item) {
+                    if ($row->items->isEmpty()) {
                         return '—';
                     }
+                    $summary = $row->listingQtySummary();
 
-                    return '<span class="ol-badge-dispatched" title="'.e($item->product?->name ?? 'First product').'">'
-                        .$item->dispatchedQty().'</span>';
+                    return '<span class="ol-badge-dispatched" title="All products on this order">'
+                        .e($summary['dispatched']).'</span>';
                 })
+                ->addColumn('has_return', fn ($row) => $row->creditNotes->isNotEmpty() ? 1 : 0)
                 ->addColumn('receivable_summary', function ($row) use ($receivableService) {
                     $summary = $receivableService->summarizeOrderPendingDispatches($row->dispatches);
 
@@ -386,15 +388,17 @@ class OrderManagementController extends Controller
         $totalAmount = 0;
         $items       = [];
         foreach ($validated['product_id'] as $i => $productId) {
-            $qty   = (int)   $validated['qty'][$i];
+            $qty   = (int)   ($validated['qty'][$i] ?? 0);
             $price = (float) $validated['price'][$i];
-            $total = $qty * $price;
+            $kg    = $isRetail ? null : $this->nullableKg($validated['contract_qty_kg'][$i] ?? null);
+            $total = app(\App\Services\KgContract::class)->lineAmount($qty, $price, $kg);
             $totalAmount += $total;
             $items[] = [
-                'product_id'  => $productId,
-                'qty'         => $qty,
-                'unit_price'  => $price,
-                'total_price' => $total,
+                'product_id'       => $productId,
+                'qty'              => $qty,
+                'contract_qty_kg'  => $kg,
+                'unit_price'       => $price,
+                'total_price'      => $total,
             ];
         }
 
@@ -510,6 +514,13 @@ class OrderManagementController extends Controller
             fn($item) => $item->dispatches->sum('no_of_bags') > 0
         );
         if ($hasDispatches) {
+            $submittedMode = $validated['product_item_mode'] ?? null;
+            $existingMode = $order->bookingMode();
+            if (! $order->isRetail() && in_array($submittedMode, ['qty', 'kg'], true) && $existingMode !== 'mixed' && $submittedMode !== $existingMode) {
+                return back()->withInput()->withErrors([
+                    'product_item_mode' => 'Product Item cannot be changed — this order has dispatched product items.',
+                ]);
+            }
             if ($order->isRetail()) {
                 if (trim((string) $request->input('party_name')) !== trim((string) $order->party_name)) {
                     return back()->withInput()->withErrors([
@@ -616,8 +627,31 @@ class OrderManagementController extends Controller
 
             $dispatched = (int) $item->dispatches->sum('no_of_bags');
             $newQty     = (int) $validated['qty'][$i];
+            $newKg      = $this->nullableKg($validated['contract_qty_kg'][$i] ?? null);
 
-            if ($dispatched > 0 && $newQty < $dispatched) {
+            if ($item->usesKgContract() || $newKg !== null) {
+                $kgService = app(\App\Services\KgContract::class);
+                $sentKg = $kgService->dispatchedKg($item);
+                if ($newKg === null && $sentKg > 0) {
+                    return back()
+                        ->withInput()
+                        ->withErrors([
+                            'contract_qty_kg' => 'Contract KG for "' . ($item->product?->name ?? 'item')
+                                . '" cannot be removed after dispatch.',
+                        ]);
+                }
+                if ($newKg !== null && $newKg + 0.009 < $sentKg) {
+                    return back()
+                        ->withInput()
+                        ->withErrors([
+                            'contract_qty_kg' => 'Contract KG for "' . ($item->product?->name ?? 'item')
+                                . '" cannot be less than the already dispatched KG ('
+                                . $kgService->formatKg($sentKg) . ').',
+                        ]);
+                }
+            }
+
+            if ($dispatched > 0 && $newQty < $dispatched && ! $item->usesKgContract()) {
                 return back()
                     ->withInput()
                     ->withErrors([
@@ -633,7 +667,8 @@ class OrderManagementController extends Controller
         foreach ($validated['product_id'] as $i => $productId) {
             $qty    = (int)   $validated['qty'][$i];
             $price  = (float) $validated['price'][$i];
-            $total  = $qty * $price;
+            $kg     = $isRetail ? null : $this->nullableKg($validated['contract_qty_kg'][$i] ?? null);
+            $total  = app(\App\Services\KgContract::class)->lineAmount($qty, $price, $kg);
             $totalAmount += $total;
 
             $itemId = isset($rawItemIds[$i]) && $rawItemIds[$i] !== ''
@@ -643,18 +678,20 @@ class OrderManagementController extends Controller
             if ($itemId && in_array($itemId, $existingIds)) {
                 /* ── Update the existing order_item row ── */
                 OrderItem::where('id', $itemId)->update([
-                    'product_id'  => $productId,
-                    'qty'         => $qty,
-                    'unit_price'  => $price,
-                    'total_price' => $total,
+                    'product_id'      => $productId,
+                    'qty'             => $qty,
+                    'contract_qty_kg' => $isRetail ? null : $this->nullableKg($validated['contract_qty_kg'][$i] ?? null),
+                    'unit_price'      => $price,
+                    'total_price'     => $total,
                 ]);
             } else {
                 /* ── Insert a brand-new order_item row ── */
                 $order->items()->create([
-                    'product_id'  => $productId,
-                    'qty'         => $qty,
-                    'unit_price'  => $price,
-                    'total_price' => $total,
+                    'product_id'      => $productId,
+                    'qty'             => $qty,
+                    'contract_qty_kg' => $isRetail ? null : $this->nullableKg($validated['contract_qty_kg'][$i] ?? null),
+                    'unit_price'      => $price,
+                    'total_price'     => $total,
                 ]);
             }
         }
@@ -929,7 +966,10 @@ class OrderManagementController extends Controller
                 : 'required|array|min:1',
             'product_id.*'        => 'required|exists:products,id',
             'qty'                 => 'required|array|min:1',
-            'qty.*'               => 'required|integer|min:1',
+            'qty.*'               => 'nullable|integer|min:0',
+            'contract_qty_kg'     => 'nullable|array',
+            'contract_qty_kg.*'   => 'nullable|numeric|min:0',
+            'product_item_mode'   => 'nullable|in:qty,kg',
             'price'               => 'required|array|min:1',
             'price.*'             => 'required|numeric|min:0',
         ];
@@ -943,7 +983,7 @@ class OrderManagementController extends Controller
             $rules['delivery_address'] = 'required|string';
         }
 
-        return $request->validate($rules, [
+        $validated = $request->validate($rules, [
             'broker_id.required'              => 'Please select a broker.',
             'brand_id.required'               => 'Please select a brand.',
             'dealer_id.required'              => 'Please select a dealer.',
@@ -962,6 +1002,99 @@ class OrderManagementController extends Controller
             'price.*.required'                => 'Unit price is required.',
             'price.*.min'                     => 'Unit price cannot be negative.',
         ]);
+
+        $lineKg = [];
+        $lineQty = [];
+        foreach ($validated['product_id'] as $i => $productId) {
+            $lineKg[$i] = $type === OrderManagement::TYPE_RETAIL ? null : $this->nullableKg($validated['contract_qty_kg'][$i] ?? null);
+            $lineQty[$i] = (int) ($validated['qty'][$i] ?? 0);
+        }
+
+        $mode = $type === OrderManagement::TYPE_RETAIL
+            ? 'qty'
+            : $this->resolveBookingMode($request, $lineKg, $ignoreId);
+
+        foreach ($validated['product_id'] as $i => $productId) {
+            $kg = $lineKg[$i];
+            $qty = $lineQty[$i];
+
+            if ($mode === 'kg') {
+                if ($kg === null) {
+                    throw ValidationException::withMessages([
+                        'contract_qty_kg.'.$i => 'Contract KG must be greater than 0.',
+                    ]);
+                }
+                $qty = 0;
+            } elseif ($mode === 'qty') {
+                if ($kg !== null) {
+                    throw ValidationException::withMessages([
+                        'product_item_mode' => 'This order is booked in QTY. Leave Contract KG blank on every product.',
+                    ]);
+                }
+                if ($qty < 1) {
+                    throw ValidationException::withMessages([
+                        'qty.'.$i => 'Quantity must be at least 1.',
+                    ]);
+                }
+            } elseif ($kg === null && $qty < 1) {
+                throw ValidationException::withMessages([
+                    'qty.'.$i => 'Quantity must be at least 1.',
+                ]);
+            }
+
+            $validated['qty'][$i] = $qty;
+            $validated['contract_qty_kg'][$i] = $kg;
+        }
+
+        $validated['product_item_mode'] = $mode;
+
+        return $validated;
+    }
+
+    /**
+     * @param  array<int, float|null>  $lineKg
+     */
+    private function resolveBookingMode(Request $request, array $lineKg, ?int $ignoreId): string
+    {
+        $submitted = $request->input('product_item_mode');
+        $hasKg = collect($lineKg)->contains(fn ($kg) => $kg !== null);
+        $hasQty = collect($lineKg)->contains(fn ($kg) => $kg === null);
+        $inferred = $hasKg && $hasQty ? 'mixed' : ($hasKg ? 'kg' : 'qty');
+
+        $existingMixed = false;
+        if ($ignoreId) {
+            $existing = OrderManagement::query()->with('items')->find($ignoreId);
+            $existingMixed = $existing?->bookingMode() === 'mixed';
+        }
+
+        if (in_array($submitted, ['qty', 'kg'], true)) {
+            if ($inferred !== $submitted && ! ($existingMixed && $inferred === 'mixed')) {
+                throw ValidationException::withMessages([
+                    'product_item_mode' => 'Every product on this order must use the selected Product Item option.',
+                ]);
+            }
+
+            return $submitted;
+        }
+
+        if ($inferred === 'mixed' && ! $existingMixed) {
+            throw ValidationException::withMessages([
+                'product_item_mode' => 'A soda order must use either QTY or Contract KG for every product.',
+            ]);
+        }
+
+        return $inferred === 'mixed' ? 'mixed' : $inferred;
+    }
+
+    private function nullableKg(mixed $value): ?float
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        $kg = round((float) $value, 2);
+
+        return $kg > 0 ? $kg : null;
     }
 
     public function export(Request $request)
@@ -1191,11 +1324,19 @@ class OrderManagementController extends Controller
             ->whereIn('order_id', $orderIds())
             ->sum('qty');
 
+        $itemIds = OrderItem::query()
+            ->whereIn('order_id', $orderIds())
+            ->select('order_items.id');
+
         $dispatched = (int) DispatchManagement::query()
+            ->whereIn('order_item_id', $itemIds)
+            ->sum('no_of_bags');
+        $returned = (int) \App\Models\CreditNote::query()
             ->whereIn('order_item_id', OrderItem::query()
                 ->whereIn('order_id', $orderIds())
                 ->select('order_items.id'))
-            ->sum('no_of_bags');
+            ->sum('bags');
+        $dispatched = max(0, $dispatched - $returned);
 
         $clamp = DB::connection()->getDriverName() === 'sqlite' ? 'MAX' : 'GREATEST';
 
@@ -1206,6 +1347,10 @@ class OrderManagementController extends Controller
                 FROM dispatch_management dm
                 WHERE dm.order_item_id = order_items.id
                   AND dm.deleted_at IS NULL
+            ), 0) + COALESCE((
+                SELECT SUM(cn.bags)
+                FROM credit_notes cn
+                WHERE cn.order_item_id = order_items.id
             ), 0))), 0) as pending")
             ->first();
 

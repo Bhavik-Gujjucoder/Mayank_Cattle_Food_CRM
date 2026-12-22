@@ -19,6 +19,7 @@ class StoreRawMaterialReceiveRequest extends FormRequest
             'qty'                        => 'required|numeric|min:0.001|decimal:0,3',
             'freight'                    => 'nullable|numeric|min:0',
             'vehicle_number'             => 'nullable|string|max:30',
+            'transport'                  => 'nullable|string|max:100',
             'bill_no'                    => 'nullable|string|max:50',
             'on_road_date'               => 'required|date',
             'received_date'              => 'nullable|date|required_if:status,1',

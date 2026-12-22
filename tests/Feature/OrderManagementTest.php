@@ -744,7 +744,11 @@ describe('create', function () {
             ->assertViewHas('brands')
             ->assertViewHas('brokers')
             ->assertViewHas('products')
-            ->assertViewHas('order_id');
+            ->assertViewHas('order_id')
+            ->assertSee('Product Item')
+            ->assertSee('id="productItemQty"', false)
+            ->assertSee('id="productItemKg"', false)
+            ->assertSee('order-mode-qty', false);
     });
 
     it('auto-generated order_id has correct financial-year prefix', function () {
@@ -1131,7 +1135,9 @@ describe('edit', function () {
             ->assertViewIs('order_management.edit')
             ->assertViewHas('order')
             ->assertViewHas('brands')
-            ->assertViewHas('dealers');
+            ->assertViewHas('dealers')
+            ->assertSee('Product Item')
+            ->assertSee('order-mode-qty', false);
     });
 
     it('returns 403 when broker tries to edit another broker\'s order', function () {

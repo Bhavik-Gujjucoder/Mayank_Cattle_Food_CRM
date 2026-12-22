@@ -759,8 +759,12 @@ it('renders weekly report print view with filtered days', function () {
         ->assertViewHas('days')
         ->assertViewHas('filters')
         ->assertSee('09 Jul 2026')
+        ->assertDontSee('09 Jul 2026 — THURSDAY')
         ->assertSee('Confirmed')
+        ->assertSee('Date')
         ->assertSee('Reference')
+        ->assertSee('Type')
+        ->assertSee('Soda')
         ->assertSee('Production summary')
         ->assertSee('Dispatch quantities');
 });
@@ -957,7 +961,7 @@ it('puts several soda orders on one trip with one freight rate and can mark the 
 
     $this->postJson(route('weekly-report.trips.store', $report), [
         'dealer_id' => $ctx['dealer']->id,
-        'less_freight_per_qty' => 9,
+        'less_freight_per_qty' => 10,
         'transport_id' => $transporter->id,
         'truck_number' => 'GJ-23-AB-4410',
         'driver_contact' => '9876543210',
@@ -1152,4 +1156,408 @@ it('moves a pending daily dispatch trip to another date and shows the option aga
     ])->assertRedirect(route('weekly-report.index', ['date' => '2026-12-22']));
 
     expect($trip->fresh()->dispatch_date->toDateString())->toBe('2026-12-22');
+});
+
+it('adds a late fee on the same overdue trip for a first-time dealer', function () {
+    $admin = wrAdmin(['add-dispatch', 'edit-dispatch']);
+    $this->actingAs($admin);
+    $ctx = wrPendingLine('Bag', 40);
+    \App\Models\GeneralSetting::updateOrCreate(['key' => 'cash_due_days'], ['value' => '0']);
+
+    $report = WeeklyReport::create([
+        'report_date' => now()->toDateString(),
+        'already_produced' => 0,
+        'created_by' => $admin->id,
+    ]);
+    $transporter = User::factory()->create(['status' => 1]);
+    $transporter->assignRole('transporter');
+
+    $this->postJson(route('weekly-report.trips.store', $report), [
+        'dealer_id' => $ctx['dealer']->id,
+        'transport_id' => $transporter->id,
+        'truck_number' => 'GJ01AA1234',
+        'driver_contact' => '9876543210',
+        'lines' => [
+            ['order_item_id' => $ctx['orderItem']->id, 'quantity' => 10],
+        ],
+    ])->assertOk();
+
+    $trip = DispatchTrip::query()->first();
+    $this->postJson(route('weekly-report.trips.confirm', [$report, $trip]), [
+        'mark_paid' => 0,
+        'status' => 0,
+    ])->assertOk();
+
+    $leadId = (int) DispatchManagement::query()->where('dispatch_trip_id', $trip->id)->min('id');
+
+    $this->patch(route('dispatch.trips.ownLateFee', $trip), [
+        'accrued_late_fee' => 150,
+    ])->assertRedirect();
+
+    $trip->refresh();
+    $summary = app(\App\Services\PaymentReceivableService::class)->summarizeTrip($trip);
+    expect((float) $trip->accrued_late_fee)->toBe(150.0)
+        ->and((int) $trip->late_fee_dispatch_id)->toBe($leadId)
+        ->and($trip->late_fee_source)->toBe('manual')
+        ->and($summary['total_receivable'])->toBe(250.0);
+
+    $this->patchJson(route('dispatch.trips.updatePaymentStatus', $trip), [
+        'status' => 0,
+    ])->assertOk();
+
+    expect((float) $trip->fresh()->accrued_late_fee)->toBe(150.0);
+
+    $trip->update(['status' => DispatchManagement::STATUS_PAID]);
+    DispatchManagement::query()->where('dispatch_trip_id', $trip->id)->update(['status' => DispatchManagement::STATUS_PAID]);
+    $ids = collect(app(\App\Services\PaymentReceivableService::class)->lateFeeDispatchOptions((int) $ctx['dealer']->id))->pluck('id');
+    expect($ids->all())->not->toContain($leadId);
+});
+
+it('keeps a late fee that names an earlier paid dispatch', function () {
+    $admin = wrAdmin(['add-dispatch', 'edit-dispatch']);
+    $this->actingAs($admin);
+    $ctx = wrPendingLine('Bag', 40);
+    \App\Models\GeneralSetting::updateOrCreate(['key' => 'cash_due_days'], ['value' => '0']);
+    $transporter = User::factory()->create(['status' => 1]);
+    $transporter->assignRole('transporter');
+
+    $source = DispatchManagement::create([
+        'order_id' => $ctx['order']->id,
+        'order_item_id' => $ctx['orderItem']->id,
+        'product_id' => $ctx['product']->id,
+        'no_of_bags' => 2,
+        'dispatch_date' => now()->subDays(10)->toDateString(),
+        'transport_id' => $transporter->id,
+        'truck_number' => 'GJ01AA0001',
+        'driver_contact' => '9876543210',
+        'status' => DispatchManagement::STATUS_PAID,
+    ]);
+
+    $report = WeeklyReport::create([
+        'report_date' => now()->toDateString(),
+        'already_produced' => 0,
+        'created_by' => $admin->id,
+    ]);
+
+    $this->postJson(route('weekly-report.trips.store', $report), [
+        'dealer_id' => $ctx['dealer']->id,
+        'transport_id' => $transporter->id,
+        'truck_number' => 'GJ01AA1234',
+        'driver_contact' => '9876543210',
+        'accrued_late_fee' => 80,
+        'late_fee_dispatch_id' => $source->id,
+        'lines' => [
+            ['order_item_id' => $ctx['orderItem']->id, 'quantity' => 10],
+        ],
+    ])->assertOk();
+
+    $trip = DispatchTrip::query()->latest('id')->first();
+    $this->postJson(route('weekly-report.trips.confirm', [$report, $trip]), [
+        'mark_paid' => 0,
+        'status' => 0,
+    ])->assertOk();
+
+    $this->patchJson(route('dispatch.trips.ownLateFee', $trip), [
+        'accrued_late_fee' => 200,
+    ])->assertStatus(422);
+
+    $trip->refresh();
+    expect((float) $trip->accrued_late_fee)->toBe(80.0)
+        ->and((int) $trip->late_fee_dispatch_id)->toBe((int) $source->id);
+});
+
+it('stores a late fee for this same trip from the dispatch dropdown', function () {
+    $admin = wrAdmin(['add-dispatch', 'edit-dispatch']);
+    $this->actingAs($admin);
+    $ctx = wrPendingLine('Bag', 40);
+    $transporter = User::factory()->create(['status' => 1]);
+    $transporter->assignRole('transporter');
+
+    $report = WeeklyReport::create([
+        'report_date' => now()->toDateString(),
+        'already_produced' => 0,
+        'created_by' => $admin->id,
+    ]);
+
+    $this->postJson(route('weekly-report.trips.store', $report), [
+        'dealer_id' => $ctx['dealer']->id,
+        'transport_id' => $transporter->id,
+        'truck_number' => 'GJ01AA1234',
+        'driver_contact' => '9876543210',
+        'accrued_late_fee' => 90,
+        'late_fee_dispatch_id' => 'self',
+        'lines' => [
+            ['order_item_id' => $ctx['orderItem']->id, 'quantity' => 10],
+        ],
+    ])->assertOk();
+
+    $trip = DispatchTrip::query()->latest('id')->first();
+    expect((float) $trip->accrued_late_fee)->toBe(90.0)
+        ->and($trip->late_fee_dispatch_id)->toBeNull();
+
+    $this->postJson(route('weekly-report.trips.confirm', [$report, $trip]), [
+        'mark_paid' => 0,
+        'status' => 0,
+    ])->assertOk();
+
+    $leadId = (int) DispatchManagement::query()->where('dispatch_trip_id', $trip->id)->min('id');
+    expect((int) $trip->fresh()->late_fee_dispatch_id)->toBe($leadId);
+});
+
+it('shows a trip note on the trip row and hides it on each trip order', function () {
+    $admin = wrAdmin(['view-weekly-report', 'edit-weekly-report', 'add-weekly-report']);
+    $this->actingAs($admin);
+    $ctx = wrPendingLine('Bag', 40);
+    $report = WeeklyReport::create([
+        'report_date' => '2026-12-21',
+        'already_produced' => 0,
+        'created_by' => $admin->id,
+    ]);
+    $transporter = User::factory()->create(['status' => 1]);
+    $transporter->assignRole('transporter');
+
+    $this->postJson(route('weekly-report.trips.store', $report), [
+        'dealer_id' => $ctx['dealer']->id,
+        'transport_id' => $transporter->id,
+        'truck_number' => 'GJ01AB1234',
+        'driver_contact' => '9999999999',
+        'note' => 'Unload at the side gate',
+        'lines' => [
+            ['order_item_id' => $ctx['orderItem']->id, 'quantity' => 10],
+        ],
+    ])->assertOk();
+
+    $html = $this->get(route('weekly-report.index', ['date' => '2026-12-21']))
+        ->assertOk()
+        ->assertSee('Unload at the side gate')
+        ->getContent();
+
+    preg_match('/<table[^>]*wr-detail-table[^>]*>.*?<\/table>/s', $html, $detail);
+
+    expect($html)->toContain('trip-note')
+        ->and($html)->not->toContain('form-control-sm item-note')
+        ->and($detail[0] ?? '')->not->toContain('Unload at the side gate')
+        ->and($detail[0] ?? '')->not->toContain('>Note<');
+});
+
+it('counts contract kg as bags and keeps the old kg conversion for other products', function () {
+    $admin = wrAdmin();
+    $bag = wrPendingLine('Bag', 10);
+    $kgProduct = Product::create([
+        'name' => 'Loose Feed '.uniqid(),
+        'unit' => 'KG',
+        'brand_id' => $bag['product']->brand_id,
+        'price' => 100,
+        'status' => 1,
+        'include_in_production_summary' => 1,
+    ]);
+    $contractProduct = Product::create([
+        'name' => 'Contract Cake '.uniqid(),
+        'unit' => 'KG',
+        'brand_id' => $bag['product']->brand_id,
+        'price' => 100,
+        'status' => 1,
+        'include_in_production_summary' => 0,
+    ]);
+    $kgOrderItem = OrderItem::create([
+        'order_id' => $bag['order']->id,
+        'product_id' => $kgProduct->id,
+        'qty' => 120,
+        'unit_price' => 10,
+        'total_price' => 1200,
+    ]);
+    $contractItem = OrderItem::create([
+        'order_id' => $bag['order']->id,
+        'product_id' => $contractProduct->id,
+        'qty' => 0,
+        'contract_qty_kg' => 44000,
+        'unit_price' => 10,
+        'total_price' => 0,
+    ]);
+    $report = WeeklyReport::create([
+        'report_date' => '2026-12-21',
+        'already_produced' => 0,
+        'bags_per_hour' => 135,
+        'created_by' => $admin->id,
+    ]);
+
+    WeeklyReportItem::create([
+        'weekly_report_id' => $report->id,
+        'sort_order' => 1,
+        'order_id' => $bag['order']->id,
+        'order_item_id' => $bag['orderItem']->id,
+        'product_id' => $bag['product']->id,
+        'quantity' => 10,
+        'status' => WeeklyReportItem::STATUS_PENDING,
+    ]);
+    WeeklyReportItem::create([
+        'weekly_report_id' => $report->id,
+        'sort_order' => 2,
+        'order_id' => $bag['order']->id,
+        'order_item_id' => $kgOrderItem->id,
+        'product_id' => $kgProduct->id,
+        'quantity' => 120,
+        'status' => WeeklyReportItem::STATUS_PENDING,
+    ]);
+    WeeklyReportItem::create([
+        'weekly_report_id' => $report->id,
+        'sort_order' => 3,
+        'order_id' => $bag['order']->id,
+        'order_item_id' => $contractItem->id,
+        'product_id' => $contractProduct->id,
+        'quantity' => 100,
+        'bag_kg' => 40,
+        'dispatch_kg' => 4000,
+        'line_role' => 'sub',
+        'status' => WeeklyReportItem::STATUS_PENDING,
+    ]);
+
+    $report->load(['items.product', 'items.order']);
+
+    expect($report->totalQuantityInBags())->toBe(112.0)
+        ->and($report->differenceInBags())->toBe(112.0)
+        ->and(round($report->calculatedProductionHours(), 4))->toBe(round(112 / 135, 4));
+
+    $soda = collect($report->dispatchQuantityBreakdown()['soda'])->keyBy('name');
+    expect($soda[$contractProduct->name]['qty'])->toBe(100.0)
+        ->and($soda[$contractProduct->name]['unit'])->toBe('Bag')
+        ->and($soda[$kgProduct->name]['qty'])->toBe(120.0)
+        ->and($soda[$kgProduct->name]['unit'])->toBe('KG');
+});
+
+it('keeps production hours on the total unless the hours were overridden', function () {
+    $admin = wrAdmin(['edit-weekly-report']);
+    $this->actingAs($admin);
+    $ctx = wrPendingLine('Bag', 100);
+    $report = WeeklyReport::create([
+        'report_date' => '2026-12-21',
+        'already_produced' => 0,
+        'bags_per_hour' => 135,
+        'created_by' => $admin->id,
+    ]);
+    WeeklyReportItem::create([
+        'weekly_report_id' => $report->id,
+        'sort_order' => 1,
+        'order_id' => $ctx['order']->id,
+        'order_item_id' => $ctx['orderItem']->id,
+        'product_id' => $ctx['product']->id,
+        'quantity' => 135,
+        'status' => WeeklyReportItem::STATUS_PENDING,
+    ]);
+
+    $this->postJson(route('weekly-report.alreadyProduced', $report), [
+        'already_produced' => 0,
+        'bags_per_hour' => 135,
+        'production_hours' => 1,
+    ])->assertOk()
+        ->assertJsonPath('hours', 1);
+
+    expect($report->fresh()->production_hours)->toBeNull();
+
+    $this->postJson(route('weekly-report.alreadyProduced', $report), [
+        'already_produced' => 0,
+        'bags_per_hour' => 135,
+        'production_hours' => 4.5,
+    ])->assertOk();
+
+    expect((float) $report->fresh()->production_hours)->toBe(4.5)
+        ->and($report->fresh()->productionHours())->toBe(4.5);
+});
+
+it('recalculates production hours from difference divided by bags per hour', function () {
+    $admin = wrAdmin(['edit-weekly-report']);
+    $this->actingAs($admin);
+    $ctx = wrPendingLine('Bag', 2660);
+    $report = WeeklyReport::create([
+        'report_date' => '2026-12-21',
+        'already_produced' => 1650,
+        'bags_per_hour' => 135,
+        'created_by' => $admin->id,
+    ]);
+    WeeklyReportItem::create([
+        'weekly_report_id' => $report->id,
+        'sort_order' => 1,
+        'order_id' => $ctx['order']->id,
+        'order_item_id' => $ctx['orderItem']->id,
+        'product_id' => $ctx['product']->id,
+        'quantity' => 2660,
+        'status' => WeeklyReportItem::STATUS_PENDING,
+    ]);
+
+    $oldAutoHours = round(1010 / 135, 2);
+
+    $this->postJson(route('weekly-report.alreadyProduced', $report), [
+        'already_produced' => 1650,
+        'bags_per_hour' => 125,
+        'production_hours' => $oldAutoHours,
+    ])->assertOk()
+        ->assertJsonPath('total', 2660)
+        ->assertJsonPath('difference', 1010)
+        ->assertJsonPath('bags_per_hour', 125)
+        ->assertJsonPath('hours', 8.08);
+
+    expect($report->fresh()->production_hours)->toBeNull()
+        ->and(round($report->fresh()->productionHours(), 2))->toBe(8.08);
+});
+
+it('keeps confirmed contract kg bags in the production total after the row is locked', function () {
+    $admin = wrAdmin(['edit-weekly-report']);
+    $this->actingAs($admin);
+    $ctx = wrPendingLine('Bag', 125);
+    $ctx['product']->update(['include_in_production_summary' => 0]);
+    $ctx['orderItem']->update(['qty' => 0, 'contract_qty_kg' => 5000]);
+    $bagProduct = Product::create([
+        'name' => 'Maize Cake '.uniqid(),
+        'unit' => 'Bag',
+        'brand_id' => $ctx['product']->brand_id,
+        'price' => 100,
+        'status' => 1,
+        'include_in_production_summary' => 1,
+    ]);
+    $bagOrderItem = OrderItem::create([
+        'order_id' => $ctx['order']->id,
+        'product_id' => $bagProduct->id,
+        'qty' => 2535,
+        'unit_price' => 10,
+        'total_price' => 25350,
+    ]);
+    $report = WeeklyReport::create([
+        'report_date' => '2026-12-21',
+        'already_produced' => 1650,
+        'bags_per_hour' => 125,
+        'created_by' => $admin->id,
+    ]);
+    WeeklyReportItem::create([
+        'weekly_report_id' => $report->id,
+        'sort_order' => 1,
+        'order_id' => $ctx['order']->id,
+        'order_item_id' => $ctx['orderItem']->id,
+        'product_id' => $ctx['product']->id,
+        'quantity' => 125,
+        'bag_kg' => 40,
+        'dispatch_kg' => 5000,
+        'line_role' => 'sub',
+        'status' => WeeklyReportItem::STATUS_CONFIRMED,
+    ]);
+    WeeklyReportItem::create([
+        'weekly_report_id' => $report->id,
+        'sort_order' => 2,
+        'order_id' => $ctx['order']->id,
+        'order_item_id' => $bagOrderItem->id,
+        'product_id' => $bagProduct->id,
+        'quantity' => 2535,
+        'status' => WeeklyReportItem::STATUS_PENDING,
+    ]);
+
+    $report->load(['items.product', 'items.order']);
+
+    expect($report->totalQuantityInBags())->toBe(2660.0)
+        ->and($report->differenceInBags())->toBe(1010.0)
+        ->and(round($report->calculatedProductionHours(), 2))->toBe(8.08);
+
+    $this->get(route('weekly-report.index', ['date' => '2026-12-21']))
+        ->assertOk()
+        ->assertSee('data-uses-kg="1"', false)
+        ->assertSee('data-dispatch-kg="5000.00"', false)
+        ->assertSee('data-locked="1"', false);
 });

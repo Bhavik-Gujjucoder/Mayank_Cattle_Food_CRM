@@ -32,22 +32,49 @@
                     @foreach ($lines as $line)
                         @php
                             $qty = (int) $line->no_of_bags;
-                            $price = (float) ($line->orderItem?->unit_price ?? 0);
+                            $price = app(\App\Services\KgContract::class)->billingUnitPrice($line);
+                            $returned = (int) (($returnedBags ?? collect())->get($line->id) ?? 0);
+                            $lineCut = app(\App\Services\DealerCreditService::class)->dispatchCut($line);
+                            $lineGoods = app(\App\Services\KgContract::class)->goodsAmount($line);
                         @endphp
-                        <tr>
+                        <tr class="{{ $returned > 0 ? 'sales-return-row' : '' }}">
                             <td>
                                 <a href="{{ route('dispatch.orderHistory', $line->order_id) }}" class="fw-semibold text-primary">
                                     {{ $line->order?->unique_order_id ?? '—' }}
                                 </a>
                             </td>
-                            <td>{{ $line->orderItem?->product?->name ?? '—' }}</td>
-                            <td class="text-center">{{ ProductUnit::formatWithUnit($qty, $line->orderItem?->product?->unit) }}</td>
-                            <td class="text-end">₹ {{ number_format(LessFreight::gross($qty, $price), 2) }}</td>
-                            <td>{!! $line->statusBadge() !!}</td>
+                            <td>{{ ($line->line_role === 'sub' ? 'Sub · ' : '').($line->product?->name ?? $line->orderItem?->product?->name ?? '—') }}</td>
+                            <td class="text-center">
+                                {{ app(\App\Services\KgContract::class)->qtyLabel($qty, $line->product?->unit ?? $line->orderItem?->product?->unit, $line->bag_kg, $line->dispatch_kg, $line->line_role) }}
+                                @if ($returned > 0)
+                                    @php
+                                        $returnKg = ((float) ($line->bag_kg ?? 0) > 0 && (float) ($line->dispatch_kg ?? 0) > 0)
+                                            ? round($returned * (float) $line->bag_kg, 2)
+                                            : 0;
+                                        $returnQty = $returnKg > 0
+                                            ? app(\App\Services\KgContract::class)->qtyLabel($returned, $line->product?->unit ?? $line->orderItem?->product?->unit, $line->bag_kg, $returnKg, $line->line_role)
+                                            : $returned.' Bag';
+                                    @endphp
+                                    <div class="small">Returned {{ $returnQty }}</div>
+                                @endif
+                            </td>
+                            <td class="text-end">
+                                ₹ {{ number_format($lineGoods, 2) }}
+                                @if ($lineCut > 0)
+                                    <div class="small text-muted">− ₹ {{ number_format($lineCut, 2) }} return</div>
+                                    <div class="small fw-medium">₹ {{ number_format(max(0, $lineGoods - $lineCut), 2) }}</div>
+                                @endif
+                            </td>
+                            <td>
+                                {!! $line->statusBadge() !!}
+                                @php $lineReturnBadge = app(\App\Services\DispatchReturn::class)->badge($returned, $qty); @endphp
+                                @if ($lineReturnBadge !== '')
+                                    <div class="mt-1">{!! $lineReturnBadge !!}</div>
+                                @endif
+                            </td>
                             <td class="text-center text-nowrap">
                                 @can('edit-dispatch')
                                     @php
-                                        $returned = (int) (($returnedBags ?? collect())->get($line->id) ?? 0);
                                         $returnable = max(0, $qty - $returned);
                                     @endphp
                                     @if (! $line->order?->isRetail() && $returnable > 0)

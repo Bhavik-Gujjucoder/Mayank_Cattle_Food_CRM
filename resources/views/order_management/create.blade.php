@@ -3,6 +3,10 @@
     {{ $page_title }}
 @endsection
 @section('content')
+<style>
+    #productTable.order-mode-qty .kg-col { display: none !important; }
+    #productTable.order-mode-kg .qty-col { display: none !important; }
+</style>
 
 <form action="{{ route('order.store') }}" id="orderForm" method="POST" enctype="multipart/form-data">
 @csrf
@@ -161,13 +165,28 @@
 
         <p class="form-section-title"><i class="ti ti-packages me-1"></i>Product Items</p>
 
+        <div class="mb-3 soda-only" id="productItemModeWrap">
+            <label class="col-form-label d-block">Product Item <span class="text-danger">*</span></label>
+            <div class="form-check form-check-inline">
+                <input class="form-check-input" type="radio" name="product_item_mode" id="productItemQty" value="qty" {{ old('product_item_mode', 'qty') !== 'kg' ? 'checked' : '' }}>
+                <label class="form-check-label" for="productItemQty">QTY</label>
+            </div>
+            <div class="form-check form-check-inline">
+                <input class="form-check-input" type="radio" name="product_item_mode" id="productItemKg" value="kg" {{ old('product_item_mode') === 'kg' ? 'checked' : '' }}>
+                <label class="form-check-label" for="productItemKg">Contract KG</label>
+            </div>
+            <small class="text-muted d-block">Every product on this order uses the same option.</small>
+            <span class="text-danger small product_item_mode_error">@error('product_item_mode'){{ $message }}@enderror</span>
+        </div>
+
         <div class="table-responsive">
-            <table class="table table-bordered order-product-table" id="productTable">
+            <table class="table table-bordered order-product-table order-mode-qty" id="productTable">
                 <thead>
                     <tr>
                         <th style="width:50px;">S.No</th>
                         <th style="min-width:200px;">Product Name <span class="text-danger">*</span></th>
-                        <th style="width:100px;">QTY <span class="text-danger">*</span></th>
+                        <th style="width:100px;" class="qty-col">QTY <span class="text-danger">*</span></th>
+                        <th style="width:130px;" class="kg-col">Contract KG <span class="text-danger">*</span></th>
                         <th style="width:160px;">Unit Price <span class="text-danger">*</span></th>
                         <th style="width:140px;" class="d-none">Total Price</th>
                         <th style="width:100px;" class="text-center">Action</th>
@@ -194,9 +213,14 @@
                             </select>
                         </td>
 
-                        <td>
+                        <td class="qty-col">
                             <input type="number" name="qty[]" class="form-control qty-field"
                                    placeholder="0" min="0" step="1">
+                        </td>
+
+                        <td class="kg-col">
+                            <input type="number" name="contract_qty_kg[]" class="form-control kg-field"
+                                   placeholder="0" min="0" step="0.01">
                         </td>
 
                         <td>
@@ -222,7 +246,7 @@
                         </td>
                     </tr>
                     <tr class="product-row-error" style="display:none;">
-                        <td colspan="6" class="pt-0 pb-2 border-top-0">
+                        <td colspan="7" class="pt-0 pb-2 border-top-0">
                             <small class="text-danger">
                                 <i class="ti ti-alert-circle me-1"></i>All fields are required.
                             </small>
@@ -256,9 +280,13 @@
                 @endforeach
             </select>
         </td>
-        <td>
+        <td class="qty-col">
             <input type="number" name="qty[]" class="form-control qty-field"
                    placeholder="0" min="0" step="1">
+        </td>
+        <td class="kg-col">
+            <input type="number" name="contract_qty_kg[]" class="form-control kg-field"
+                   placeholder="0" min="0" step="0.01">
         </td>
         <td>
             <input type="number" name="price[]" class="form-control price-field"
@@ -281,7 +309,7 @@
         </td>
     </tr>
     <tr class="product-row-error" style="display:none;">
-        <td colspan="6" class="pt-0 pb-2 border-top-0">
+        <td colspan="7" class="pt-0 pb-2 border-top-0">
             <small class="text-danger">
                 <i class="ti ti-alert-circle me-1"></i>All fields are required.
             </small>
@@ -1040,6 +1068,7 @@ $(document).ready(function () {
         reindexRows();
         var $newRow = $('#productTableBody .product-row:last');
         filterProductsByBrand($newRow.find('.product-select'));
+        applyProductItemMode();
 
         /* Smooth-scroll so the new row is visible */
         $newRow[0].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -1077,8 +1106,7 @@ $(document).ready(function () {
         $row.find('.price-field').val(price > 0 ? price.toFixed(2) : '');
 
         /* Recalculate row Total Price */
-        var qty = parseFloat($row.find('.qty-field').val()) || 0;
-        $row.find('.total-field').val((qty * price).toFixed(2));
+        $row.find('.total-field').val(rowLineAmount($row, price).toFixed(2));
 
         /* Update Sub Total & Grand Total */
         calculateTotals();
@@ -1088,11 +1116,10 @@ $(document).ready(function () {
     });
 
     /* ── Recalculate row total on qty / price change ─────────── */
-    $(document).on('input', '.qty-field, .price-field', function () {
+    $(document).on('input', '.qty-field, .price-field, .kg-field', function () {
         var $row  = $(this).closest('tr');
-        var qty   = parseFloat($row.find('.qty-field').val())   || 0;
         var price = parseFloat($row.find('.price-field').val()) || 0;
-        $row.find('.total-field').val((qty * price).toFixed(2));
+        $row.find('.total-field').val(rowLineAmount($row, price).toFixed(2));
         calculateTotals();
 
         /* Clear validation state for this field */
@@ -1103,12 +1130,48 @@ $(document).ready(function () {
     });
 
     /* ── Total calculation ───────────────────────────────────── */
+    function currentProductItemMode() {
+        if ($('input[name="order_type"]:checked').val() === 'retail') {
+            return 'qty';
+        }
+
+        return $('input[name="product_item_mode"]:checked').val() === 'kg' ? 'kg' : 'qty';
+    }
+
+    function applyProductItemMode() {
+        var retail = $('input[name="order_type"]:checked').val() === 'retail';
+        var mode = currentProductItemMode();
+        $('#productTable').toggleClass('order-mode-kg', mode === 'kg').toggleClass('order-mode-qty', mode !== 'kg');
+        if (retail || mode !== 'kg') {
+            $('#productTable .qty-col').show();
+            $('#productTable .kg-col').hide();
+            $('#productTableBody .kg-field').val('');
+        } else {
+            $('#productTable .qty-col').hide();
+            $('#productTable .kg-col').show();
+            $('#productTableBody .qty-field').val(0);
+            $('#productTableBody .kg-field').prop('disabled', false);
+        }
+        calculateTotals();
+    }
+
+    function rowBillQty($row) {
+        if (currentProductItemMode() === 'kg') {
+            return parseFloat($row.find('.kg-field').val()) || 0;
+        }
+
+        return parseFloat($row.find('.qty-field').val()) || 0;
+    }
+
+    function rowLineAmount($row, price) {
+        return rowBillQty($row) * (parseFloat(price) || 0);
+    }
+
     function calculateTotals() {
         var subtotal = 0;
         $('#productTableBody .product-row').each(function () {
-            var qty   = parseFloat($(this).find('.qty-field').val())   || 0;
             var price = parseFloat($(this).find('.price-field').val()) || 0;
-            subtotal += qty * price;
+            subtotal += rowLineAmount($(this), price);
         });
 
         /* Update display */
@@ -1214,11 +1277,15 @@ $(document).ready(function () {
             var $row  = $(this);
             var pid   = $row.find('.product-select').val();
             var qty   = $.trim($row.find('.qty-field').val());
+            var kg    = $.trim($row.find('.kg-field').val());
             var price = $.trim($row.find('.price-field').val());
+            var kgMode = !retailOrder && currentProductItemMode() === 'kg';
+            var kgOk  = kgMode && kg !== '' && parseFloat(kg) > 0;
+            var qtyOk = kgMode ? kgOk : (qty !== '' && parseInt(qty, 10) >= 1);
 
-            if (!pid || !qty || !price) {
+            if (!pid || !qtyOk || !price) {
                 if (!pid)   $row.find('.product-select').addClass('is-invalid');
-                if (!qty)   $row.find('.qty-field').addClass('is-invalid');
+                if (!qtyOk) (kgMode ? $row.find('.kg-field') : $row.find('.qty-field')).addClass('is-invalid');
                 if (!price) $row.find('.price-field').addClass('is-invalid');
                 $row.next('.product-row-error').show();
                 isValid = false;
@@ -1258,9 +1325,11 @@ $(document).ready(function () {
             $('#productTableBody .product-row').not(':first').remove();
             $('#productTableBody .product-row-error').not(':first').remove();
         }
+        applyProductItemMode();
     }
 
     $(document).on('change', 'input[name="order_type"]', applyOrderType);
+    $(document).on('change', 'input[name="product_item_mode"]', applyProductItemMode);
     applyOrderType();
 
     $('#submitOrderBtn').on('click', function () {

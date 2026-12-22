@@ -7,13 +7,15 @@ use App\Support\RawMaterialOrderExportRows;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\WithColumnWidths;
 use Maatwebsite\Excel\Concerns\WithEvents;
+use Maatwebsite\Excel\Concerns\WithStrictNullComparison;
 use Maatwebsite\Excel\Concerns\WithTitle;
 use Maatwebsite\Excel\Events\AfterSheet;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 
-class RawMaterialOrderReportExport implements FromArray, WithColumnWidths, WithEvents, WithTitle
+class RawMaterialOrderReportExport implements FromArray, WithColumnWidths, WithEvents, WithStrictNullComparison, WithTitle
 {
     /** @var list<list<int|float|string>> */
     private array $rows = [];
@@ -25,6 +27,7 @@ class RawMaterialOrderReportExport implements FromArray, WithColumnWidths, WithE
     public function __construct(
         private ?array $orderIds,
         private string $title,
+        private bool $listing = false,
     ) {}
 
     public function title(): string
@@ -39,7 +42,7 @@ class RawMaterialOrderReportExport implements FromArray, WithColumnWidths, WithE
                 'supplier',
                 'supplierBroker',
                 'items.rawMaterial.category',
-                'receives',
+                'receives.rawMaterial',
             ])
             ->orderByDesc('id');
 
@@ -47,7 +50,10 @@ class RawMaterialOrderReportExport implements FromArray, WithColumnWidths, WithE
             $query->whereIn('id', $this->orderIds);
         }
 
-        $layout = RawMaterialOrderExportRows::excel($query->get(), $this->title);
+        $orders = $query->get();
+        $layout = $this->listing
+            ? RawMaterialOrderExportRows::listingExcel($orders, $this->title)
+            : RawMaterialOrderExportRows::excel($orders, $this->title);
         $this->rows = $layout['rows'];
         $this->kinds = $layout['kinds'];
 
@@ -56,20 +62,15 @@ class RawMaterialOrderReportExport implements FromArray, WithColumnWidths, WithE
 
     public function columnWidths(): array
     {
-        return [
-            'A' => 22,
-            'B' => 22,
-            'C' => 18,
-            'D' => 20,
-            'E' => 16,
-            'F' => 16,
-            'G' => 16,
-            'H' => 16,
-            'I' => 18,
-            'J' => 16,
-            'K' => 18,
-            'L' => 18,
-        ];
+        $widths = [];
+        $headings = $this->listing
+            ? RawMaterialOrderExportRows::listingHeadings()
+            : RawMaterialOrderExportRows::headings();
+        foreach ($headings as $index => $heading) {
+            $widths[Coordinate::stringFromColumnIndex($index + 1)] = max(14, min(28, strlen($heading) + 6));
+        }
+
+        return $widths;
     }
 
     public function registerEvents(): array
@@ -77,8 +78,16 @@ class RawMaterialOrderReportExport implements FromArray, WithColumnWidths, WithE
         return [
             AfterSheet::class => function (AfterSheet $event) {
                 $sheet = $event->sheet->getDelegate();
-                $lastColumn = 'L';
+                $headings = $this->listing
+                    ? RawMaterialOrderExportRows::listingHeadings()
+                    : RawMaterialOrderExportRows::headings();
+                $lastColumn = Coordinate::stringFromColumnIndex(count($headings));
+                $lastDataRow = 4;
 
+                $sheet->mergeCells('A1:' . $lastColumn . '1');
+                $sheet->mergeCells('A2:' . $lastColumn . '2');
+                $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(14);
+                $sheet->getStyle('A2')->getFont()->setItalic(true)->setSize(9)->getColor()->setRGB('64748B');
                 $sheet->getStyle('A1:' . $lastColumn . max(1, count($this->rows)))
                     ->getAlignment()
                     ->setVertical(Alignment::VERTICAL_CENTER)
@@ -86,39 +95,26 @@ class RawMaterialOrderReportExport implements FromArray, WithColumnWidths, WithE
 
                 foreach ($this->kinds as $index => $kind) {
                     $row = $index + 1;
-                    $end = match ($kind) {
-                        'product-head', 'product' => 'J',
-                        'dispatch-head', 'dispatch' => 'E',
-                        default => $lastColumn,
-                    };
-                    $range = 'A' . $row . ':' . $end . $row;
+                    if ($kind === 'line') {
+                        $lastDataRow = $row;
+                    }
+                    if (! in_array($kind, ['head', 'section', 'summary', 'line'], true)) {
+                        continue;
+                    }
 
-                    if (in_array($kind, ['title', 'section'], true)) {
+                    $range = 'A' . $row . ':' . (in_array($kind, ['summary'], true) ? 'B' : $lastColumn) . $row;
+                    if ($kind === 'section') {
                         $sheet->mergeCells('A' . $row . ':' . $lastColumn . $row);
+                        $range = 'A' . $row . ':' . $lastColumn . $row;
                     }
 
                     $style = match ($kind) {
-                        'title', 'section', 'order-head' => [
-                            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF'], 'size' => $kind === 'title' ? 16 : 11],
-                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '3E6EAF']],
+                        'head', 'section' => [
+                            'font' => ['bold' => true, 'color' => ['rgb' => '1E3A5F']],
+                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'E8F1FB']],
                         ],
-                        'subtitle' => [
-                            'font' => ['italic' => true, 'color' => ['rgb' => '3E6EAF']],
-                        ],
-                        'order-values' => [
-                            'font' => ['bold' => true, 'color' => ['rgb' => '014E9C']],
-                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'F4F7FB']],
-                        ],
-                        'product-head' => [
-                            'font' => ['bold' => true, 'color' => ['rgb' => '014E9C']],
-                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'D6E4F5']],
-                        ],
-                        'dispatch-head' => [
-                            'font' => ['bold' => true, 'color' => ['rgb' => '3E6EAF']],
-                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'EEF3F9']],
-                        ],
-                        'product', 'dispatch', 'empty' => [
-                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFFFFF']],
+                        'summary' => [
+                            'font' => ['bold' => true],
                         ],
                         default => null,
                     };
@@ -127,7 +123,7 @@ class RawMaterialOrderReportExport implements FromArray, WithColumnWidths, WithE
                         $sheet->getStyle($range)->applyFromArray($style);
                     }
 
-                    if (in_array($kind, ['order-head', 'order-values', 'product-head', 'product', 'dispatch-head', 'dispatch', 'empty'], true)) {
+                    if (in_array($kind, ['head', 'line'], true)) {
                         $sheet->getStyle($range)
                             ->getBorders()
                             ->getAllBorders()
@@ -135,10 +131,11 @@ class RawMaterialOrderReportExport implements FromArray, WithColumnWidths, WithE
                             ->getColor()
                             ->setRGB('D6E4F5');
                     }
+                }
 
-                    if (in_array($kind, ['title', 'section', 'order-head'], true)) {
-                        $sheet->getRowDimension($row)->setRowHeight($kind === 'title' ? 28 : 22);
-                    }
+                if ($lastDataRow >= 4) {
+                    $sheet->setAutoFilter('A4:' . $lastColumn . $lastDataRow);
+                    $sheet->freezePane('A5');
                 }
             },
         ];

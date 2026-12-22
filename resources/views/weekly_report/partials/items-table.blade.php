@@ -107,7 +107,6 @@
                                                         <th class="wr-detail-col-sort">Product</th>
                                                         <th class="wr-detail-col-sort" data-sort-kind="number">Qty</th>
                                                         <th class="wr-detail-col-sort" data-sort-kind="number">Amount</th>
-                                                        <th class="wr-detail-col-sort">Note</th>
                                                         <th class="wr-detail-col-sort">Status</th>
                                                         <th>Action</th>
                                                     </tr>
@@ -128,13 +127,22 @@
                             data-production="{{ $report->itemCountsTowardProduction($item) ? '1' : '0' }}"
                             data-unit="{{ $item->product?->unit }}"
                             data-qty="{{ $item->quantity }}"
+                            data-uses-kg="{{ app(\App\Services\KgContract::class)->usesListingKg($item) ? 1 : 0 }}"
+                            data-bag-kg="{{ $item->bag_kg }}"
+                            data-dispatch-kg="{{ $item->dispatch_kg }}"
                             data-order-type="{{ $item->order?->order_type ?: 'soda' }}"
                             data-product-id="{{ $item->product_id }}"
+                            data-line-role="{{ $item->line_role ?: 'main' }}"
                             data-product-name="{{ $item->product?->name }}"
                             data-order-id="{{ $item->order_id }}"
-                            data-unit-price="{{ $item->orderItem?->unit_price ?? 0 }}"
+                            data-unit-price="{{ app(\App\Services\KgContract::class)->billingUnitPrice($item) }}"
                             data-late-fee="{{ $locked && $item->dispatch ? $item->dispatch->accrued_late_fee : $item->accrued_late_fee }}"
-                            class="{{ $locked ? 'wr-row-confirmed' : 'wr-row-pending' }}">
+                            @php
+                                $wrReturnedBags = $item->dispatch_id
+                                    ? (int) ($returnsByDispatch->get($item->dispatch_id, collect())->sum('bags'))
+                                    : 0;
+                            @endphp
+                            class="{{ $locked ? 'wr-row-confirmed' : 'wr-row-pending' }}{{ $wrReturnedBags > 0 ? ' sales-return-row' : '' }}">
                             @if ($isTrip)
                                 <input type="hidden" class="item-sort-order" value="{{ $item->sort_order }}">
                             @else
@@ -175,29 +183,67 @@
                                     <div class="wr-readonly-value">{{ $dealer?->city?->city_name ?? '—' }}</div>
                                 </td>
                             @endif
-                            <td data-label="Qty" data-sort="{{ (int) $item->quantity }}" data-sort-kind="number">
+                            @php
+                                $kgListing = app(\App\Services\KgContract::class);
+                                $wrUsesKg = $kgListing->usesListingKg($item);
+                                $wrListQty = $kgListing->listingQty($item);
+                                $wrListUnit = $kgListing->listingUnit($item);
+                            @endphp
+                            <td data-label="Qty" data-sort="{{ $wrListQty }}" data-sort-kind="number">
                                 @if ($canEdit && ! $locked)
                                     <input type="number" class="form-control form-control-sm item-qty"
-                                        value="{{ $item->quantity }}" min="1">
-                                    <small class="text-muted wr-unit-hint">{{ $item->product?->unit }}</small>
+                                        value="{{ $wrUsesKg ? rtrim(rtrim(number_format($wrListQty, 2, '.', ''), '0'), '.') : (int) $item->quantity }}"
+                                        min="{{ $wrUsesKg ? '0.01' : '1' }}"
+                                        step="{{ $wrUsesKg ? '0.01' : '1' }}">
+                                    <small class="text-muted wr-unit-hint">{{ $wrListUnit }}</small>
+                                    @if ($wrUsesKg)
+                                        <label class="small text-muted d-block mt-1 mb-0">Per bag KG</label>
+                                        <input type="number" class="form-control form-control-sm item-bag-kg"
+                                            value="{{ rtrim(rtrim(number_format((float) $item->bag_kg, 2, '.', ''), '0'), '.') }}"
+                                            min="0.01" step="0.01" placeholder="Any number">
+                                        <small class="text-muted wr-unit-hint d-block wr-calc-bags">{{ (int) $item->quantity }} Bag</small>
+                                        <small class="text-danger d-block wr-kg-bag-error"></small>
+                                        @if ($item->line_role === 'sub')
+                                            <label class="small text-muted d-block mt-1 mb-0">Price</label>
+                                            <input type="number" class="form-control form-control-sm item-unit-price"
+                                                value="{{ rtrim(rtrim(number_format($kgListing->billingUnitPrice($item), 2, '.', ''), '0'), '.') }}"
+                                                min="0.01" step="0.01">
+                                        @endif
+                                    @endif
                                 @else
-                                    <div class="wr-readonly-value">{{ ProductUnit::formatWithUnit($item->quantity, $item->product?->unit) }}</div>
+                                    <div class="wr-readonly-value">{{ $kgListing->qtyLabel((int) $item->quantity, $item->product?->unit, $item->bag_kg, $item->dispatch_kg, $item->line_role) }}</div>
+                                    @if ($wrReturnedBags > 0)
+                                        @php
+                                            $wrReturnKg = ((float) ($item->bag_kg ?? 0) > 0 && (float) ($item->dispatch_kg ?? 0) > 0)
+                                                ? round($wrReturnedBags * (float) $item->bag_kg, 2)
+                                                : 0;
+                                            $wrReturnQty = $wrReturnKg > 0
+                                                ? $kgListing->qtyLabel($wrReturnedBags, $item->product?->unit, $item->bag_kg, $wrReturnKg, $item->line_role)
+                                                : $wrReturnedBags.' Bag';
+                                        @endphp
+                                        <div class="small">Returned {{ $wrReturnQty }}</div>
+                                    @endif
+                                    @if ($wrUsesKg && (float) $item->bag_kg > 0)
+                                        <small class="text-muted wr-unit-hint d-block">Per bag KG {{ rtrim(rtrim(number_format((float) $item->bag_kg, 2, '.', ''), '0'), '.') }}</small>
+                                    @endif
                                 @endif
                             </td>
                             @php
                                 $wrQty = (int) $item->quantity;
-                                $wrPrice = (float) ($item->orderItem?->unit_price ?? 0);
+                                $wrPrice = $kgListing->billingUnitPrice($item);
+                                $wrCalcQty = $wrUsesKg ? $wrListQty : $wrQty;
+                                $wrCalcPrice = $wrPrice;
                                 $wrOnTrip = (bool) $sodaTrip;
-                                $wrGross = \App\Support\LessFreight::gross($wrQty, $wrPrice);
+                                $wrGross = $kgListing->goodsAmount($item);
                                 $wrLess = $wrOnTrip ? 0 : \App\Support\LessFreight::deduction($wrQty, $item->less_freight_per_qty);
-                                $wrFinal = $wrOnTrip ? $wrGross : \App\Support\LessFreight::finalAmount($wrQty, $wrPrice, $item->less_freight_per_qty);
+                                $wrFinal = $wrOnTrip ? $wrGross : round(max(0, $wrGross - $wrLess), 2);
                                 $wrFeeRow = $locked && $item->dispatch ? $item->dispatch : $item;
                                 $wrLate = $wrOnTrip ? 0 : round((float) ($wrFeeRow->accrued_late_fee ?? 0), 2);
                                 $wrLateLabel = $locked
                                     ? \App\Services\PaymentReceivableService::lateFeeSourceLabel($item->dispatch?->late_fee_source)
                                     : ($wrLate > 0 ? 'Manual' : '');
                                 $wrBehalf = \App\Services\PaymentReceivableService::lateFeeBehalfLabel($wrFeeRow->lateFeeDispatch);
-                                $wrCut = (! $wrOnTrip && $item->dispatch)
+                                $wrCut = $item->dispatch_id
                                     ? (float) ($returnsByDispatch->get($item->dispatch_id, collect())->sum('cut_amount'))
                                     : 0.0;
                                 $wrPayable = round(max(0, $wrFinal + $wrLate - $wrCut), 2);
@@ -217,7 +263,9 @@
                                             min="0" step="0.01" placeholder="Late fee">
                                         @unless ($item->order?->isRetail())
                                             <select class="form-select form-select-sm item-late-fee-dispatch mb-1"
-                                                data-selected="{{ $item->late_fee_dispatch_id }}">
+                                                data-current-id="{{ $item->dispatch_id }}"
+                                                data-include-self="1"
+                                                data-selected="{{ $item->late_fee_dispatch_id ?: ($rowLateAmount > 0 ? 'self' : '') }}">
                                                 <option value="">— Late fee for dispatch —</option>
                                                 @if ($item->late_fee_dispatch_id)
                                                     <option value="{{ $item->late_fee_dispatch_id }}" selected>
@@ -229,7 +277,7 @@
                                     @endif
                                 @endif
                                 <div class="wr-final-amount small">
-                                    <div>{{ $wrQty }} × ₹{{ number_format($wrPrice, 2) }}</div>
+                                    <div>{{ $wrUsesKg ? rtrim(rtrim(number_format($wrCalcQty, 2, '.', ''), '0'), '.').' KG' : $wrQty }} × ₹{{ number_format($wrPrice, 2) }}</div>
                                     <div>= ₹{{ number_format($wrGross, 2) }}</div>
                                     @if ($wrLess > 0)
                                         <div>− ₹{{ number_format($wrLess, 2) }}</div>
@@ -241,22 +289,20 @@
                                         <div>− ₹{{ number_format($wrCut, 2) }} return</div>
                                     @endif
                                     <div class="wr-final-figure">₹{{ number_format($wrPayable, 2) }}</div>
-                                    @unless ($wrOnTrip)
-                                        @foreach ($returnsByDispatch->get($item->dispatch_id, collect()) as $note)
-                                            <div class="sales-return-inline">
-                                                <span class="sales-return-inline-label">Return</span>
-                                                @if ($note->order_id)
-                                                    <a href="{{ route('dispatch.orderHistory', $note->order_id) }}">{{ $note->order?->unique_order_id }}</a>
-                                                    ·
-                                                @endif
-                                                {{ $note->product?->name ?? 'Product' }}
-                                                · {{ (int) $note->bags }} bags
-                                                <div>₹ {{ number_format((float) $note->amount, 2) }}
-                                                    · Cut ₹ {{ number_format((float) ($note->cut_amount ?? 0), 2) }}
-                                                    · Credit ₹ {{ number_format((float) ($note->earn_amount ?? 0), 2) }}</div>
-                                            </div>
-                                        @endforeach
-                                    @endunless
+                                    @foreach ($returnsByDispatch->get($item->dispatch_id, collect()) as $note)
+                                        <div class="sales-return-inline">
+                                            <span class="sales-return-inline-label">Return</span>
+                                            @if ($note->order_id)
+                                                <a href="{{ route('dispatch.orderHistory', $note->order_id) }}">{{ $note->order?->unique_order_id }}</a>
+                                                ·
+                                            @endif
+                                            {{ $note->product?->name ?? 'Product' }}
+                                            · {{ (int) $note->bags }} bags
+                                            <div>₹ {{ number_format((float) $note->amount, 2) }}
+                                                · Cut ₹ {{ number_format((float) ($note->cut_amount ?? 0), 2) }}
+                                                · Credit ₹ {{ number_format((float) ($note->earn_amount ?? 0), 2) }}</div>
+                                        </div>
+                                    @endforeach
                                 </div>
                             </td>
                             @if ($isTrip)
@@ -304,6 +350,7 @@
                                     @endif
                                 </td>
                             @endunless
+                            @unless ($isTrip)
                             <td data-label="Note" data-sort="{{ $item->note ?? '' }}">
                                 @if ($canEdit && ! $locked)
                                     <textarea class="form-control form-control-sm item-note" rows="2">{{ $item->note }}</textarea>
@@ -311,8 +358,20 @@
                                     <div class="wr-readonly-value wr-readonly-value--note">{{ $item->note ?: '—' }}</div>
                                 @endif
                             </td>
+                            @endunless
                             <td data-label="Status" class="wr-cell-status" data-sort="{{ $locked ? 'Confirmed' : 'Pending' }}">
-                                <div class="wr-readonly-value">{!! $item->statusBadge() !!}</div>
+                                <div class="wr-readonly-value">
+                                    {!! $item->statusBadge() !!}
+                                    @php
+                                        $wrReturned = $item->dispatch_id
+                                            ? (int) ($returnsByDispatch->get($item->dispatch_id, collect())->sum('bags'))
+                                            : 0;
+                                        $wrReturnBadge = app(\App\Services\DispatchReturn::class)->badge($wrReturned, (int) $item->quantity);
+                                    @endphp
+                                    @if ($wrReturnBadge !== '')
+                                        <div class="mt-1">{!! $wrReturnBadge !!}</div>
+                                    @endif
+                                </div>
                             </td>
                             <td data-label="Action" class="wr-cell-action">
                                 @if ($sodaTrip && ! $locked)

@@ -29,7 +29,7 @@ class OrderResource extends JsonResource
         // already-loaded 'items' + 'items.dispatches' collections.
         $orderedQty    = (int) $this->items->sum('qty');
         $dispatchedQty = (int) $this->items->sum(
-            fn ($item) => (int) $item->dispatches->sum('no_of_bags')
+            fn ($item) => $item->dispatchedQty()
         );
         $pendingQty    = max(0, $orderedQty - $dispatchedQty);
 
@@ -39,7 +39,7 @@ class OrderResource extends JsonResource
 
         // Count line items that still have outstanding bags.
         $pendingLineItems = $this->items->filter(
-            fn ($item) => max(0, (int) $item->qty - (int) $item->dispatches->sum('no_of_bags')) > 0
+            fn ($item) => $item->pendingQty() > 0
         )->count();
 
         $lessFreight = round($this->items->sum(

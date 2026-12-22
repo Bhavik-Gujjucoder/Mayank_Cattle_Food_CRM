@@ -2,7 +2,7 @@
     $groups = [
         ['Order ID', 'Order Type', 'Broker', 'Brand', 'Dealer', 'City', 'Order Date', 'Payment Status', 'Payment Type'],
         ['Order Amount', 'Less Freight', 'Net Amount', 'Due Charges', 'Note'],
-        ['Trip', 'Reference', 'Product', 'Unit Price', 'Ordered Bags', 'Dispatched Bags', 'Pending Bags', 'Line Total'],
+        ['Trip', 'Reference', 'Product', 'Unit Price', 'Ordered', 'Dispatched', 'Pending', 'Line Total'],
         ['Dispatch Date', 'Dispatch Bags', 'Dispatch Amount', 'Dispatch Less Freight', 'Final Amount', 'Late Fee', 'Balance Due', 'Dispatch Payment'],
         ['Transporter', 'Truck Number', 'Driver Contact'],
     ];

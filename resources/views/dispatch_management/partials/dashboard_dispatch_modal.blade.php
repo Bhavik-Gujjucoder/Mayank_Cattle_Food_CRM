@@ -42,6 +42,32 @@
                             <small class="text-info fw-semibold d-block mt-1" id="dashboardDispatchPendingHint"></small>
                         </div>
 
+                        <div class="col-md-6 mb-3 d-none" id="dashboardRoleWrap">
+                            <label class="col-form-label">Main / Sub</label>
+                            <select name="line_role" id="dashboardDispatchLineRole" class="form-select">
+                                <option value="main">Main product</option>
+                                <option value="sub">Sub product</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6 mb-3 d-none" id="dashboardSubWrap">
+                            <label class="col-form-label">Sub product</label>
+                            <select id="dashboardDispatchSubProduct" class="form-select">
+                                <option value="">— Select sub product —</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6 mb-3 d-none" id="dashboardSubPriceWrap">
+                            <label class="col-form-label">Price</label>
+                            <input type="number" name="unit_price" id="dashboardDispatchSubPrice" class="form-control" min="0.01" step="0.01" placeholder="0">
+                        </div>
+                        <div class="col-md-6 mb-3 d-none" id="dashboardBagKgWrap">
+                            <label class="col-form-label">Per bag KG</label>
+                            <input type="number" name="bag_kg" id="dashboardDispatchBagKg" class="form-control" min="0.01" step="0.01" placeholder="Any number">
+                        </div>
+                        <div class="col-md-6 mb-3 d-none" id="dashboardKgWrap">
+                            <label class="col-form-label">Qty in KG</label>
+                            <input type="number" name="dispatch_kg" id="dashboardDispatchKg" class="form-control" min="0.01" step="0.01" placeholder="0">
+                        </div>
+
                         <div class="col-md-6 mb-3">
                             <label class="col-form-label">
                                 <span id="dashboardDispatchQtyLabel">{{ \App\Support\ProductUnit::quantityFieldLabel() }}</span> <span class="text-danger">*</span>

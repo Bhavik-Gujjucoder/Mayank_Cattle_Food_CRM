@@ -3,7 +3,6 @@
     use App\Support\LessFreight;
     use App\Support\ProductUnit;
 
-    $isRange = ($filters['mode'] ?? 'single') === 'range';
 @endphp
 <!DOCTYPE html>
 <html lang="en">
@@ -20,7 +19,6 @@
         .wr-print-meta { font-size: 0.8rem; color: #64748b; margin: 0; }
         .wr-print-toolbar { margin-bottom: 0.75rem; }
         .wr-print-day { margin-bottom: 1.25rem; }
-        .wr-print-day-title { font-size: 0.95rem; font-weight: 700; color: #3e6eaf; background: #f0f4fa; border: 1px solid #E8E8E8; padding: 0.45rem 0.7rem; margin: 0 0 0.45rem; }
         .wr-print-table { width: 100%; border-collapse: collapse; margin-bottom: 0.35rem; }
         .wr-print-table th { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; color: #3e6eaf; background: #f0f4fa; border: 1px solid #E8E8E8; padding: 4px 5px; }
         .wr-print-table td { border: 1px solid #E8E8E8; padding: 4px 5px; vertical-align: top; }
@@ -50,20 +48,12 @@
     <div class="wr-print-header">
         <h1 class="wr-print-title">Daily Dispatch</h1>
         <p class="wr-print-meta">
-            @if ($isRange)
-                {{ count($days) }} day(s):
-                {{ \Illuminate\Support\Carbon::parse($filters['date_from'])->format('d M Y') }}
-                – {{ \Illuminate\Support\Carbon::parse($filters['date_to'])->format('d M Y') }}
-            @else
-                {{ \Illuminate\Support\Carbon::parse($filters['date'] ?? now())->format('d M Y') }}
-                ({{ strtoupper(\Illuminate\Support\Carbon::parse($filters['date'] ?? now())->format('l')) }})
-            @endif
             @if (($filters['order_type'] ?? null) === 'retail')
-                · Retail
+                Retail ·
             @elseif (($filters['order_type'] ?? null) === 'soda')
-                · Soda
+                Soda ·
             @endif
-            · Printed {{ now()->format('d M Y, h:i A') }}
+            Printed {{ now()->format('d M Y, h:i A') }}
         </p>
     </div>
 
@@ -74,16 +64,17 @@
             $plannedItems = $report ? $report->itemsForOrderType($filters['order_type'] ?? null) : collect();
         @endphp
         <div class="wr-print-day">
-            <h2 class="wr-print-day-title">{{ $dayDate->format('d M Y') }} — {{ strtoupper($dayDate->format('l')) }}</h2>
             @if (! $report || $plannedItems->isEmpty())
                 <div class="wr-print-empty">No planned orders for this date.</div>
             @else
                 <table class="wr-print-table">
                     <thead>
                         <tr>
+                            <th>Date</th>
                             <th>Trip</th>
                             <th>Reference</th>
                             <th>Order</th>
+                            <th>Type</th>
                             <th>Dealer</th>
                             <th>City</th>
                             <th>Product</th>
@@ -103,17 +94,19 @@
                                 $retail = (bool) $item->order?->isRetail();
                                 $trip = (! $retail && $item->dispatch_trip_id) ? $item->trip : null;
                                 $qty = (int) $item->quantity;
-                                $amount = LessFreight::gross($qty, (float) ($item->orderItem?->unit_price ?? 0));
+                                $amount = app(\App\Services\KgContract::class)->goodsAmount($item);
                                 $reference = trim((string) ($trip?->reference ?? ''));
                             @endphp
                             <tr class="{{ $retail ? 'wr-print-retail' : '' }}">
+                                <td class="text-nowrap">{{ $dayDate->format('d M Y') }}</td>
                                 <td>{{ $trip?->label() ?? '—' }}</td>
                                 <td>@if ($reference !== '')<span class="trip-reference-text">{{ $reference }}</span>@else — @endif</td>
                                 <td>{{ $item->order?->unique_order_id ?? '—' }}</td>
+                                <td>{{ $item->order?->orderTypeLabel() ?? '—' }}</td>
                                 <td>{{ $item->order?->partyLabel() ?? '—' }}</td>
                                 <td>{{ $item->order?->dealer?->city?->city_name ?? '—' }}</td>
                                 <td>{{ $item->product?->name ?? '—' }}</td>
-                                <td>{{ ProductUnit::formatWithUnit($qty, $item->product?->unit) }}</td>
+                                <td>{{ app(\App\Services\KgContract::class)->qtyLabel($qty, $item->product?->unit, $item->bag_kg, $item->dispatch_kg, $item->line_role) }}</td>
                                 <td>{{ number_format($amount, 2) }}</td>
                                 <td>{{ $retail ? '—' : ($trip?->transporter?->name ?: ($item->transporter?->name ?? '—')) }}</td>
                                 <td>{{ $retail ? '—' : ($trip?->truck_number ?: ($item->truck_number ?: '—')) }}</td>

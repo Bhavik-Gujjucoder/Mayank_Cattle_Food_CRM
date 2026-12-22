@@ -341,7 +341,7 @@ class WeeklyReportController extends Controller
             'quantity'       => 'required|integer|min:1',
             'less_freight_per_qty' => 'nullable|numeric|min:0',
             'accrued_late_fee' => 'nullable|numeric|min:0',
-            'late_fee_dispatch_id' => 'nullable|integer|exists:dispatch_management,id',
+            'late_fee_dispatch_id' => app(\App\Services\PaymentReceivableService::class)->lateFeeDispatchIdRules(),
             'no_of_entries'  => 'nullable|integer|min:1|max:100',
             'transport_id'   => 'nullable|exists:users,id',
             'truck_number'   => 'nullable|string|max:100',
@@ -355,7 +355,7 @@ class WeeklyReportController extends Controller
             'less_freight_per_qty.min'     => 'Less freight cannot be negative.',
             'accrued_late_fee.numeric' => 'Please enter a valid late fee.',
             'accrued_late_fee.min'     => 'Late fee cannot be negative.',
-            'late_fee_dispatch_id.exists' => 'Select an unpaid or partial dispatch for this dealer.',
+            'late_fee_dispatch_id.exists' => 'Select a dispatch for this dealer.',
             'no_of_entries.min'      => 'No. of Entries must be at least 1.',
             'no_of_entries.max'      => 'No. of Entries cannot exceed 100.',
         ]);
@@ -401,7 +401,7 @@ class WeeklyReportController extends Controller
             'dealer_id' => $dealerRule,
             'less_freight_per_qty' => 'nullable|numeric|min:0',
             'accrued_late_fee' => 'nullable|numeric|min:0',
-            'late_fee_dispatch_id' => 'nullable|integer|exists:dispatch_management,id',
+            'late_fee_dispatch_id' => app(\App\Services\PaymentReceivableService::class)->lateFeeDispatchIdRules(),
             'transport_id' => 'nullable|exists:users,id',
             'truck_number' => 'nullable|string|max:100',
             'driver_contact' => 'nullable|string|max:20',
@@ -413,6 +413,11 @@ class WeeklyReportController extends Controller
             'lines' => 'required|array|min:1',
             'lines.*.order_item_id' => ['required', Rule::exists('order_items', 'id')->whereNull('deleted_at')],
             'lines.*.quantity' => 'required|integer|min:1',
+            'lines.*.line_role' => 'nullable|in:main,sub',
+            'lines.*.product_id' => 'nullable|integer|exists:products,id',
+            'lines.*.bag_kg' => 'nullable|numeric|min:0.01',
+            'lines.*.dispatch_kg' => 'nullable|numeric|min:0.01',
+            'lines.*.unit_price' => 'nullable|numeric|min:0',
         ], [
             'dealer_id.required' => 'Please select a dealer.',
             'lines.required' => 'Select at least one order and enter a quantity.',
@@ -505,6 +510,11 @@ class WeeklyReportController extends Controller
             'lines' => 'required|array|min:1',
             'lines.*.order_item_id' => ['required', Rule::exists('order_items', 'id')->whereNull('deleted_at')],
             'lines.*.quantity' => 'required|integer|min:1',
+            'lines.*.line_role' => 'nullable|in:main,sub',
+            'lines.*.product_id' => 'nullable|integer|exists:products,id',
+            'lines.*.bag_kg' => 'nullable|numeric|min:0.01',
+            'lines.*.dispatch_kg' => 'nullable|numeric|min:0.01',
+            'lines.*.unit_price' => 'nullable|numeric|min:0',
         ], [
             'lines.required' => 'Select at least one order and enter a quantity.',
             'lines.min' => 'Select at least one order and enter a quantity.',
@@ -541,6 +551,9 @@ class WeeklyReportController extends Controller
             'lines' => 'required|array|min:1',
             'lines.*.id' => 'required|integer',
             'lines.*.quantity' => 'required|integer|min:1',
+            'lines.*.bag_kg' => 'nullable|numeric|min:0.01',
+            'lines.*.dispatch_kg' => 'nullable|numeric|min:0.01',
+            'lines.*.unit_price' => 'nullable|numeric|min:0',
             'lines.*.transport_id' => 'nullable|exists:users,id',
             'lines.*.truck_number' => 'nullable|string|max:100',
             'lines.*.driver_contact' => 'nullable|string|max:20',
@@ -548,7 +561,7 @@ class WeeklyReportController extends Controller
             'lines.*.sort_order' => 'nullable|integer|min:0',
             'less_freight_per_qty' => 'nullable|numeric|min:0',
             'accrued_late_fee' => 'nullable|numeric|min:0',
-            'late_fee_dispatch_id' => 'nullable|integer|exists:dispatch_management,id',
+            'late_fee_dispatch_id' => app(\App\Services\PaymentReceivableService::class)->lateFeeDispatchIdRules(),
             'transport_id' => 'nullable|exists:users,id',
             'truck_number' => 'nullable|string|max:100',
             'driver_contact' => 'nullable|string|max:20',
@@ -651,7 +664,7 @@ class WeeklyReportController extends Controller
         $validated = $request->validate([
             'less_freight_per_qty' => 'nullable|numeric|min:0',
             'accrued_late_fee' => 'nullable|numeric|min:0',
-            'late_fee_dispatch_id' => 'nullable|integer|exists:dispatch_management,id',
+            'late_fee_dispatch_id' => app(\App\Services\PaymentReceivableService::class)->lateFeeDispatchIdRules(),
         ]);
 
         try {
@@ -712,7 +725,7 @@ class WeeklyReportController extends Controller
         $rules = [
             'quantity' => 'required|integer|min:1',
             'accrued_late_fee' => 'nullable|numeric|min:0',
-            'late_fee_dispatch_id' => 'nullable|integer|exists:dispatch_management,id',
+            'late_fee_dispatch_id' => app(\App\Services\PaymentReceivableService::class)->lateFeeDispatchIdRules(),
             'driver_contact' => 'nullable|string|max:20',
             'dispatch_note' => 'nullable|string|max:2000',
         ];
@@ -789,9 +802,12 @@ class WeeklyReportController extends Controller
         if (! $weeklyReportItem->isLocked()) {
             $rules = array_merge($rules, [
                 'quantity'       => 'required|integer|min:1',
+                'bag_kg'         => 'nullable|numeric|min:0.01',
+                'dispatch_kg'    => 'nullable|numeric|min:0.01',
+                'unit_price'     => 'nullable|numeric|min:0',
                 'less_freight_per_qty' => 'nullable|numeric|min:0',
                 'accrued_late_fee' => 'nullable|numeric|min:0',
-                'late_fee_dispatch_id' => 'nullable|integer|exists:dispatch_management,id',
+                'late_fee_dispatch_id' => app(\App\Services\PaymentReceivableService::class)->lateFeeDispatchIdRules(),
                 'transport_id'   => 'nullable|exists:users,id',
                 'truck_number'   => 'nullable|string|max:100',
                 'driver_contact' => 'nullable|string|max:20',

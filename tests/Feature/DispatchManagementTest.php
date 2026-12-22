@@ -1446,4 +1446,73 @@ describe('manual late fee', function () {
             ->and($service->lateFeeDispatchError((int) $used->id, (int) $s['order']->dealer_id, 10))->not->toBeNull()
             ->and($service->lateFeeDispatchError((int) $used->id, (int) $s['order']->dealer_id, 10, null, (int) $used->id))->toBeNull();
     });
+
+    it('lists an earlier dispatch whose payment is not done', function () {
+        $s = disSetup();
+        $unpaid = mkDis($s['order']->id, $s['orderItem']->id, $s['product']->id, $s['transporter']->id, [
+            'status' => DispatchManagement::STATUS_UNPAID,
+            'dispatch_date' => '2026-02-01',
+        ]);
+        $partial = mkDis($s['order']->id, $s['orderItem']->id, $s['product']->id, $s['transporter']->id, [
+            'status' => DispatchManagement::STATUS_PARTIAL,
+            'partial_paid_amount' => 10,
+            'dispatch_date' => '2026-02-02',
+        ]);
+
+        $ids = collect(app(\App\Services\PaymentReceivableService::class)->lateFeeDispatchOptions((int) $s['order']->dealer_id))->pluck('id');
+
+        expect($ids->all())->toContain((int) $unpaid->id)
+            ->and($ids->all())->toContain((int) $partial->id);
+    });
+
+    it('lists this dispatch and an older dispatch that was not paid on time', function () {
+        $s = disSetup();
+        \App\Models\GeneralSetting::updateOrCreate(['key' => 'cash_due_days'], ['value' => '7']);
+
+        $current = mkDis($s['order']->id, $s['orderItem']->id, $s['product']->id, $s['transporter']->id, [
+            'status' => DispatchManagement::STATUS_UNPAID,
+            'dispatch_date' => now()->toDateString(),
+        ]);
+        $recent = mkDis($s['order']->id, $s['orderItem']->id, $s['product']->id, $s['transporter']->id, [
+            'status' => DispatchManagement::STATUS_UNPAID,
+            'dispatch_date' => now()->subDays(2)->toDateString(),
+        ]);
+        $overdue = mkDis($s['order']->id, $s['orderItem']->id, $s['product']->id, $s['transporter']->id, [
+            'status' => DispatchManagement::STATUS_UNPAID,
+            'dispatch_date' => now()->subDays(10)->toDateString(),
+        ]);
+
+        $service = app(\App\Services\PaymentReceivableService::class);
+        $ids = collect($service->lateFeeDispatchOptions((int) $s['order']->dealer_id))->pluck('id');
+        $withCurrent = collect($service->lateFeeDispatchOptions((int) $s['order']->dealer_id, null, null, (int) $current->id))->pluck('id');
+
+        expect($ids->all())->toContain((int) $overdue->id)
+            ->and($ids->all())->not->toContain((int) $recent->id)
+            ->and($ids->all())->not->toContain((int) $current->id)
+            ->and($withCurrent->all())->toContain((int) $current->id)
+            ->and($withCurrent->all())->toContain((int) $overdue->id)
+            ->and($service->lateFeeDispatchError('self', (int) $s['order']->dealer_id, 10, null, null, null, true))->toBeNull();
+    });
+
+    it('stores a late fee for this same dispatch', function () {
+        $s = disSetup();
+        $actor = disActor(['add-dispatch', 'edit-dispatch', 'view-dispatch']);
+
+        $this->actingAs($actor)
+            ->post(route('dispatch.store'), disPayload(
+                $s['order']->id,
+                $s['orderItem']->id,
+                $s['product']->id,
+                $s['transporter']->id,
+                [
+                    'accrued_late_fee' => 75,
+                    'late_fee_dispatch_id' => 'self',
+                ]
+            ))
+            ->assertRedirect(route('dispatch.orderHistory', $s['order']->id));
+
+        $dispatch = DispatchManagement::latest('id')->first();
+        expect((float) $dispatch->accrued_late_fee)->toBe(75.0)
+            ->and((int) $dispatch->late_fee_dispatch_id)->toBe((int) $dispatch->id);
+    });
 });

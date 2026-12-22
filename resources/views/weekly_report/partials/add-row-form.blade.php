@@ -85,10 +85,10 @@
             </div>
             <div class="col-12 col-sm-6 col-xl-2">
                 <label class="col-form-label">Late fee for dispatch</label>
-                <select name="late_fee_dispatch_id" class="form-select form-select-sm wr-add-late-fee-dispatch" disabled>
+                <select name="late_fee_dispatch_id" class="form-select form-select-sm wr-add-late-fee-dispatch" data-include-self="1" disabled>
                     <option value="">— Select orders first —</option>
                 </select>
-                <small class="text-muted">Paid dispatches of this dealer. Charged once for this trip.</small>
+                <small class="text-muted">This dispatch, or an older dispatch that was not paid on time. Charged once for this trip.</small>
                 <span class="text-danger small d-block late_fee_dispatch_id_error"></span>
             </div>
             @include('dispatch_management.partials.bill-to-fields', [

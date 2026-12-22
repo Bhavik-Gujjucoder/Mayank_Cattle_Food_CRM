@@ -60,7 +60,7 @@ class CreditNote extends Model
                 'order:id,unique_order_id',
                 'trip:id,dispatch_date,less_freight_per_qty,accrued_late_fee,status,partial_paid_amount',
                 'product:id,name',
-                'dispatch:id,status,partial_paid_amount,no_of_bags,less_freight_per_qty,accrued_late_fee,order_item_id,dispatch_trip_id',
+                'dispatch:id,status,partial_paid_amount,no_of_bags,bag_kg,dispatch_kg,line_role,less_freight_per_qty,accrued_late_fee,order_item_id,dispatch_trip_id,product_id',
             ])
             ->withSum(['ledger as cut_amount' => fn (Builder $ledger) => $ledger->where('entry_type', DealerCreditLedger::CUT_DUE)], 'amount')
             ->withSum(['ledger as earn_amount' => fn (Builder $ledger) => $ledger->where('entry_type', DealerCreditLedger::EARN)], 'amount')

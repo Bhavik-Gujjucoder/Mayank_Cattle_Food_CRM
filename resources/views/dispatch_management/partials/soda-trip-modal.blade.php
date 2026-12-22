@@ -80,7 +80,7 @@
                         </div>
                         <div class="col-12 col-md-4">
                             <label class="col-form-label">Late fee for dispatch</label>
-                            <select name="late_fee_dispatch_id" class="form-select soda-trip-late-fee" disabled>
+                            <select name="late_fee_dispatch_id" class="form-select soda-trip-late-fee" data-include-self="1" disabled>
                                 <option value="">— Select orders first —</option>
                             </select>
                             <span class="text-danger small d-block late_fee_dispatch_id_error"></span>

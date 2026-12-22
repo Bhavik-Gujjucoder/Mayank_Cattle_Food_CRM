@@ -909,8 +909,10 @@ withDataTable(function($) {
                     html += '<option value="' + item.id + '" data-product-id="' + item.product_id +
                         '" data-product-unit="' + (item.product_unit || '') +
                         '" data-unit-price="' + (item.unit_price || 0) +
-                        '" data-pending="' + item.pending + '"' + disabled + '>' +
-                        item.product_name + ' — Ordered: ' + item.qty + ', Pending: ' + item.pending +
+                        '" data-pending="' + item.pending + '" data-uses-kg="' + (item.uses_kg ? '1' : '0') + '"' + disabled + '>' +
+                        item.product_name + (item.uses_kg
+                            ? (' — Remaining: ' + item.pending + ' KG')
+                            : (' — Ordered: ' + item.qty + ', Pending: ' + item.pending)) +
                         '</option>';
                 });
                 $sel.html(html).prop('disabled', false);
@@ -947,6 +949,11 @@ withDataTable(function($) {
                             return;
                         }
                         populateProductSelect(data.items || []);
+                        var productHtml = '<option value="">— Select sub product —</option>';
+                        $.each(data.products || [], function (i, product) {
+                            productHtml += '<option value="' + product.id + '" data-price="' + (product.price || 0) + '">' + product.name + (product.unit ? ' (' + product.unit + ')' : '') + '</option>';
+                        });
+                        $('#dashboardDispatchSubProduct').html(productHtml);
                         var savedItem = '{{ old('order_item_id') }}';
                         if (savedItem) {
                             $('#dashboardDispatchOrderItemId').val(savedItem).trigger('change');
@@ -987,42 +994,91 @@ withDataTable(function($) {
                 window.loadLateFeeDispatches(
                     $('#dashboard_late_fee_dispatch_id'),
                     $(this).val(),
-                    $('#dashboard_late_fee_dispatch_id').attr('data-selected')
+                    $('#dashboard_late_fee_dispatch_id').attr('data-selected'),
+                    '',
+                    true
                 );
             });
 
             function refreshDashboardFreightPreview() {
                 var qty = parseFloat($('#dashboardDispatchNoBags').val()) || 0;
                 var rate = parseFloat($('#dashboardDispatchLessFreight').val()) || 0;
-                var unitPrice = parseFloat($('#dashboardDispatchOrderItemId').find(':selected').data('unit-price')) || 0;
+                var usesKg = String($('#dashboardDispatchOrderItemId option:selected').data('uses-kg')) === '1';
+                var sub = usesKg && $('#dashboardDispatchLineRole').val() === 'sub';
+                var unitPrice = sub
+                    ? (parseFloat($('#dashboardDispatchSubPrice').val()) || 0)
+                    : (parseFloat($('#dashboardDispatchOrderItemId').find(':selected').data('unit-price')) || 0);
+                var qtyKg = usesKg ? (parseFloat($('#dashboardDispatchKg').val()) || 0) : 0;
+                var goodsQty = qtyKg > 0 ? qtyKg : qty;
                 var $preview = $('#dashboardLessFreightPreview');
                 if (qty <= 0 || unitPrice <= 0) {
                     $preview.text('');
                     return;
                 }
-                var gross = qty * unitPrice;
+                var gross = goodsQty * unitPrice;
                 var less = qty * rate;
                 var finalAmt = Math.max(0, gross - less);
                 var fmt = function (n) {
                     return '₹ ' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
                 };
-                var text = qty + ' × ' + fmt(unitPrice) + ' = ' + fmt(gross);
+                var text = goodsQty + (qtyKg > 0 ? ' KG' : '') + ' × ' + fmt(unitPrice) + ' = ' + fmt(gross);
                 if (rate > 0) text += ' − less freight ' + fmt(less);
                 text += ' = ' + fmt(finalAmt);
+                if (less - gross > 0.009) {
+                    text += ' · Less freight cannot be more than the goods amount ' + fmt(gross);
+                }
                 $preview.text(text);
             }
 
-            $('#dashboardDispatchOrderItemId').on('change', function() {
-                var $opt = $(this).find(':selected');
-                var pending = parseInt($opt.data('pending')) || 0;
+            function toggleDashboardKg() {
+                var usesKg = String($('#dashboardDispatchOrderItemId option:selected').data('uses-kg')) === '1';
+                var sub = $('#dashboardDispatchLineRole').val() === 'sub';
+                $('#dashboardRoleWrap, #dashboardBagKgWrap, #dashboardKgWrap').toggleClass('d-none', !usesKg);
+                $('#dashboardSubWrap, #dashboardSubPriceWrap').toggleClass('d-none', !usesKg || !sub);
+                $('#dashboardDispatchNoBags').prop('readonly', usesKg);
+                if (usesKg && sub && $('#dashboardDispatchSubProduct').val()) {
+                    $('#dashboardDispatchProductId').val($('#dashboardDispatchSubProduct').val());
+                    if (!(parseFloat($('#dashboardDispatchSubPrice').val()) > 0)) {
+                        var selectedPrice = parseFloat($('#dashboardDispatchSubProduct option:selected').data('price')) || 0;
+                        if (selectedPrice > 0) $('#dashboardDispatchSubPrice').val(selectedPrice);
+                    }
+                }
+                if (usesKg) {
+                    var bagKg = parseFloat($('#dashboardDispatchBagKg').val()) || 0;
+                    var qtyKg = parseFloat($('#dashboardDispatchKg').val()) || 0;
+                    if (bagKg > 0 && qtyKg > 0) {
+                        var bags = qtyKg / bagKg;
+                        if (Math.abs(bags - Math.round(bags)) < 0.001) {
+                            $('#dashboardDispatchNoBags').val(Math.round(bags));
+                        } else {
+                            $('#dashboardDispatchNoBags').val('');
+                        }
+                    } else {
+                        $('#dashboardDispatchNoBags').val('');
+                    }
+                }
+            }
+
+            $('#dashboardDispatchSubProduct').on('change', function () {
+                var selectedPrice = parseFloat($(this).find('option:selected').data('price')) || 0;
+                $('#dashboardDispatchSubPrice').val(selectedPrice > 0 ? selectedPrice : '');
+            });
+            $('#dashboardDispatchOrderItemId, #dashboardDispatchLineRole, #dashboardDispatchSubProduct, #dashboardDispatchBagKg, #dashboardDispatchKg, #dashboardDispatchSubPrice').on('change input', function() {
+                var $opt = $('#dashboardDispatchOrderItemId').find(':selected');
+                var pending = $opt.data('pending');
                 var unit = $opt.data('product-unit') || '';
-                $('#dashboardDispatchProductId').val($opt.data('product-id') || '');
-                updateDashboardQtyLabel(unit);
-                $('#dashboardDispatchPendingHint').text($opt.val() ? 'Available pending qty: ' + pending + (
-                    unit ? ' ' + unit : '') : '');
+                var usesKg = String($opt.data('uses-kg')) === '1';
+                if (!usesKg || $('#dashboardDispatchLineRole').val() !== 'sub') {
+                    $('#dashboardDispatchProductId').val($opt.data('product-id') || '');
+                }
+                $('#dashboardDispatchQtyLabel').text(usesKg ? 'Calculated bags' : (unit ? ('No of ' + unit) : @json(\App\Support\ProductUnit::quantityFieldLabel())));
+                $('#dashboardDispatchPendingHint').text($opt.val()
+                    ? (usesKg ? 'Remaining contract: ' + pending + ' KG' : 'Available pending qty: ' + pending + (unit ? ' ' + unit : ''))
+                    : '');
+                toggleDashboardKg();
                 refreshDashboardFreightPreview();
             });
-            $('#dashboardDispatchNoBags, #dashboardDispatchLessFreight').on('input change', refreshDashboardFreightPreview);
+            $('#dashboardDispatchNoBags, #dashboardDispatchLessFreight, #dashboardDispatchSubPrice, #dashboardDispatchKg').on('input change', refreshDashboardFreightPreview);
 
             $('#dashboardDispatchTransport').on('change', function() {
                 loadTrucksForTransporter($(this).val(), $('#dashboardDispatchTruckNumber'),
@@ -1219,7 +1275,9 @@ withDataTable(function($) {
                                 window.loadLateFeeDispatches(
                                     $('#dashboard_late_fee_dispatch_id'),
                                     savedOrder,
-                                    $('#dashboard_late_fee_dispatch_id').attr('data-selected')
+                                    $('#dashboard_late_fee_dispatch_id').attr('data-selected'),
+                                    '',
+                                    true
                                 );
                             }
                         }

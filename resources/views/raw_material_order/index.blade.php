@@ -116,6 +116,7 @@
                     <select class="form-select select search-dropdown" id="statusFilter">
                         <option value="all">All</option>
                         <option value="0">Pending</option>
+                        <option value="on_road">On Road</option>
                         <option value="1">Partially Received</option>
                         <option value="2">Received</option>
                         <option value="3">Cancelled</option>
@@ -180,23 +181,6 @@
                                 </li>
                             </ul>
                         </div>
-                        <div class="btn-group me-2">
-                            <button type="button" class="btn btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
-                                <i class="ti ti-database-export me-2"></i>Full Export
-                            </button>
-                            <ul class="dropdown-menu dropdown-menu-end">
-                                <li>
-                                    <a class="dropdown-item" href="{{ route('raw-material.order.export-full') }}">
-                                        <i class="ti ti-file-spreadsheet me-2"></i>Export Excel
-                                    </a>
-                                </li>
-                                <li>
-                                    <a class="dropdown-item" href="{{ route('raw-material.order.export-full-pdf') }}">
-                                        <i class="ti ti-file-type-pdf me-2"></i>Export PDF
-                                    </a>
-                                </li>
-                            </ul>
-                        </div>
                     @endcan
                     @can('add-raw-material-purchas-order')
                         <a href="{{ route('raw-material.order.import-sample') }}" class="btn btn-outline-primary">
@@ -240,6 +224,7 @@
                         <th scope="col">Order Date</th>
                         <th scope="col">Total Qty</th>
                         <th scope="col">Received Qty</th>
+                        <th scope="col">On Road Qty</th>
                         <th scope="col">Pending Qty</th>
                         <th scope="col">Write Off</th>
                         <th scope="col">Price/kg</th>
@@ -345,6 +330,7 @@ withDataTable(function () {
             { data: 'order_date', name: 'order_date', searchable: false },
             { data: 'total_qty', name: 'total_qty', searchable: false },
             { data: 'received_qty', name: 'received_qty', searchable: false },
+            { data: 'on_road_qty', name: 'on_road_qty', searchable: false },
             { data: 'pending_qty', name: 'pending_qty', searchable: false },
             { data: 'write_off_qty', name: 'write_off_qty', searchable: false },
             { data: 'price_per_kg', name: 'price_per_kg', searchable: false },

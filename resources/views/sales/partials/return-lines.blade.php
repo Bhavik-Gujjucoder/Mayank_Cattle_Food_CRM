@@ -9,7 +9,7 @@
     <div class="sales-return-panel">
         <div class="sales-return-head">
             <span class="sales-return-title"><i class="ti ti-arrow-back-up"></i>Returns</span>
-            <span class="sales-return-note">Dispatched bags stay on the trip. These lines are the order, product, and money taken off the bill.</span>
+            <span class="sales-return-note">Returned bags and Contract KG go back to pending. Unpaid bills are reduced. Paid bills credit the dealer.</span>
         </div>
         <div class="sales-return-list">
             @foreach ($returns as $note)

@@ -235,7 +235,7 @@ describe('access-control', function () {
 
 describe('index', function () {
     it('renders receive index view with raw materials and orders', function () {
-        actingAs(rmrActor(['view-raw-material-receive']))
+        $html = actingAs(rmrActor(['view-raw-material-receive']))
             ->get(route('raw-material.receive.index'))
             ->assertOk()
             ->assertViewIs('raw_material_receive.index')
@@ -243,6 +243,7 @@ describe('index', function () {
             ->assertViewHas('orders')
             ->assertViewHas('page_title')
             ->assertSee('Price / Amount', false)
+            ->assertSee('Transport', false)
             ->assertSee('Vehicle No', false)
             ->assertSee('>Payment<', false)
             ->assertSee('Bill No', false)
@@ -251,7 +252,10 @@ describe('index', function () {
             ->assertSee('id="receivedQtyCard"', false)
             ->assertDontSee('>Order ID<', false)
             ->assertDontSee('>Supplier Order ID<', false)
-            ->assertDontSee('>Category<', false);
+            ->assertDontSee('>Category<', false)
+            ->getContent();
+
+        expect(strpos($html, '>Transport</th>'))->toBeLessThan(strpos($html, '>Vehicle No</th>'));
     });
 
     it('returns DataTables JSON on AJAX request', function () {
@@ -284,7 +288,7 @@ describe('index', function () {
             ->getJson(route('raw-material.receive.index'))
             ->json('data.0');
 
-        expect($row)->toHaveKeys(['bill_no', 'on_road_date', 'received_date']);
+        expect($row)->toHaveKeys(['transport', 'bill_no', 'on_road_date', 'received_date']);
     });
 
     it('filters receives by status in AJAX response', function () {
@@ -406,7 +410,8 @@ describe('create', function () {
             ->assertOk()
             ->assertSee('Supplier Broker', false)
             ->assertSee('id="receive_supplier_broker_id"', false)
-            ->assertSee('id="receive_supplier_id"', false);
+            ->assertSee('id="receive_supplier_id"', false)
+            ->assertSee('name="transport"', false);
 
         $brokerIds = $response->viewData('supplier_brokers')->pluck('id');
         expect($brokerIds)->toContain($s['broker']->id);
@@ -488,6 +493,20 @@ describe('store-validation', function () {
         expect($receive->bill_no)->toBe('BILL-15')
             ->and($receive->on_road_date->toDateString())->toBe('2026-12-01')
             ->and($receive->received_date->toDateString())->toBe('2026-12-02');
+    });
+
+    it('stores an optional transport name typed on the form', function () {
+        $s = rmrSetup();
+        actingAs(rmrActor(['add-raw-material-receive']))
+            ->post(route('raw-material.receive.store'), rmrPayload($s, [
+                'transport' => 'Shree Logistics',
+                'status' => 0,
+            ]))
+            ->assertRedirect(route('raw-material.receive.index'))
+            ->assertSessionHasNoErrors();
+
+        $receive = RawMaterialReceive::query()->latest('id')->first();
+        expect($receive->transport)->toBe('Shree Logistics');
     });
 
     it('requires received date when status is received', function () {
@@ -604,13 +623,15 @@ describe('store-persistence', function () {
 describe('show', function () {
     it('renders show view with loaded receive', function () {
         $s = rmrSetup();
-        $receive = rmrReceive($s);
+        $receive = rmrReceive($s, ['transport' => 'Shree Logistics']);
 
         actingAs(rmrActor(['view-raw-material-receive']))
             ->get(route('raw-material.receive.show', $receive))
             ->assertOk()
             ->assertViewIs('raw_material_receive.show')
-            ->assertViewHas('receive');
+            ->assertViewHas('receive')
+            ->assertSee('Transport', false)
+            ->assertSee('Shree Logistics', false);
     });
 
     it('eager loads order, material, and order item on show', function () {
@@ -632,7 +653,7 @@ describe('show', function () {
 describe('edit', function () {
     it('renders edit view for on-road receive', function () {
         $s = rmrSetup();
-        $receive = rmrReceive($s, ['status' => 0]);
+        $receive = rmrReceive($s, ['status' => 0, 'transport' => 'Shree Logistics']);
 
         actingAs(rmrActor(['edit-raw-material-receive']))
             ->get(route('raw-material.receive.edit', $receive))
@@ -641,7 +662,9 @@ describe('edit', function () {
             ->assertViewHas('receive')
             ->assertViewHas('receivable_orders')
             ->assertViewHas('supplier_brokers')
-            ->assertViewHas('order_items');
+            ->assertViewHas('order_items')
+            ->assertSee('name="transport"', false)
+            ->assertSee('Shree Logistics', false);
     });
 
     it('renders edit view for a received entry', function () {
@@ -884,10 +907,12 @@ describe('export', function () {
     });
 
     it('includes bill number and both dates in export headings', function () {
-        expect((new \App\Exports\RawMaterialReceivesExport(collect()))->headings())
-            ->toContain('Bill No', 'On Road Date', 'Received Date');
+        $receiveHeadings = \App\Support\RawMaterialReceiveExportRows::headings();
+        expect($receiveHeadings)
+            ->toContain('Order ID', 'Supplier Broker', 'Transport', 'Bill No', 'On Road Date', 'Received Date')
+            ->and(array_search('Transport', $receiveHeadings, true))->toBeLessThan(array_search('Vehicle No', $receiveHeadings, true));
         expect((new \App\Exports\Sheets\OrderReceivesSheet(collect()))->headings())
-            ->toContain('Bill No', 'On Road Date', 'Received Date');
+            ->toContain('Transport', 'Bill No', 'On Road Date', 'Received Date');
     });
 
     it('returns excel download with permission', function () {

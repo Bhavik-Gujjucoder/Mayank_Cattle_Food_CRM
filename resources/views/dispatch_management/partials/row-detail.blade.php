@@ -23,6 +23,12 @@
     $freightRate = $isTrip ? $trip->less_freight_per_qty : $dispatch->less_freight_per_qty;
     $title = $isTrip ? $trip->displayLabelHtml() : e($dispatch->order?->unique_order_id ?? 'Dispatch');
     $badge = $isTrip ? $trip->statusBadge(true) : $dispatch->statusBadge();
+    $returnBadge = $isTrip
+        ? app(\App\Services\DispatchReturn::class)->badgeForTrip((int) $trip->id)
+        : app(\App\Services\DispatchReturn::class)->badgeForDispatch($dispatch);
+    if ($returnBadge !== '') {
+        $badge .= '<div class="mt-1">'.$returnBadge.'</div>';
+    }
 @endphp
 
 <div class="dm-row-detail">
@@ -134,10 +140,14 @@
                 @foreach ($lines as $line)
                     @php
                         $qty = (int) $line->no_of_bags;
-                        $price = (float) ($line->orderItem?->unit_price ?? 0);
+                        $kgLine = app(\App\Services\KgContract::class);
+                        $price = $kgLine->billingUnitPrice($line);
                         $unit = $line->orderItem?->product?->unit;
+                        $usesKg = $kgLine->usesListingKg($line);
+                        $listQty = $kgLine->listingQty($line);
+                        $lineReturned = app(\App\Services\DispatchReturn::class)->bagsForDispatch((int) $line->id);
                     @endphp
-                    <tr>
+                    <tr class="{{ $lineReturned > 0 ? 'sales-return-row' : '' }}">
                         <td>
                             @if ($line->order)
                                 <a href="{{ route('dispatch.orderHistory', $line->order_id) }}" class="fw-medium">
@@ -148,10 +158,23 @@
                             @endif
                         </td>
                         <td>{{ $line->orderItem?->product?->name ?? '—' }}</td>
-                        <td>{{ ProductUnit::formatWithUnit($qty, $unit) }}</td>
+                        <td>
+                            {{ $kgLine->qtyLabel($qty, $line->product?->unit ?? $unit, $line->bag_kg, $line->dispatch_kg, $line->line_role) }}
+                            @if ($lineReturned > 0)
+                                @php
+                                    $detailReturnKg = ((float) ($line->bag_kg ?? 0) > 0 && (float) ($line->dispatch_kg ?? 0) > 0)
+                                        ? round($lineReturned * (float) $line->bag_kg, 2)
+                                        : 0;
+                                    $detailReturnQty = $detailReturnKg > 0
+                                        ? $kgLine->qtyLabel($lineReturned, $line->product?->unit ?? $unit, $line->bag_kg, $detailReturnKg, $line->line_role)
+                                        : $lineReturned.' Bag';
+                                @endphp
+                                <div class="small">Returned {{ $detailReturnQty }}</div>
+                            @endif
+                        </td>
                         <td class="text-end">
-                            <div class="small text-muted">{{ $qty }} × {{ $money($price) }}</div>
-                            <div>{{ $money(LessFreight::gross($qty, $price)) }}</div>
+                            <div class="small text-muted">{{ $usesKg ? rtrim(rtrim(number_format($listQty, 2, '.', ''), '0'), '.').' KG' : $qty }} × {{ $money($price) }}</div>
+                            <div>{{ $money($kgLine->goodsAmount($line)) }}</div>
                         </td>
                         @unless ($isTrip)
                             <td>{!! $line->statusBadge() !!}</td>

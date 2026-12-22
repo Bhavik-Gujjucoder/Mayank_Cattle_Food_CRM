@@ -45,14 +45,17 @@ class DealerCreditService
 
     public function dispatchCut(DispatchManagement $dispatch): float
     {
-        if ($dispatch->dispatch_trip_id && ! $dispatch->order?->isRetail()) {
-            return 0.0;
-        }
-
+        // Trip bills subtract the same cuts through tripReduction().
+        // Order due charges and a single dispatch bill subtract the cut stored on this line.
         return round((float) DealerCreditLedger::query()
             ->where('from_dispatch_id', $dispatch->id)
             ->where('entry_type', DealerCreditLedger::CUT_DUE)
             ->sum('amount'), 2);
+    }
+
+    public function returnedBags(DispatchManagement $dispatch): int
+    {
+        return (int) CreditNote::query()->where('dispatch_id', $dispatch->id)->sum('bags');
     }
 
     /**
@@ -69,8 +72,11 @@ class DealerCreditService
             }
             $qty = (int) ($line['quantity'] ?? 0);
             $price = (float) ($line['unit_price'] ?? 0);
+            $dispatchKg = (float) ($line['dispatch_kg'] ?? 0);
             $byOrder[$orderId]['order_no'] = $line['unique_order_id'] ?? ('Order '.$orderId);
-            $byOrder[$orderId]['goods'] = ($byOrder[$orderId]['goods'] ?? 0) + LessFreight::gross($qty, $price);
+            $byOrder[$orderId]['goods'] = ($byOrder[$orderId]['goods'] ?? 0) + ($dispatchKg > 0
+                ? round($dispatchKg * $price, 2)
+                : LessFreight::gross($qty, $price));
             $byOrder[$orderId]['qty'][(int) ($line['order_item_id'] ?? 0)] = ($byOrder[$orderId]['qty'][(int) ($line['order_item_id'] ?? 0)] ?? 0) + $qty;
         }
         $rows = [];
@@ -142,8 +148,7 @@ class DealerCreditService
         foreach ($lines as $line) {
             $orderId = (int) $line->order_id;
             $qty = $line instanceof DispatchManagement ? (int) $line->no_of_bags : (int) $line->quantity;
-            $price = (float) ($line->orderItem?->unit_price ?? 0);
-            $byOrder[$orderId]['goods'] = ($byOrder[$orderId]['goods'] ?? 0) + LessFreight::gross($qty, $price);
+            $byOrder[$orderId]['goods'] = ($byOrder[$orderId]['goods'] ?? 0) + app(\App\Services\KgContract::class)->goodsAmount($line);
             $byOrder[$orderId]['qty'][$line->order_item_id] = ($byOrder[$orderId]['qty'][$line->order_item_id] ?? 0) + $qty;
         }
 
@@ -227,8 +232,11 @@ class DealerCreditService
             ]);
         }
 
-        $price = (float) ($dispatch->orderItem?->unit_price ?? 0);
-        $amount = round($bags * $price, 2);
+        $kg = app(\App\Services\KgContract::class);
+        $price = $kg->billingUnitPrice($dispatch);
+        $amount = $kg->usesListingKg($dispatch) && (float) $dispatch->bag_kg > 0
+            ? round($bags * (float) $dispatch->bag_kg * $price, 2)
+            : round($bags * $price, 2);
         $summary = ($dispatch->trip && ! $dispatch->order?->isRetail())
             ? $this->receivable->summarizeTrip($dispatch->trip)
             : $this->receivable->summarizeDispatch($dispatch);
@@ -290,12 +298,16 @@ class DealerCreditService
             return false;
         }
         foreach ($items as $item) {
-            $dispatched = (int) DispatchManagement::query()
+            $otherDispatches = DispatchManagement::query()
                 ->where('order_item_id', $item->id)
                 ->where(function ($query) use ($tripId) {
                     $query->whereNull('dispatch_trip_id')->orWhere('dispatch_trip_id', '!=', $tripId);
                 })
-                ->sum('no_of_bags');
+                ->get(['id', 'no_of_bags']);
+            $returns = app(DispatchReturn::class);
+            $dispatched = (int) $otherDispatches->sum(function ($dispatch) use ($returns) {
+                return max(0, (int) $dispatch->no_of_bags - $returns->bagsForDispatch((int) $dispatch->id));
+            });
             $plannedElsewhere = (int) \App\Models\WeeklyReportItem::query()
                 ->where('order_item_id', $item->id)
                 ->where('dispatch_trip_id', '!=', $tripId)

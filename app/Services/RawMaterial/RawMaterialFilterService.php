@@ -70,7 +70,13 @@ class RawMaterialFilterService
         $query = RawMaterialOrder::with(['supplier', 'supplierBroker']);
 
         if ($request->filled('status') && $request->status !== 'all') {
-            $query->where('status', $request->status);
+            if ($request->status === 'on_road') {
+                $query->whereHas('receives', fn ($receives) => $receives->where('status', 0));
+            } elseif ((string) $request->status === '0') {
+                $query->where('status', 0)->whereRaw(self::orderDisplayPendingSql() . ' > 0');
+            } else {
+                $query->where('status', $request->status);
+            }
         }
         if ($request->filled('supplier_id') && $request->supplier_id !== 'all') {
             $query->where('supplier_id', $request->supplier_id);
@@ -99,7 +105,7 @@ class RawMaterialFilterService
 
     public static function receives(Request $request): Builder
     {
-        $query = RawMaterialReceive::with(['order.supplier', 'orderItem', 'rawMaterial']);
+        $query = RawMaterialReceive::with(['order.supplier', 'order.supplierBroker', 'orderItem', 'rawMaterial']);
 
         if ($request->filled('status') && $request->status !== 'all') {
             $query->where('status', $request->status);
@@ -119,6 +125,7 @@ class RawMaterialFilterService
         if ($term = self::searchTerm($request)) {
             $query->where(function ($sub) use ($term) {
                 $sub->where('vehicle_number', 'like', "%{$term}%")
+                    ->orWhere('transport', 'like', "%{$term}%")
                     ->orWhereHas('order', function ($o) use ($term) {
                         $o->where('order_unique_id', 'like', "%{$term}%")
                             ->orWhere('supplier_order_id', 'like', "%{$term}%");
@@ -135,6 +142,29 @@ class RawMaterialFilterService
     public static function materialStatusLabel(int $status): string
     {
         return (int) $status === 1 ? 'Active' : 'Inactive';
+    }
+
+    /** Listing pending tons: stored pending minus tons still On Road. */
+    public static function orderDisplayPendingSql(): string
+    {
+        return '(
+            (select coalesce(sum(pending_qty), 0) from raw_material_order_items
+             where raw_material_order_items.raw_material_order_id = raw_material_orders.id
+               and raw_material_order_items.deleted_at is null)
+            -
+            (select coalesce(sum(qty), 0) from raw_material_receives
+             where raw_material_receives.raw_material_order_id = raw_material_orders.id
+               and raw_material_receives.status = 0
+               and raw_material_receives.deleted_at is null)
+        )';
+    }
+
+    public static function orderOnRoadQtySql(): string
+    {
+        return '(select coalesce(sum(qty), 0) from raw_material_receives
+             where raw_material_receives.raw_material_order_id = raw_material_orders.id
+               and raw_material_receives.status = 0
+               and raw_material_receives.deleted_at is null)';
     }
 
     public static function orderStatusLabel(int $status): string

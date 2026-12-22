@@ -27,7 +27,7 @@ class ExportRawMaterialFullPdfJob implements ShouldQueue
                 'supplier',
                 'supplierBroker',
                 'items.rawMaterial.category',
-                'receives',
+                'receives.rawMaterial',
             ])
             ->orderByDesc('id')
             ->get();
@@ -39,11 +39,15 @@ class ExportRawMaterialFullPdfJob implements ShouldQueue
             File::makeDirectory($directory, 0755, true);
         }
 
-        Pdf::loadView('raw_material_order.pdf_report', [
+        Pdf::loadView('raw_material.partials.detail-export-pdf', [
             'title' => 'Raw Material Orders — Full Export',
-            'lineHeadings' => RawMaterialOrderExportRows::lineHeadings(),
-            'receiveHeadings' => RawMaterialOrderExportRows::receiveHeadings(),
-            'groups' => $built['groups'],
+            'headings' => RawMaterialOrderExportRows::headings(),
+            'groups' => RawMaterialOrderExportRows::pdfGroups(),
+            'lines' => $built['lines'],
+            'summary' => $built['summary'],
+            'recordCount' => $orders->count(),
+            'recordLabel' => 'orders',
+            'emptyLabel' => 'No orders',
         ])->setPaper('a4', 'landscape')->save($directory . DIRECTORY_SEPARATOR . $this->filename);
     }
 }

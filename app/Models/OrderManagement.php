@@ -117,9 +117,13 @@ class OrderManagement extends Model
     {
         if ($this->items->isEmpty()) return true;
 
-        return $this->items->every(
-            fn($item) => (int) $item->dispatches->sum('no_of_bags') >= (int) $item->qty
-        );
+        return $this->items->every(function ($item) {
+            if ($item->usesKgContract()) {
+                return app(\App\Services\KgContract::class)->pendingKg($item) <= 0;
+            }
+
+            return $item->dispatchedQty() >= (int) $item->qty;
+        });
     }
 
     /** Sum of line item qty (bags/ton). Requires items loaded. */
@@ -128,16 +132,132 @@ class OrderManagement extends Model
         return (int) $this->items->sum('qty');
     }
 
+    /** qty, kg, or mixed. Mixed is only for older orders that booked both ways. */
+    public function bookingMode(): string
+    {
+        if ($this->items->isEmpty()) {
+            return 'qty';
+        }
+
+        $kgCount = $this->items->filter(fn ($item) => $item->usesKgContract())->count();
+        if ($kgCount === 0) {
+            return 'qty';
+        }
+        if ($kgCount === $this->items->count()) {
+            return 'kg';
+        }
+
+        return 'mixed';
+    }
+
+    /**
+     * Listing Ordered / Pending / Dispatched for every line on the order.
+     *
+     * @return array{ordered: string, pending: string, dispatched: string, pending_open: bool}
+     */
+    public function listingQtySummary(): array
+    {
+        $mode = $this->bookingMode();
+        $pendingOpen = $this->pendingLineItemCount() > 0;
+
+        if ($mode === 'mixed' || ($mode === 'qty' && $this->qtyUnitsDiffer())) {
+            return [
+                'ordered' => 'Mixed',
+                'pending' => 'Mixed',
+                'dispatched' => 'Mixed',
+                'pending_open' => $pendingOpen,
+            ];
+        }
+
+        $kg = app(\App\Services\KgContract::class);
+        if ($mode === 'kg') {
+            $ordered = (float) $this->items->sum(fn ($item) => $kg->contractKg($item));
+            $dispatched = (float) $this->items->sum(fn ($item) => $kg->dispatchedKg($item));
+            $pending = (float) $this->items->sum(fn ($item) => $kg->pendingKg($item));
+
+            return [
+                'ordered' => $kg->formatKg($ordered),
+                'pending' => $kg->formatKg($pending),
+                'dispatched' => $kg->formatKg($dispatched),
+                'pending_open' => $pending > 0,
+            ];
+        }
+
+        $ordered = 0;
+        $dispatched = 0;
+        $pending = 0;
+        foreach ($this->items as $item) {
+            $lineOrdered = (int) $item->qty;
+            $lineDispatched = $item->dispatchedQty();
+            $ordered += $lineOrdered;
+            $dispatched += $lineDispatched;
+            $pending += max(0, $lineOrdered - $lineDispatched);
+        }
+
+        return [
+            'ordered' => (string) $ordered,
+            'pending' => (string) $pending,
+            'dispatched' => (string) $dispatched,
+            'pending_open' => $pending > 0,
+        ];
+    }
+
+    public function averageUnitLabel(): ?string
+    {
+        $mode = $this->bookingMode();
+        if ($mode === 'mixed' || ($mode === 'qty' && $this->qtyUnitsDiffer())) {
+            return null;
+        }
+        if ($mode === 'kg') {
+            return 'KG';
+        }
+
+        $unit = (string) ($this->items->first()?->product?->unit ?? 'Bag');
+
+        return $unit !== '' ? $unit : 'Bag';
+    }
+
+    private function qtyUnitsDiffer(): bool
+    {
+        return $this->items
+            ->map(fn ($item) => (string) ($item->product?->unit ?? ''))
+            ->filter()
+            ->unique()
+            ->count() > 1;
+    }
+
     /** Sum of dispatched bags across all line items. Requires items.dispatches loaded. */
     public function totalDispatchedQty(): int
     {
         return (int) $this->items->sum(
-            fn($item) => (int) $item->dispatches->sum('no_of_bags')
+            fn($item) => $item->dispatchedQty()
         );
     }
 
     public function dispatchPercent(): int
     {
+        if ($this->items->contains(fn ($item) => $item->usesKgContract())) {
+            if ($this->items->isEmpty()) {
+                return 0;
+            }
+
+            $kg = app(\App\Services\KgContract::class);
+            $sum = $this->items->sum(function ($item) use ($kg) {
+                if ($item->usesKgContract()) {
+                    $total = $kg->contractKg($item);
+
+                    return $total > 0 ? ($kg->dispatchedKg($item) / $total) * 100 : 0;
+                }
+
+                $total = (int) $item->qty;
+                $done = $item->dispatchedQty();
+
+                return $total > 0 ? ($done / $total) * 100 : 0;
+            });
+
+            return (int) round($sum / $this->items->count());
+        }
+
         $ordered = $this->totalOrderedQty();
 
         return $ordered > 0
@@ -166,6 +286,18 @@ class OrderManagement extends Model
     /** Weighted average unit price: grand_total ÷ total ordered qty. */
     public function weightedAvgUnitPrice(): float
     {
+        if ($this->items->contains(fn ($item) => $item->usesKgContract())) {
+            $bagItems = $this->items->reject(fn ($item) => $item->usesKgContract());
+            $bagQty = (int) $bagItems->sum('qty');
+            if ($bagQty > 0) {
+                return (float) $bagItems->sum(fn ($item) => (float) $item->total_price) / $bagQty;
+            }
+
+            $kg = (float) $this->items->sum(fn ($item) => (float) ($item->contract_qty_kg ?? 0));
+
+            return $kg > 0 ? (float) $this->grand_total / $kg : 0.0;
+        }
+
         $ordered = $this->totalOrderedQty();
 
         return $ordered > 0
@@ -175,9 +307,15 @@ class OrderManagement extends Model
 
     public function pendingLineItemCount(): int
     {
-        return $this->items->filter(
-            fn($item) => max(0, (int) $item->qty - (int) $item->dispatches->sum('no_of_bags')) > 0
-        )->count();
+        $kg = app(\App\Services\KgContract::class);
+
+        return $this->items->filter(function ($item) use ($kg) {
+            if ($item->usesKgContract()) {
+                return $kg->pendingKg($item) > 0;
+            }
+
+            return $item->pendingQty() > 0;
+        })->count();
     }
 
     public function statusBadge(): string

@@ -20,6 +20,7 @@ class WeeklyReportService
     public function __construct(
         private SequentialDispatchService $sequentialDispatch,
         private PaymentReceivableService $receivableService,
+        private KgContract $kgContract,
     ) {}
 
     /**
@@ -156,8 +157,15 @@ class WeeklyReportService
 
         $reports = $query
             ->orderBy('report_date')
-            ->get()
-            ->keyBy(fn (WeeklyReport $report) => $report->report_date->toDateString());
+            ->get();
+
+        foreach ($reports as $report) {
+            foreach ($report->items as $item) {
+                $this->restoreMissingKg($item);
+            }
+        }
+
+        $reports = $reports->keyBy(fn (WeeklyReport $report) => $report->report_date->toDateString());
 
         return collect($dates)->map(function (string $dateStr) use ($reports) {
             return [
@@ -174,8 +182,8 @@ class WeeklyReportService
     {
         return [
             'items.trip.dispatches:id,dispatch_trip_id,order_item_id,no_of_bags,status',
-            'items.product:id,name,unit,include_in_production_summary',
-            'items.orderItem:id,unit_price',
+            'items.product:id,name,unit,price,include_in_production_summary',
+            'items.orderItem:id,product_id,unit_price,contract_qty_kg',
             'items.order:id,unique_order_id,dealer_id,order_type,party_name,payment_type',
             'items.order.dealer:id,user_id,firm_shop_name,city_id',
             'items.order.dealer.user:id,name',
@@ -262,6 +270,16 @@ class WeeklyReportService
         return (int) $query->sum('quantity');
     }
 
+    public function reservedPendingWeeklyKg(int $orderItemId, ?int $exceptItemId = null): float
+    {
+        $item = OrderItem::query()->find($orderItemId);
+        if (! $item) {
+            return 0.0;
+        }
+
+        return $this->kgContract->reservedKg($item, $exceptItemId);
+    }
+
     public function orderHasConfirmedItems(int $orderId): bool
     {
         return WeeklyReportItem::query()
@@ -328,6 +346,7 @@ class WeeklyReportService
             'order_item_id' => $dispatch->order_item_id,
             'product_id' => $dispatch->product_id,
             'quantity' => (int) $dispatch->no_of_bags,
+            ...$this->kgFields($dispatch),
             'less_freight_per_qty' => null,
             'dispatch_trip_id' => $trip->id,
             'transport_id' => $dispatch->transport_id,
@@ -366,6 +385,7 @@ class WeeklyReportService
             'order_item_id'    => $source->order_item_id,
             'product_id'       => $source->product_id,
             'quantity'         => $source->quantity,
+            ...$this->kgFields($source, $dispatch),
             'less_freight_per_qty' => $dispatch->less_freight_per_qty,
             'dispatch_trip_id' => $keepTrip ? $source->dispatch_trip_id : null,
             'transport_id'     => $source->transport_id,
@@ -451,7 +471,18 @@ class WeeklyReportService
      */
     public function availableWeeklyQty(OrderItem $orderItem, ?int $exceptItemId = null): int
     {
+        if ($this->kgContract->usesKg($orderItem)) {
+            $remaining = $this->kgContract->remainingKg($orderItem, null, $exceptItemId);
+
+            return $remaining > 0 ? max(1, (int) floor($remaining)) : 0;
+        }
+
         return max(0, $orderItem->pendingQty() - $this->reservedPendingWeeklyQty((int) $orderItem->id, $exceptItemId));
+    }
+
+    public function availableWeeklyKg(OrderItem $orderItem, ?int $exceptItemId = null): float
+    {
+        return $this->kgContract->remainingKg($orderItem, null, $exceptItemId);
     }
 
     /**
@@ -459,7 +490,11 @@ class WeeklyReportService
      */
     public function updateFooter(WeeklyReport $report, array $data): WeeklyReport
     {
-        $report->loadMissing('items.product:id,unit');
+        $report->loadMissing([
+            'items.product:id,unit,include_in_production_summary',
+            'items.order:id,order_type',
+        ]);
+        $oldAutoHours = $report->calculatedProductionHours();
         $produced = max(0, (float) $data['already_produced']);
 
         $hasHoursInput = array_key_exists('production_hours', $data)
@@ -486,11 +521,15 @@ class WeeklyReportService
             $payload['bags_per_hour'] = $report->bags_per_hour;
         }
 
-        if ($hasHoursInput) {
-            $payload['production_hours'] = (float) $data['production_hours'];
+        $report->already_produced = $produced;
+        $autoHours = $report->calculatedProductionHours();
+        $postedHours = $hasHoursInput ? (float) $data['production_hours'] : null;
+        $hoursMatchNewAuto = $postedHours !== null && abs($postedHours - $autoHours) <= 0.009;
+        $hoursAreStaleAuto = $postedHours !== null && abs($postedHours - $oldAutoHours) <= 0.009;
+        if ($hasHoursInput && ! $hoursMatchNewAuto && ! $hoursAreStaleAuto) {
+            $payload['production_hours'] = $postedHours;
         } else {
-            $report->already_produced = $produced;
-            $payload['production_hours'] = $report->calculatedProductionHours();
+            $payload['production_hours'] = null;
         }
 
         $report->update($payload);
@@ -545,9 +584,10 @@ class WeeklyReportService
 
         $totalQty = $qty * $entries;
 
-        $freightMessage = \App\Support\LessFreight::validationMessage(
+        $freightMessage = \App\Support\LessFreight::goodsMessage(
             $data['less_freight_per_qty'] ?? null,
-            (float) $orderItem->unit_price
+            \App\Support\LessFreight::gross($qty, (float) $orderItem->unit_price),
+            $qty
         );
         if ($freightMessage) {
             throw ValidationException::withMessages([
@@ -582,14 +622,21 @@ class WeeklyReportService
             $lateFeeError = $this->receivableService->lateFeeDispatchError(
                 $data['late_fee_dispatch_id'] ?? null,
                 (int) ($parentOrder?->dealer_id ?? 0),
-                $lateFee
+                $lateFee,
+                null,
+                null,
+                null,
+                true
             );
             if ($lateFeeError) {
                 throw ValidationException::withMessages([
                     'late_fee_dispatch_id' => $lateFeeError,
                 ]);
             }
-            $lateFeeDispatchId = $lateFee > 0 ? (int) $data['late_fee_dispatch_id'] : null;
+            $lateFeeDispatchId = $this->receivableService->storedLateFeeDispatchId(
+                $data['late_fee_dispatch_id'] ?? null,
+                $lateFee
+            );
         }
 
         if ($totalQty > $available) {
@@ -648,9 +695,12 @@ class WeeklyReportService
             ]);
         }
 
+        $item->loadMissing('product:id,price');
         $orderItem = OrderItem::with('dispatches')->findOrFail($item->order_item_id);
         $available = $this->availableWeeklyQty($orderItem, (int) $item->id);
         $qty = (int) ($data['quantity'] ?? $item->quantity);
+        $dispatchKg = $item->dispatch_kg;
+        $bagKg = $item->bag_kg;
 
         if ($qty < 1) {
             throw ValidationException::withMessages([
@@ -658,7 +708,26 @@ class WeeklyReportService
             ]);
         }
 
-        if ($qty > $available) {
+        if ($this->kgContract->usesKg($orderItem)) {
+            $this->restoreMissingKg($item);
+            $item->refresh();
+            $bagKg = $this->positiveNumber($data['bag_kg'] ?? null)
+                ?? $this->positiveNumber($item->bag_kg);
+            $storedDispatchKg = $this->positiveNumber($item->dispatch_kg);
+            if ($bagKg === null && $storedDispatchKg !== null && $qty > 0) {
+                $derived = $storedDispatchKg / $qty;
+                if (abs(($derived * $qty) - $storedDispatchKg) < 0.05) {
+                    $bagKg = round($derived, 2);
+                }
+            }
+            if ($bagKg === null) {
+                throw ValidationException::withMessages([
+                    'bag_kg' => 'Enter kg per bag.',
+                ]);
+            }
+            $dispatchKg = $this->kgContract->dispatchKg($qty, $bagKg);
+            $this->kgContract->assertFits($orderItem, $dispatchKg, null, (int) $item->id, 'quantity');
+        } elseif ($qty > $available) {
             throw ValidationException::withMessages([
                 'quantity' => 'The entered quantity cannot exceed the remaining pending quantity (' . $available . ').',
             ]);
@@ -667,17 +736,21 @@ class WeeklyReportService
         $item->loadMissing('order:id,order_type,dealer_id,payment_type');
         $isRetail = (bool) $item->order?->isRetail();
 
+        $linePrice = $this->resolveListingUnitPrice($item, $orderItem, $data);
         $lessFreight = $item->less_freight_per_qty;
         if ($isRetail) {
             $lessFreight = null;
-        } elseif (array_key_exists('less_freight_per_qty', $data)) {
-            $freightCeiling = (float) $orderItem->unit_price;
-            if ($item->dispatch_trip_id) {
-                $freightCeiling = $this->minimumTripUnitPrice((int) $item->dispatch_trip_id, $freightCeiling);
-            }
-            $freightMessage = \App\Support\LessFreight::validationMessage(
+        } elseif (array_key_exists('less_freight_per_qty', $data) && ! $item->dispatch_trip_id) {
+            $preview = $item->replicate();
+            $preview->quantity = $qty;
+            $preview->dispatch_kg = $this->kgContract->usesKg($orderItem) ? $dispatchKg : $item->dispatch_kg;
+            $preview->unit_price = $linePrice;
+            $preview->setRelation('orderItem', $orderItem);
+            $preview->setRelation('product', $item->product);
+            $freightMessage = \App\Support\LessFreight::goodsMessage(
                 $data['less_freight_per_qty'],
-                $freightCeiling
+                $this->kgContract->goodsAmount($preview),
+                $qty
             );
             if ($freightMessage) {
                 throw ValidationException::withMessages([
@@ -719,16 +792,20 @@ class WeeklyReportService
                 (int) ($item->order?->dealer_id ?? 0),
                 $lateFee,
                 null,
-                $item->late_fee_dispatch_id ? (int) $item->late_fee_dispatch_id : null
+                $item->late_fee_dispatch_id ? (int) $item->late_fee_dispatch_id : null,
+                $item->dispatch_id ? (int) $item->dispatch_id : null,
+                true
             );
             if ($lateFeeError) {
                 throw ValidationException::withMessages([
                     'late_fee_dispatch_id' => $lateFeeError,
                 ]);
             }
-            $lateFeeDispatchId = $lateFee > 0
-                ? (int) ($data['late_fee_dispatch_id'] ?? $lateFeeDispatchId)
-                : null;
+            $lateFeeDispatchId = $this->receivableService->storedLateFeeDispatchId(
+                $data['late_fee_dispatch_id'] ?? $lateFeeDispatchId,
+                $lateFee,
+                $item->dispatch_id ? (int) $item->dispatch_id : null
+            );
             }
         }
 
@@ -740,6 +817,9 @@ class WeeklyReportService
 
         $item->update([
             'quantity'       => $qty,
+            'bag_kg'         => $this->kgContract->usesKg($orderItem) ? $bagKg : $item->bag_kg,
+            'dispatch_kg'    => $this->kgContract->usesKg($orderItem) ? $dispatchKg : $item->dispatch_kg,
+            'unit_price'     => $linePrice,
             'less_freight_per_qty' => $lessFreight,
             'accrued_late_fee' => $lateFee,
             'late_fee_dispatch_id' => $lateFeeDispatchId,
@@ -837,12 +917,16 @@ class WeeklyReportService
         }
 
         $orderItem = $item->orderItem;
-        $pending = $orderItem->pendingQty();
+        if ($this->kgContract->usesKg($orderItem)) {
+            $this->kgContract->assertFits($orderItem, (float) $item->dispatch_kg, null, (int) $item->id, 'quantity');
+        } else {
+            $pending = $orderItem->pendingQty();
 
-        if ((int) $item->quantity > $pending) {
-            throw ValidationException::withMessages([
-                'quantity' => 'The entered quantity cannot exceed the pending quantity (' . $pending . ').',
-            ]);
+            if ((int) $item->quantity > $pending) {
+                throw ValidationException::withMessages([
+                    'quantity' => 'The entered quantity cannot exceed the pending quantity (' . $pending . ').',
+                ]);
+            }
         }
 
         $parentOrder = $item->order;
@@ -858,9 +942,10 @@ class WeeklyReportService
         //     ]);
         // }
 
-        $freightMessage = \App\Support\LessFreight::validationMessage(
+        $freightMessage = \App\Support\LessFreight::goodsMessage(
             $item->less_freight_per_qty,
-            (float) $orderItem->unit_price
+            $this->kgContract->goodsAmount($item),
+            (int) $item->quantity
         );
         if ($freightMessage) {
             throw ValidationException::withMessages([
@@ -876,11 +961,10 @@ class WeeklyReportService
         $lateFeeDispatchId = $lateFee > 0 ? $item->late_fee_dispatch_id : null;
 
         if ($status === DispatchManagement::STATUS_PARTIAL) {
-            $finalAmount = round(\App\Support\LessFreight::finalAmount(
+            $finalAmount = round(max(0, $this->kgContract->goodsAmount($item) - \App\Support\LessFreight::deduction(
                 (int) $item->quantity,
-                (float) $orderItem->unit_price,
                 $item->less_freight_per_qty
-            ) + $lateFee, 2);
+            )) + $lateFee, 2);
             if ((float) $partial > $finalAmount) {
                 throw ValidationException::withMessages([
                     'partial_paid_amount' => 'Paid amount cannot exceed total receivable of '
@@ -915,7 +999,11 @@ class WeeklyReportService
                 'order_id'            => $item->order_id,
                 'order_item_id'       => $item->order_item_id,
                 'product_id'          => $item->product_id,
+                'line_role'           => $item->line_role,
                 'no_of_bags'          => (int) $item->quantity,
+                'bag_kg'              => $item->bag_kg,
+                'dispatch_kg'         => $item->dispatch_kg,
+                'unit_price'          => $item->unit_price,
                 'less_freight_per_qty' => $item->less_freight_per_qty,
                 'dispatch_date'       => $item->report->report_date->toDateString(),
                 'transport_id'        => $item->transport_id,
@@ -934,6 +1022,13 @@ class WeeklyReportService
                 'weekly_report_item_id' => $item->id,
                 'dispatch_trip_id'      => $item->dispatch_trip_id,
             ]);
+
+            if ($lateFee > 0 && ! $lateFeeDispatchId) {
+                $dispatch->updateQuietly(['late_fee_dispatch_id' => $dispatch->id]);
+                DispatchTrip::query()->whereKey($item->dispatch_trip_id)->update([
+                    'late_fee_dispatch_id' => $dispatch->id,
+                ]);
+            }
 
             $item->update([
                 'status'           => WeeklyReportItem::STATUS_CONFIRMED,
@@ -1052,7 +1147,7 @@ class WeeklyReportService
         $query = OrderItem::query()
             ->with([
                 'product:id,name,unit',
-                'order:id,unique_order_id,order_date,dealer_id,payment_status,order_type,party_name,payment_type',
+                'order:id,unique_order_id,order_date,dealer_id,brand_id,payment_status,order_type,party_name,payment_type',
                 'order.dealer:id,user_id,firm_shop_name,city_id',
                 'order.dealer.user:id,name',
                 'order.dealer.city:id,city_name',
@@ -1067,24 +1162,31 @@ class WeeklyReportService
                     $q->where('dealer_id', $dealerId);
                 }
             })
-            ->whereRaw(
-                'order_items.qty > (
-                    COALESCE((
-                        SELECT SUM(dm.no_of_bags)
-                        FROM dispatch_management dm
-                        WHERE dm.order_item_id = order_items.id
-                          AND dm.deleted_at IS NULL
-                    ), 0)
-                    + COALESCE((
-                        SELECT SUM(wri.quantity)
-                        FROM weekly_report_items wri
-                        WHERE wri.order_item_id = order_items.id
-                          AND wri.status = ?
-                          AND wri.deleted_at IS NULL
-                    ), 0)
-                )',
-                [WeeklyReportItem::STATUS_PENDING]
-            );
+            ->where(function ($pending) {
+                $pending->where(function ($bags) {
+                    $bags->where(function ($kg) {
+                        $kg->whereNull('order_items.contract_qty_kg')
+                            ->orWhere('order_items.contract_qty_kg', '<=', 0);
+                    })->whereRaw(
+                        'order_items.qty > (
+                            COALESCE((
+                                SELECT SUM(dm.no_of_bags)
+                                FROM dispatch_management dm
+                                WHERE dm.order_item_id = order_items.id
+                                  AND dm.deleted_at IS NULL
+                            ), 0)
+                            + COALESCE((
+                                SELECT SUM(wri.quantity)
+                                FROM weekly_report_items wri
+                                WHERE wri.order_item_id = order_items.id
+                                  AND wri.status = ?
+                                  AND wri.deleted_at IS NULL
+                            ), 0)
+                        )',
+                        [WeeklyReportItem::STATUS_PENDING]
+                    );
+                })->orWhere('order_items.contract_qty_kg', '>', 0);
+            });
 
         if ($term) {
             $like = '%' . $term . '%';
@@ -1101,7 +1203,11 @@ class WeeklyReportService
             ->get()
             ->map(function (OrderItem $item) {
                 $dealer = $item->order?->dealer;
-                $available = $this->availableWeeklyQty($item);
+                $usesKg = $this->kgContract->usesKg($item);
+                $availableKg = $usesKg ? $this->availableWeeklyKg($item) : 0.0;
+                $available = $usesKg
+                    ? ($availableKg > 0 ? max(1, (int) floor($availableKg)) : 0)
+                    : $this->availableWeeklyQty($item);
 
                 $orderDate = $item->order?->order_date?->format('d-m-Y') ?? '—';
                 $party = $item->order?->partyLabel() ?? '—';
@@ -1117,7 +1223,11 @@ class WeeklyReportService
                     'product_unit'   => $item->product?->unit,
                     'unit_price'     => (string) $item->unit_price,
                     'order_date'     => $orderDate,
-                    'pending_qty'    => $available,
+                    'pending_qty'    => $usesKg ? $availableKg : $available,
+                    'uses_kg'        => $usesKg,
+                    'contract_qty_kg'=> $usesKg ? $this->kgContract->contractKg($item) : null,
+                    'remaining_kg'   => $usesKg ? $availableKg : null,
+                    'brand_id'       => $item->order?->brand_id,
                     'dealer_name'    => $party,
                     'party_name'     => $party,
                     'city_name'      => $dealer?->city?->city_name ?? '—',
@@ -1126,8 +1236,8 @@ class WeeklyReportService
                         . ' - ' . $party
                         . ' - ' . $orderDate
                         . ' — ' . ($item->product?->name ?? '')
-                        . ' (remaining: ' . $available . ' '
-                        . ProductUnit::dispatchedSuffix($item->product?->unit) . ')',
+                        . ' (remaining: ' . ($usesKg ? $this->kgContract->formatKg($availableKg) : ($available . ' '
+                        . ProductUnit::dispatchedSuffix($item->product?->unit))) . ')',
                 ];
             })
             ->filter(fn (array $row) => $row['pending_qty'] > 0)
@@ -1157,8 +1267,12 @@ class WeeklyReportService
                     'dispatch_trip_id'     => $trip->id,
                     'order_id'             => $orderItem->order_id,
                     'order_item_id'        => $orderItem->id,
-                    'product_id'           => $orderItem->product_id,
+                    'product_id'           => $line['product_id'] ?? $orderItem->product_id,
+                    'line_role'            => $line['line_role'] ?? null,
                     'quantity'             => $line['quantity'],
+                    'bag_kg'               => $line['bag_kg'] ?? null,
+                    'dispatch_kg'          => $line['dispatch_kg'] ?? null,
+                    'unit_price'           => $this->kgContract->storedSubPrice($line['line_role'] ?? null, $line['unit_price'] ?? null),
                     'less_freight_per_qty' => null,
                     'accrued_late_fee'     => 0,
                     'late_fee_dispatch_id' => null,
@@ -1189,9 +1303,14 @@ class WeeklyReportService
             ]);
         }
 
-        $existingIds = $trip->weeklyItems()->pluck('order_item_id')->map(fn ($id) => (int) $id);
+        $existingKeys = $trip->weeklyItems()->get()->map(function ($item) {
+            return (int) $item->order_item_id.'|'.strtolower((string) ($item->line_role ?: 'main')).'|'.(int) $item->product_id;
+        });
         foreach ($lines as $index => $line) {
-            if ($existingIds->contains((int) ($line['order_item_id'] ?? 0))) {
+            $role = strtolower((string) ($line['line_role'] ?? 'main'));
+            $productId = (int) ($line['product_id'] ?? 0);
+            $key = (int) ($line['order_item_id'] ?? 0).'|'.$role.'|'.$productId;
+            if ($existingKeys->contains($key) && $role !== 'sub') {
                 throw ValidationException::withMessages([
                     'lines.'.$index.'.order_item_id' => 'That order is already on this trip.',
                 ]);
@@ -1202,7 +1321,7 @@ class WeeklyReportService
             'dealer_id' => $trip->dealer_id,
             'lines' => $lines,
             'less_freight_per_qty' => $trip->less_freight_per_qty,
-        ]);
+        ], $trip);
         $report = $trip->report;
         if (! $report) {
             throw ValidationException::withMessages([
@@ -1223,8 +1342,12 @@ class WeeklyReportService
                     'dispatch_trip_id' => $trip->id,
                     'order_id' => $orderItem->order_id,
                     'order_item_id' => $orderItem->id,
-                    'product_id' => $orderItem->product_id,
+                    'product_id' => $line['product_id'] ?? $orderItem->product_id,
+                    'line_role' => $line['line_role'] ?? null,
                     'quantity' => $line['quantity'],
+                    'bag_kg' => $line['bag_kg'] ?? null,
+                    'dispatch_kg' => $line['dispatch_kg'] ?? null,
+                    'unit_price' => $this->kgContract->storedSubPrice($line['line_role'] ?? null, $line['unit_price'] ?? null),
                     'less_freight_per_qty' => null,
                     'accrued_late_fee' => 0,
                     'late_fee_dispatch_id' => null,
@@ -1277,8 +1400,12 @@ class WeeklyReportService
                     'dispatch_trip_id'      => $trip->id,
                     'order_id'              => $orderItem->order_id,
                     'order_item_id'         => $orderItem->id,
-                    'product_id'            => $orderItem->product_id,
+                    'product_id'            => $line['product_id'] ?? $orderItem->product_id,
+                    'line_role'             => $line['line_role'] ?? null,
                     'no_of_bags'            => (int) $line['quantity'],
+                    'bag_kg'                => $line['bag_kg'] ?? null,
+                    'dispatch_kg'           => $line['dispatch_kg'] ?? null,
+                    'unit_price'            => $this->kgContract->storedSubPrice($line['line_role'] ?? null, $line['unit_price'] ?? null),
                     'less_freight_per_qty'  => null,
                     'dispatch_date'         => $trip->dispatch_date->toDateString(),
                     'transport_id'          => $data['transport_id'] ?? null,
@@ -1297,6 +1424,14 @@ class WeeklyReportService
             foreach (array_keys($syncedOrders) as $orderId) {
                 $order = OrderManagement::with(['items.dispatches'])->find($orderId);
                 $order?->syncPaymentStatusFromDispatches();
+            }
+
+            $trip->refresh();
+            if ((float) $trip->accrued_late_fee > 0 && ! $trip->late_fee_dispatch_id) {
+                $leadId = (int) $trip->dispatches()->min('id');
+                if ($leadId > 0) {
+                    $trip->update(['late_fee_dispatch_id' => $leadId]);
+                }
             }
 
             app(\App\Services\DealerCreditService::class)->applyTripCredits($trip->fresh(), $data['credit_uses'] ?? []);
@@ -1371,6 +1506,14 @@ class WeeklyReportService
                     'late_fee_source' => null,
                     'partial_paid_amount' => null,
                 ]);
+            }
+
+            $trip->refresh();
+            if ((float) $trip->accrued_late_fee > 0 && ! $trip->late_fee_dispatch_id) {
+                $leadId = (int) $trip->dispatches()->min('id');
+                if ($leadId > 0) {
+                    $trip->update(['late_fee_dispatch_id' => $leadId]);
+                }
             }
         });
     }
@@ -1607,11 +1750,18 @@ class WeeklyReportService
             ]);
         }
 
-        $prices = $trip->weeklyItems()->with('orderItem:id,unit_price')->get()
-            ->map(fn (WeeklyReportItem $row) => (float) ($row->orderItem?->unit_price ?? 0))
-            ->filter(fn (float $price) => $price > 0);
-        $ceiling = $prices->isEmpty() ? 0.0 : (float) $prices->min();
-        $freightMessage = \App\Support\LessFreight::validationMessage($data['less_freight_per_qty'] ?? null, $ceiling);
+        $tripItems = $trip->weeklyItems()->with(['orderItem:id,product_id,unit_price', 'product:id,price'])->get();
+        $tripGoods = 0.0;
+        $tripQty = 0;
+        foreach ($tripItems as $tripItem) {
+            $tripQty += (int) $tripItem->quantity;
+            $tripGoods += $this->kgContract->goodsAmount($tripItem);
+        }
+        $freightMessage = \App\Support\LessFreight::goodsMessage(
+            $data['less_freight_per_qty'] ?? null,
+            round($tripGoods, 2),
+            $tripQty
+        );
         if ($freightMessage) {
             throw ValidationException::withMessages([
                 'less_freight_per_qty' => $freightMessage,
@@ -1622,12 +1772,21 @@ class WeeklyReportService
             array_key_exists('accrued_late_fee', $data) ? ($data['accrued_late_fee'] ?? '') : (float) $trip->accrued_late_fee,
             (float) $trip->accrued_late_fee
         );
+        $tripLeadId = $trip->dispatches()->min('id');
+        $chosenLateFeeDispatch = array_key_exists('late_fee_dispatch_id', $data)
+            ? $data['late_fee_dispatch_id']
+            : $trip->late_fee_dispatch_id;
+        if ($lateFee > 0 && ($chosenLateFeeDispatch === null || $chosenLateFeeDispatch === '') && ! $trip->late_fee_dispatch_id) {
+            $chosenLateFeeDispatch = PaymentReceivableService::LATE_FEE_SELF;
+        }
         $lateFeeError = $this->receivableService->lateFeeDispatchError(
-            $data['late_fee_dispatch_id'] ?? $trip->late_fee_dispatch_id,
+            $chosenLateFeeDispatch,
             (int) $trip->dealer_id,
             $lateFee,
             null,
-            $trip->late_fee_dispatch_id ? (int) $trip->late_fee_dispatch_id : null
+            $trip->late_fee_dispatch_id ? (int) $trip->late_fee_dispatch_id : null,
+            $tripLeadId ? (int) $tripLeadId : null,
+            true
         );
         if ($lateFeeError) {
             throw ValidationException::withMessages([
@@ -1638,9 +1797,11 @@ class WeeklyReportService
         $tripFields = [
             'less_freight_per_qty' => \App\Support\LessFreight::normalize($data['less_freight_per_qty'] ?? null),
             'accrued_late_fee' => $lateFee,
-            'late_fee_dispatch_id' => $lateFee > 0 && ! empty($data['late_fee_dispatch_id'] ?? $trip->late_fee_dispatch_id)
-                ? (int) ($data['late_fee_dispatch_id'] ?? $trip->late_fee_dispatch_id)
-                : null,
+            'late_fee_dispatch_id' => $this->receivableService->storedLateFeeDispatchId(
+                $chosenLateFeeDispatch,
+                $lateFee,
+                $tripLeadId ? (int) $tripLeadId : null
+            ),
             'late_fee_source' => $lateFee > 0 ? PaymentReceivableService::LATE_FEE_SOURCE_MANUAL : null,
         ];
         if (array_key_exists('transport_id', $data)) {
@@ -1682,17 +1843,25 @@ class WeeklyReportService
 
     public function tripFreightError(int $tripId, mixed $rate): ?string
     {
-        return \App\Support\LessFreight::validationMessage(
-            $rate,
-            $this->minimumTripUnitPrice($tripId, 0)
-        );
+        $items = WeeklyReportItem::query()
+            ->where('dispatch_trip_id', $tripId)
+            ->with(['orderItem:id,product_id,unit_price', 'product:id,price'])
+            ->get();
+        $goods = 0.0;
+        $qty = 0;
+        foreach ($items as $item) {
+            $qty += (int) $item->quantity;
+            $goods += $this->kgContract->goodsAmount($item);
+        }
+
+        return \App\Support\LessFreight::goodsMessage($rate, round($goods, 2), $qty);
     }
 
     /**
      * @param  array<string, mixed>  $data
      * @return array{dealer_id: int, freight: ?string, late_fee: float, late_fee_dispatch_id: ?int, lines: Collection<int, array{item: OrderItem, quantity: int, status?: int, partial_paid_amount?: mixed}>}
      */
-    private function prepareSodaTripLines(array $data): array
+    private function prepareSodaTripLines(array $data, ?DispatchTrip $existingTrip = null): array
     {
         $rawLines = collect($data['lines'] ?? [])
             ->filter(fn ($line) => is_array($line))
@@ -1705,9 +1874,20 @@ class WeeklyReportService
         }
 
         $ids = $rawLines->map(fn (array $line) => (int) ($line['order_item_id'] ?? 0));
-        if ($ids->contains(0) || $ids->unique()->count() !== $ids->count()) {
+        if ($ids->contains(0)) {
             throw ValidationException::withMessages([
-                'lines' => 'Each order can be selected only once.',
+                'lines' => 'Select an open soda order.',
+            ]);
+        }
+        $lineKeys = $rawLines->map(function (array $line) {
+            $role = strtolower((string) ($line['line_role'] ?? 'main'));
+            $productId = (int) ($line['product_id'] ?? 0);
+
+            return (int) ($line['order_item_id'] ?? 0).'|'.$role.'|'.$productId;
+        });
+        if ($lineKeys->unique()->count() !== $lineKeys->count()) {
+            throw ValidationException::withMessages([
+                'lines' => 'Each order product can be selected only once for the same main or sub product.',
             ]);
         }
 
@@ -1717,7 +1897,6 @@ class WeeklyReportService
             ->keyBy('id');
 
         $dealerId = null;
-        $minPrice = null;
         $lines = collect();
 
         foreach ($rawLines as $index => $line) {
@@ -1744,32 +1923,67 @@ class WeeklyReportService
                 ]);
             }
 
-            $quantity = (int) ($line['quantity'] ?? 0);
-            $available = $this->availableWeeklyQty($orderItem);
-            if ($quantity < 1) {
-                throw ValidationException::withMessages([
-                    'lines.'.$index.'.quantity' => ProductUnit::minMessage(),
-                ]);
-            }
-            if ($quantity > $available) {
-                throw ValidationException::withMessages([
-                    'lines.'.$index.'.quantity' => 'The quantity cannot exceed the remaining quantity ('.$available.').',
-                ]);
+            $kgLine = null;
+            if ($this->kgContract->usesKg($orderItem)) {
+                $kgLine = $this->kgContract->normalizeDispatchLine($orderItem, $line, 'lines.'.$index.'.');
+                $quantity = $kgLine['quantity'];
+                $already = (float) $lines->where(fn ($prepared) => (int) $prepared['item']->id === (int) $orderItem->id)
+                    ->sum('dispatch_kg');
+                $remaining = $this->availableWeeklyKg($orderItem) - $already;
+                if ($kgLine['dispatch_kg'] - $remaining > 0.009) {
+                    throw ValidationException::withMessages([
+                        'lines.'.$index.'.dispatch_kg' => 'Dispatch KG cannot exceed the remaining contract KG ('.$this->kgContract->formatKg(max(0, $remaining)).').',
+                    ]);
+                }
+                $price = $kgLine['unit_price'];
+            } else {
+                $quantity = (int) ($line['quantity'] ?? 0);
+                $available = $this->availableWeeklyQty($orderItem);
+                if ($quantity < 1) {
+                    throw ValidationException::withMessages([
+                        'lines.'.$index.'.quantity' => ProductUnit::minMessage(),
+                    ]);
+                }
+                if ($quantity > $available) {
+                    throw ValidationException::withMessages([
+                        'lines.'.$index.'.quantity' => 'The quantity cannot exceed the remaining quantity ('.$available.').',
+                    ]);
+                }
+                $price = (float) $orderItem->unit_price;
             }
 
-            $price = (float) $orderItem->unit_price;
-            $minPrice = $minPrice === null ? $price : min($minPrice, $price);
             $lines->push([
                 'item' => $orderItem,
                 'quantity' => $quantity,
+                'line_role' => $kgLine['line_role'] ?? null,
+                'product_id' => $kgLine['product_id'] ?? $orderItem->product_id,
+                'bag_kg' => $kgLine['bag_kg'] ?? null,
+                'dispatch_kg' => $kgLine['dispatch_kg'] ?? null,
+                'unit_price' => $price,
                 'status' => isset($line['status']) ? (int) $line['status'] : null,
                 'partial_paid_amount' => $line['partial_paid_amount'] ?? null,
             ]);
         }
 
-        $freightMessage = \App\Support\LessFreight::validationMessage(
+        $goods = 0.0;
+        $tripQty = 0;
+        foreach ($lines as $preparedLine) {
+            $tripQty += (int) $preparedLine['quantity'];
+            $goods += ! empty($preparedLine['dispatch_kg'])
+                ? round((float) $preparedLine['dispatch_kg'] * (float) $preparedLine['unit_price'], 2)
+                : \App\Support\LessFreight::gross((int) $preparedLine['quantity'], (float) $preparedLine['unit_price']);
+        }
+        if ($existingTrip) {
+            $existingTrip->loadMissing(['weeklyItems.orderItem:id,product_id,unit_price', 'weeklyItems.product:id,price']);
+            foreach ($existingTrip->weeklyItems as $existingItem) {
+                $tripQty += (int) $existingItem->quantity;
+                $goods += $this->kgContract->goodsAmount($existingItem);
+            }
+        }
+        $freightMessage = \App\Support\LessFreight::goodsMessage(
             $data['less_freight_per_qty'] ?? null,
-            (float) $minPrice
+            round($goods, 2),
+            $tripQty
         );
         if ($freightMessage) {
             throw ValidationException::withMessages([
@@ -1784,7 +1998,11 @@ class WeeklyReportService
         $lateFeeError = $this->receivableService->lateFeeDispatchError(
             $data['late_fee_dispatch_id'] ?? null,
             (int) $dealerId,
-            $lateFee
+            $lateFee,
+            null,
+            null,
+            null,
+            true
         );
         if ($lateFeeError) {
             throw ValidationException::withMessages([
@@ -1796,9 +2014,10 @@ class WeeklyReportService
             'dealer_id' => (int) $dealerId,
             'freight' => \App\Support\LessFreight::normalize($data['less_freight_per_qty'] ?? null),
             'late_fee' => $lateFee,
-            'late_fee_dispatch_id' => $lateFee > 0 && ! empty($data['late_fee_dispatch_id'])
-                ? (int) $data['late_fee_dispatch_id']
-                : null,
+            'late_fee_dispatch_id' => $this->receivableService->storedLateFeeDispatchId(
+                $data['late_fee_dispatch_id'] ?? null,
+                $lateFee
+            ),
             'lines' => $lines,
         ];
     }
@@ -1856,6 +2075,84 @@ class WeeklyReportService
         ];
     }
 
+    /**
+     * Contract KG details copied back when a confirmed dispatch is opened again.
+     * A bag-only row keeps these empty.
+     *
+     * @return array{line_role: ?string, bag_kg: mixed, dispatch_kg: mixed}
+     */
+    private function kgFields(WeeklyReportItem|DispatchManagement $primary, WeeklyReportItem|DispatchManagement|null $fallback = null): array
+    {
+        $lineRole = $primary->line_role ?: $fallback?->line_role;
+        $bagKg = $this->positiveNumber($primary->bag_kg) ?? $this->positiveNumber($fallback?->bag_kg);
+        $dispatchKg = $this->positiveNumber($primary->dispatch_kg) ?? $this->positiveNumber($fallback?->dispatch_kg);
+        $unitPrice = $this->positiveNumber($primary->unit_price) ?? $this->positiveNumber($fallback?->unit_price);
+
+        return [
+            'line_role' => $lineRole ?: null,
+            'bag_kg' => $bagKg,
+            'dispatch_kg' => $dispatchKg,
+            'unit_price' => $unitPrice,
+        ];
+    }
+
+    /**
+     * A pending row opened from an older delete can have lost its Contract KG.
+     * Restore it from the deleted Daily Dispatch row or dispatch, and leave bag orders alone.
+     */
+    private function restoreMissingKg(WeeklyReportItem $item): void
+    {
+        if ($item->isLocked() || $this->positiveNumber($item->dispatch_kg) !== null) {
+            return;
+        }
+
+        $contractKg = OrderItem::query()->whereKey($item->order_item_id)->value('contract_qty_kg');
+        if ($contractKg === null || (float) $contractKg <= 0) {
+            return;
+        }
+
+        $source = WeeklyReportItem::onlyTrashed()
+            ->where('order_item_id', $item->order_item_id)
+            ->where('product_id', $item->product_id)
+            ->when($item->dispatch_trip_id, fn ($query) => $query->where('dispatch_trip_id', $item->dispatch_trip_id))
+            ->where('quantity', $item->quantity)
+            ->whereNotNull('dispatch_kg')
+            ->where('dispatch_kg', '>', 0)
+            ->orderByDesc('id')
+            ->first();
+
+        $dispatch = DispatchManagement::onlyTrashed()
+            ->where('order_item_id', $item->order_item_id)
+            ->where('product_id', $item->product_id)
+            ->when($item->dispatch_trip_id, fn ($query) => $query->where('dispatch_trip_id', $item->dispatch_trip_id))
+            ->where('no_of_bags', $item->quantity)
+            ->whereNotNull('dispatch_kg')
+            ->where('dispatch_kg', '>', 0)
+            ->orderByDesc('id')
+            ->first();
+
+        $fields = $source
+            ? $this->kgFields($source, $dispatch)
+            : ($dispatch ? $this->kgFields($dispatch) : null);
+        if ($fields === null || $this->positiveNumber($fields['dispatch_kg']) === null) {
+            return;
+        }
+
+        $item->update($fields);
+        $item->refresh();
+    }
+
+    private function positiveNumber(mixed $value): ?float
+    {
+        if ($value === null || $value === '' || ! is_numeric($value)) {
+            return null;
+        }
+
+        $number = round((float) $value, 2);
+
+        return $number > 0 ? $number : null;
+    }
+
     private static function blankToNull(mixed $value): ?string
     {
         $value = trim((string) ($value ?? ''));
@@ -1863,23 +2160,30 @@ class WeeklyReportService
         return $value === '' ? null : $value;
     }
 
-    private function minimumTripUnitPrice(int $tripId, float $fallback): float
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function resolveListingUnitPrice(WeeklyReportItem $item, OrderItem $orderItem, array $data): ?float
     {
-        $weeklyPrices = WeeklyReportItem::query()
-            ->where('dispatch_trip_id', $tripId)
-            ->with('orderItem:id,unit_price')
-            ->get()
-            ->map(fn (WeeklyReportItem $row) => (float) ($row->orderItem?->unit_price ?? 0));
+        if (($item->line_role ?: '') !== 'sub') {
+            return null;
+        }
 
-        $dispatchPrices = DispatchManagement::query()
-            ->where('dispatch_trip_id', $tripId)
-            ->with('orderItem:id,unit_price')
-            ->get()
-            ->map(fn (DispatchManagement $row) => (float) ($row->orderItem?->unit_price ?? 0));
+        $item->loadMissing('product:id,price');
+        $posted = array_key_exists('unit_price', $data) ? (float) $data['unit_price'] : 0.0;
+        $stored = (float) ($item->unit_price ?? 0);
+        $productPrice = (float) ($item->product?->price ?? 0);
+        $price = $posted > 0
+            ? $posted
+            : ($stored > 0 ? $stored : ($productPrice > 0 ? $productPrice : (float) $orderItem->unit_price));
 
-        $prices = $weeklyPrices->merge($dispatchPrices)->filter(fn (float $price) => $price > 0);
+        if ($price <= 0) {
+            throw ValidationException::withMessages([
+                'unit_price' => 'Enter a price for the sub product.',
+            ]);
+        }
 
-        return $prices->isEmpty() ? $fallback : (float) $prices->min();
+        return round($price, 2);
     }
 
     private function syncSharedTripFields(WeeklyReportItem $item): void
@@ -1966,7 +2270,9 @@ class WeeklyReportService
         $quantity = 0;
         foreach ($prepared['lines'] as $line) {
             $quantity += (int) $line['quantity'];
-            $gross += \App\Support\LessFreight::gross((int) $line['quantity'], (float) $line['item']->unit_price);
+            $gross += ! empty($line['dispatch_kg'])
+                ? round((float) $line['dispatch_kg'] * (float) $line['unit_price'], 2)
+                : \App\Support\LessFreight::gross((int) $line['quantity'], (float) $line['unit_price']);
         }
         $total = round(max(0, $gross - \App\Support\LessFreight::deduction($quantity, $prepared['freight'])) + $prepared['late_fee'], 2);
         if ((float) $partial > $total) {
@@ -1975,5 +2281,109 @@ class WeeklyReportService
                     .PaymentReceivableService::formatMoney($total).'.',
             ]);
         }
+    }
+
+    /**
+     * A confirmed trip can take a late fee for itself after payment is late.
+     * A fee already charged for an earlier dispatch stays on that earlier choice.
+     *
+     * @return array{allowed: bool, amount: float}
+     */
+    public function ownTripLateFeeState(DispatchTrip $trip): array
+    {
+        $trip->loadMissing('dispatches');
+        $summary = $this->receivableService->summarizeTrip($trip);
+        $ownIds = $trip->dispatches->pluck('id')->map(fn ($id) => (int) $id);
+        $linked = $trip->late_fee_dispatch_id ? (int) $trip->late_fee_dispatch_id : null;
+        $allowed = $trip->dispatches->isNotEmpty()
+            && (int) $trip->status !== DispatchManagement::STATUS_PAID
+            && (int) $summary['overdue_days'] > 0
+            && ($linked === null || $ownIds->contains($linked));
+
+        return [
+            'allowed' => $allowed,
+            'amount' => round((float) ($trip->accrued_late_fee ?? 0), 2),
+        ];
+    }
+
+    public function saveOwnTripLateFee(DispatchTrip $trip, mixed $amount): void
+    {
+        $state = $this->ownTripLateFeeState($trip);
+        if (! $state['allowed']) {
+            throw ValidationException::withMessages([
+                'accrued_late_fee' => 'A late fee for this same trip can be added only after payment is late, and only while the trip is unpaid or partial.',
+            ]);
+        }
+
+        $fee = $this->receivableService->resolveManualLateFee($amount, (float) ($trip->accrued_late_fee ?? 0));
+        $summary = $this->receivableService->summarizeTrip($trip);
+        $newTotal = round(max(0, (float) $summary['base_amount']) + $fee, 2);
+        if ((int) $trip->status === DispatchManagement::STATUS_PARTIAL
+            && (float) ($trip->partial_paid_amount ?? 0) > $newTotal) {
+            throw ValidationException::withMessages([
+                'accrued_late_fee' => 'Late fee cannot make the trip total lower than the amount already paid.',
+            ]);
+        }
+
+        $leadId = (int) $trip->dispatches->min('id');
+        $trip->update([
+            'accrued_late_fee' => $fee,
+            'late_fee_dispatch_id' => $fee > 0 ? $leadId : null,
+            'late_fee_source' => $fee > 0 ? PaymentReceivableService::LATE_FEE_SOURCE_MANUAL : null,
+        ]);
+    }
+
+    /**
+     * Older dispatches and retail rows keep their own late fee.
+     * A soda trip line is excluded because the trip owns the fee.
+     *
+     * @return array{allowed: bool, amount: float}
+     */
+    public function ownDispatchLateFeeState(DispatchManagement $dispatch): array
+    {
+        $dispatch->loadMissing('order:id,order_type,payment_type');
+        $retail = (bool) $dispatch->order?->isRetail();
+        if ($dispatch->dispatch_trip_id && ! $retail) {
+            return ['allowed' => false, 'amount' => 0.0];
+        }
+        if ($retail && ($dispatch->order->payment_type ?? 'cash') !== PaymentReceivableService::PAYMENT_TYPE_CREDIT) {
+            return ['allowed' => false, 'amount' => round((float) ($dispatch->accrued_late_fee ?? 0), 2)];
+        }
+
+        $linked = $dispatch->late_fee_dispatch_id ? (int) $dispatch->late_fee_dispatch_id : null;
+        $allowed = (int) $dispatch->status !== DispatchManagement::STATUS_PAID
+            && $this->receivableService->overdueDays($dispatch) > 0
+            && ($linked === null || $linked === (int) $dispatch->id);
+
+        return [
+            'allowed' => $allowed,
+            'amount' => round((float) ($dispatch->accrued_late_fee ?? 0), 2),
+        ];
+    }
+
+    public function saveOwnDispatchLateFee(DispatchManagement $dispatch, mixed $amount): void
+    {
+        $state = $this->ownDispatchLateFeeState($dispatch);
+        if (! $state['allowed']) {
+            throw ValidationException::withMessages([
+                'accrued_late_fee' => 'A late fee for this same dispatch can be added only after payment is late, and only while it is unpaid or partial.',
+            ]);
+        }
+
+        $fee = $this->receivableService->resolveManualLateFee($amount, (float) ($dispatch->accrued_late_fee ?? 0));
+        $dispatch->accrued_late_fee = $fee;
+        $total = $this->receivableService->totalReceivable($dispatch);
+        if ((int) $dispatch->status === DispatchManagement::STATUS_PARTIAL
+            && (float) ($dispatch->partial_paid_amount ?? 0) > $total) {
+            throw ValidationException::withMessages([
+                'accrued_late_fee' => 'Late fee cannot make the total lower than the amount already paid.',
+            ]);
+        }
+
+        $dispatch->update([
+            'accrued_late_fee' => $fee,
+            'late_fee_dispatch_id' => $fee > 0 ? (int) $dispatch->id : null,
+            'late_fee_source' => $fee > 0 ? PaymentReceivableService::LATE_FEE_SOURCE_MANUAL : null,
+        ]);
     }
 }
