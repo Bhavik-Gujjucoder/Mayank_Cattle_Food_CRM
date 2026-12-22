@@ -152,15 +152,42 @@ class OrderManagement extends Model
 
     /**
      * Listing Ordered / Pending / Dispatched for every line on the order.
+     * A product filter keeps only that product's lines.
      *
      * @return array{ordered: string, pending: string, dispatched: string, pending_open: bool}
      */
-    public function listingQtySummary(): array
+    public function listingQtySummary(?int $productId = null): array
     {
-        $mode = $this->bookingMode();
-        $pendingOpen = $this->pendingLineItemCount() > 0;
+        $items = $productId
+            ? $this->items->filter(fn ($item) => (int) $item->product_id === $productId)->values()
+            : $this->items;
 
-        if ($mode === 'mixed' || ($mode === 'qty' && $this->qtyUnitsDiffer())) {
+        if ($items->isEmpty()) {
+            return [
+                'ordered' => '—',
+                'pending' => '—',
+                'dispatched' => '—',
+                'pending_open' => false,
+            ];
+        }
+
+        $kgCount = $items->filter(fn ($item) => $item->usesKgContract())->count();
+        $mode = $kgCount === 0 ? 'qty' : ($kgCount === $items->count() ? 'kg' : 'mixed');
+        $unitsDiffer = $items
+            ->map(fn ($item) => (string) ($item->product?->unit ?? ''))
+            ->filter()
+            ->unique()
+            ->count() > 1;
+        $kg = app(\App\Services\KgContract::class);
+        $pendingOpen = $items->contains(function ($item) use ($kg) {
+            if ($item->usesKgContract()) {
+                return $kg->pendingKg($item) > 0;
+            }
+
+            return $item->pendingQty() > 0;
+        });
+
+        if ($mode === 'mixed' || ($mode === 'qty' && $unitsDiffer)) {
             return [
                 'ordered' => 'Mixed',
                 'pending' => 'Mixed',
@@ -169,11 +196,10 @@ class OrderManagement extends Model
             ];
         }
 
-        $kg = app(\App\Services\KgContract::class);
         if ($mode === 'kg') {
-            $ordered = (float) $this->items->sum(fn ($item) => $kg->contractKg($item));
-            $dispatched = (float) $this->items->sum(fn ($item) => $kg->dispatchedKg($item));
-            $pending = (float) $this->items->sum(fn ($item) => $kg->pendingKg($item));
+            $ordered = (float) $items->sum(fn ($item) => $kg->contractKg($item));
+            $dispatched = (float) $items->sum(fn ($item) => $kg->dispatchedKg($item));
+            $pending = (float) $items->sum(fn ($item) => $kg->pendingKg($item));
 
             return [
                 'ordered' => $kg->formatKg($ordered),
@@ -186,7 +212,7 @@ class OrderManagement extends Model
         $ordered = 0;
         $dispatched = 0;
         $pending = 0;
-        foreach ($this->items as $item) {
+        foreach ($items as $item) {
             $lineOrdered = (int) $item->qty;
             $lineDispatched = $item->dispatchedQty();
             $ordered += $lineOrdered;

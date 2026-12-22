@@ -292,11 +292,72 @@
         font-weight: 600;
         font-size: 0.8rem;
     }
+    .order-card-section {
+        background: #fff;
+        border: 1px solid #e4e7ec;
+        border-radius: 10px;
+        padding: 14px 16px 4px;
+        margin-bottom: 1rem;
+        box-shadow: 0 1px 3px rgba(16, 24, 40, 0.06);
+    }
+    .order-card-mode {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px;
+        margin-bottom: 12px;
+        background: #f2f4f7;
+        border-radius: 8px;
+    }
+    .order-card-mode .form-check {
+        margin: 0;
+        padding: 0;
+        min-height: 0;
+    }
+    .order-card-mode .form-check-input {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+    }
+    .order-card-mode .form-check-label {
+        display: inline-block;
+        margin: 0;
+        padding: 6px 16px;
+        border-radius: 6px;
+        font-weight: 600;
+        color: #475467;
+        cursor: pointer;
+    }
+    .order-card-mode .form-check-input:checked + .form-check-label {
+        background: #fff;
+        color: #1d4ed8;
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.1);
+    }
+    .order-card-section .detials-gc-user {
+        margin-left: -8px;
+        margin-right: -8px;
+    }
+    .order-card-section .detials-gc-user > [class*="col-"] {
+        padding-left: 8px;
+        padding-right: 8px;
+    }
 </style>
 @endsection
 
-<div class="row detials-gc-user">
-    <div class="col-lg-4 col-sm-6 d-flex">
+<div class="order-card-section">
+    <div class="order-card-mode">
+        <div class="form-check form-check-inline">
+            <input class="form-check-input" type="radio" name="order_card_mode" id="orderCardQty" value="qty" checked>
+            <label class="form-check-label" for="orderCardQty">QTY</label>
+        </div>
+        <div class="form-check form-check-inline">
+            <input class="form-check-input" type="radio" name="order_card_mode" id="orderCardKg" value="kg">
+            <label class="form-check-label" for="orderCardKg">Contract KG</label>
+        </div>
+    </div>
+
+    <div class="row detials-gc-user" id="orderBagCards">
+    <div class="col-lg-4 col-sm-6 d-flex order-card-qty">
         <div class="card flex-fill total-dealers">
             <div class="card-body">
                 <div class="d-flex align-items-center justify-content-between">
@@ -313,7 +374,7 @@
             </div>
         </div>
     </div>
-    <div class="col-lg-4 col-sm-6 d-flex">
+    <div class="col-lg-4 col-sm-6 d-flex order-card-qty">
         <div class="card flex-fill total-soda-order">
             <div class="card-body">
                 <div class="d-flex align-items-center justify-content-between">
@@ -330,7 +391,7 @@
             </div>
         </div>
     </div>
-    <div class="col-lg-4 col-sm-6 d-flex">
+    <div class="col-lg-4 col-sm-6 d-flex order-card-qty">
         <div class="card flex-fill total-dispatch-request">
             <div class="card-body">
                 <div class="d-flex align-items-center justify-content-between">
@@ -346,6 +407,58 @@
                 </div>
             </div>
         </div>
+    </div>
+    <div class="col-lg-4 col-sm-6 d-none order-card-kg">
+        <div class="card flex-fill total-dealers">
+            <div class="card-body">
+                <div class="d-flex align-items-center justify-content-between">
+                    <span class="avatar avatar-md rounded bg-dark mb-3">
+                        <i class="ti ti-weight fs-16"></i>
+                    </span>
+                </div>
+                <div class="d-flex align-items-center justify-content-between">
+                    <div>
+                        <h2 class="mb-1" id="totalKgs">0</h2>
+                        <p class="fs-13">Total number of kgs</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-4 col-sm-6 d-none order-card-kg">
+        <div class="card flex-fill total-soda-order">
+            <div class="card-body">
+                <div class="d-flex align-items-center justify-content-between">
+                    <span class="avatar avatar-md rounded bg-dark mb-3">
+                        <i class="ti ti-truck fs-16"></i>
+                    </span>
+                </div>
+                <div class="d-flex align-items-center justify-content-between">
+                    <div>
+                        <h2 class="mb-1" id="dispatchedKgs">0</h2>
+                        <p class="fs-13">Total number of dispatch kgs</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-4 col-sm-6 d-none order-card-kg">
+        <div class="card flex-fill total-dispatch-request">
+            <div class="card-body">
+                <div class="d-flex align-items-center justify-content-between">
+                    <span class="avatar avatar-md rounded bg-dark mb-3">
+                        <i class="ti ti-clock-hour-4 fs-16"></i>
+                    </span>
+                </div>
+                <div class="d-flex align-items-center justify-content-between">
+                    <div>
+                        <h2 class="mb-1" id="pendingKgs">0</h2>
+                        <p class="fs-13">Total number of pending kgs</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
     </div>
 </div>
 
@@ -668,19 +781,25 @@
             var id   = data.id;
             expandedOrderIds.add(id);
 
-            if (orderDetailHtmlCache.has(id)) {
-                row.child(orderDetailHtmlCache.get(id)).show();
+            var productId = $('#productFilter').val() || 'all';
+            var cacheKey = id + ':' + productId;
+
+            if (orderDetailHtmlCache.has(cacheKey)) {
+                row.child(orderDetailHtmlCache.get(cacheKey)).show();
                 applyExpandedRowUi(row);
                 return;
             }
 
             var url = orderListItemsDetailUrl.replace('__ORDER__', id);
+            if (productId && productId !== 'all') {
+                url += (url.indexOf('?') >= 0 ? '&' : '?') + 'product_id=' + encodeURIComponent(productId);
+            }
             $.getJSON(url)
                 .done(function(res) {
                     if (!res.html) {
                         return;
                     }
-                    orderDetailHtmlCache.set(id, res.html);
+                    orderDetailHtmlCache.set(cacheKey, res.html);
                     row.child(res.html).show();
                     applyExpandedRowUi(row);
                 })
@@ -713,9 +832,10 @@
         function restoreExpandedOrderRows() {
             order_table.rows({ page: 'current' }).every(function() {
                 var id = this.data().id;
-                if (expandedOrderIds.has(id) && orderDetailHtmlCache.has(id)) {
+                var cacheKey = id + ':' + ($('#productFilter').val() || 'all');
+                if (expandedOrderIds.has(id) && orderDetailHtmlCache.has(cacheKey)) {
                     if (!this.child.isShown()) {
-                        this.child(orderDetailHtmlCache.get(id)).show();
+                        this.child(orderDetailHtmlCache.get(cacheKey)).show();
                         applyExpandedRowUi(this);
                     }
                 }
@@ -780,12 +900,29 @@
             return Number(value || 0).toLocaleString('en-IN');
         }
 
+        function formatKgCount(value) {
+            return Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+        }
+
         $('#order_table').on('xhr.dt', function (e, settings, json) {
             var summary = (json && json.bag_summary) || {};
+            var kgSummary = (json && json.kg_summary) || {};
             $('#totalBags').text(formatBagCount(summary.ordered));
             $('#dispatchedBags').text(formatBagCount(summary.dispatched));
             $('#pendingBags').text(formatBagCount(summary.pending));
+            $('#totalKgs').text(formatKgCount(kgSummary.ordered));
+            $('#dispatchedKgs').text(formatKgCount(kgSummary.dispatched));
+            $('#pendingKgs').text(formatKgCount(kgSummary.pending));
         });
+
+        function applyOrderCardMode() {
+            var showKg = $('input[name="order_card_mode"]:checked').val() === 'kg';
+            $('.order-card-qty').toggleClass('d-none', showKg).toggleClass('d-flex', !showKg);
+            $('.order-card-kg').toggleClass('d-none', !showKg).toggleClass('d-flex', showKg);
+        }
+
+        $(document).on('change', 'input[name="order_card_mode"]', applyOrderCardMode);
+        applyOrderCardMode();
 
         var order_table = $('#order_table').DataTable($.extend({}, dataTablePageMemory('#order_table', [
             { selector: '#broker_id', key: 'broker_id', select2: true },
@@ -1026,6 +1163,7 @@
 
         /* Broker / Brand / Dealer filters */
         $('#paymentStatusFilter, #orderTypeFilter, #broker_id, #BrandId, #dealerFilter, #productFilter').on('change', function() {
+            orderDetailHtmlCache.clear();
             order_table.draw();
         });
 
@@ -1057,6 +1195,7 @@
 
             $('.search-dropdown').trigger('change.select2');
             expandedOrderIds.clear();
+            orderDetailHtmlCache.clear();
             order_table.draw();
         });
 

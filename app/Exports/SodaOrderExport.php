@@ -33,8 +33,9 @@ class SodaOrderExport implements FromArray, WithColumnWidths, WithEvents, WithSt
         array $summary,
         Collection $orders,
         private string $title,
+        private ?int $productId = null,
     ) {
-        $layout = SodaOrderExportRows::excel($summary, $orders, $title);
+        $layout = SodaOrderExportRows::excel($summary, $orders, $title, $productId);
         $this->rows = $layout['rows'];
         $this->kinds = $layout['kinds'];
     }

@@ -358,6 +358,15 @@ describe('index', function () {
             ->assertSee('Total number of bags')
             ->assertSee('Total number of dispatch bags')
             ->assertSee('Total number of pending bags')
+            ->assertSee('Total number of kgs')
+            ->assertSee('Total number of dispatch kgs')
+            ->assertSee('Total number of pending kgs')
+            ->assertSee('id="orderCardQty"', false)
+            ->assertSee('id="orderCardKg"', false)
+            ->assertSee('>QTY</label>', false)
+            ->assertSee('>Contract KG</label>', false)
+            ->assertSee('order-card-kg', false)
+            ->assertSee('order-card-section', false)
             ->assertSee('All Products')
             ->assertDontSee('Full Export')
             ->assertSee('Export Excel');
@@ -637,6 +646,187 @@ describe('index', function () {
             'dispatched' => 4,
             'pending' => 11,
         ]);
+
+        expect($all->json('kg_summary'))->toBe([
+            'ordered' => 0,
+            'dispatched' => 0,
+            'pending' => 0,
+        ]);
+    });
+
+    it('returns contract kg totals for the filtered order list and leaves qty lines on the bag cards', function () {
+        $brand = mkOrdBrand();
+        $broker = mkOrdBroker();
+        $dealer = mkOrdDealer($broker->id, $brand->id);
+        $product = mkOrdProduct($brand->id);
+        $actor = ordActor(['view-order']);
+        $transporter = User::factory()->create(['status' => 1]);
+
+        $kgOrder = mkOrder($broker->id, $brand->id, $dealer->id, [
+            'order_date' => '2026-01-15',
+            'payment_status' => 'unpaid',
+        ]);
+        $kgLine = mkOrderItem($kgOrder->id, $product->id, [
+            'qty' => 0,
+            'contract_qty_kg' => 1000,
+        ]);
+        DispatchManagement::create([
+            'order_id' => $kgOrder->id,
+            'order_item_id' => $kgLine->id,
+            'product_id' => $product->id,
+            'no_of_bags' => 5,
+            'bag_kg' => 40,
+            'dispatch_kg' => 200,
+            'line_role' => 'main',
+            'dispatch_date' => '2026-01-16',
+            'transport_id' => $transporter->id,
+            'truck_number' => 'GJ01AA1234',
+            'driver_contact' => '9876543210',
+            'status' => 0,
+            'accrued_late_fee' => 0,
+        ]);
+
+        $qtyOrder = mkOrder($broker->id, $brand->id, $dealer->id, [
+            'order_date' => '2026-01-20',
+            'payment_status' => 'paid',
+        ]);
+        mkOrderItem($qtyOrder->id, $product->id, ['qty' => 12]);
+
+        $base = route('order.index').'?date_from=2026-01-01&date_to=2026-03-01';
+
+        $all = actingAs($actor)
+            ->getJson($base, ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertOk();
+
+        expect($all->json('bag_summary'))->toBe([
+            'ordered' => 12,
+            'dispatched' => 0,
+            'pending' => 12,
+        ])->and($all->json('kg_summary'))->toBe([
+            'ordered' => 1000,
+            'dispatched' => 200,
+            'pending' => 800,
+        ]);
+
+        $paidOnly = actingAs($actor)
+            ->getJson($base.'&payment_status=paid', ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertOk();
+
+        expect($paidOnly->json('bag_summary'))->toBe([
+            'ordered' => 12,
+            'dispatched' => 0,
+            'pending' => 12,
+        ])->and($paidOnly->json('kg_summary'))->toBe([
+            'ordered' => 0,
+            'dispatched' => 0,
+            'pending' => 0,
+        ]);
+    });
+
+    it('counts only the selected product lines on listing cards, rows, details, and export', function () {
+        $brand = mkOrdBrand();
+        $broker = mkOrdBroker();
+        $dealer = mkOrdDealer($broker->id, $brand->id);
+        $nafed = mkOrdProduct($brand->id, ['name' => 'COTTON CAKE NAFED 50 KG JADO']);
+        $plastic = mkOrdProduct($brand->id, ['name' => 'COTTON CAKE PLASTIC 40 KG JADO']);
+        $bags = mkOrdProduct($brand->id, ['name' => 'Bag Feed']);
+        $actor = ordActor(['view-order']);
+        $transporter = User::factory()->create(['status' => 1]);
+
+        $order = mkOrder($broker->id, $brand->id, $dealer->id, [
+            'unique_order_id' => 'ORD/PRODUCT-FILTER',
+            'order_date' => '2026-01-15',
+            'payment_status' => 'unpaid',
+        ]);
+        $nafedLine = mkOrderItem($order->id, $nafed->id, [
+            'qty' => 0,
+            'contract_qty_kg' => 44000,
+            'unit_price' => 1800,
+            'total_price' => 79200000,
+        ]);
+        mkOrderItem($order->id, $plastic->id, [
+            'qty' => 0,
+            'contract_qty_kg' => 40000,
+            'unit_price' => 2000,
+            'total_price' => 80000000,
+        ]);
+        mkOrderItem($order->id, $bags->id, [
+            'qty' => 20,
+            'unit_price' => 100,
+            'total_price' => 2000,
+        ]);
+        DispatchManagement::create([
+            'order_id' => $order->id,
+            'order_item_id' => $nafedLine->id,
+            'product_id' => $nafed->id,
+            'no_of_bags' => 100,
+            'bag_kg' => 50,
+            'dispatch_kg' => 5000,
+            'line_role' => 'main',
+            'dispatch_date' => '2026-01-16',
+            'transport_id' => $transporter->id,
+            'truck_number' => 'GJ01AA1234',
+            'driver_contact' => '9876543210',
+            'status' => 0,
+            'accrued_late_fee' => 0,
+        ]);
+
+        $base = route('order.index').'?date_from=2026-01-01&date_to=2026-03-01';
+
+        $all = actingAs($actor)
+            ->getJson($base, ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertOk();
+
+        expect($all->json('kg_summary'))->toBe([
+            'ordered' => 84000,
+            'dispatched' => 5000,
+            'pending' => 79000,
+        ])->and($all->json('bag_summary'))->toBe([
+            'ordered' => 20,
+            'dispatched' => 0,
+            'pending' => 20,
+        ])->and($all->json('data.0.first_ordered'))->toContain('Mixed');
+
+        $filtered = actingAs($actor)
+            ->getJson($base.'&product_id='.$nafed->id, ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertOk();
+
+        expect($filtered->json('recordsTotal'))->toBe(1)
+            ->and($filtered->json('kg_summary'))->toBe([
+                'ordered' => 44000,
+                'dispatched' => 5000,
+                'pending' => 39000,
+            ])->and($filtered->json('bag_summary'))->toBe([
+                'ordered' => 0,
+                'dispatched' => 0,
+                'pending' => 0,
+            ])->and($filtered->json('data.0.first_ordered'))->toContain('44000 KG')
+            ->and($filtered->json('data.0.first_dispatched'))->toContain('5000 KG')
+            ->and($filtered->json('data.0.first_pending'))->toContain('39000 KG')
+            ->and($filtered->json('data.0.first_ordered'))->toContain('COTTON CAKE NAFED 50 KG JADO');
+
+        $detail = actingAs($actor)
+            ->getJson(route('order.listItemsDetail', $order).'?product_id='.$nafed->id)
+            ->assertOk();
+
+        expect($detail->json('html'))->toContain('COTTON CAKE NAFED 50 KG JADO')
+            ->and($detail->json('html'))->not->toContain('COTTON CAKE PLASTIC 40 KG JADO')
+            ->and($detail->json('html'))->not->toContain('Bag Feed');
+
+        $export = actingAs($actor)->get(route('order.export', [
+            'date_from' => '2026-01-01',
+            'date_to' => '2026-03-01',
+            'product_id' => $nafed->id,
+        ]));
+        $export->assertOk();
+        $exportText = sodaSheetText(sodaWorkbook($export)->getSheet(0));
+        $bagRow = collect(sodaWorkbook($export)->getSheet(0)->toArray())
+            ->first(fn ($row) => ($row[0] ?? '') === 'Total number of bags');
+
+        expect($exportText)->toContain('COTTON CAKE NAFED 50 KG JADO')
+            ->and(str_contains($exportText, 'COTTON CAKE PLASTIC 40 KG JADO'))->toBeFalse()
+            ->and(str_contains($exportText, 'Bag Feed'))->toBeFalse()
+            ->and((int) $bagRow[1])->toBe(0);
     });
 
     it('defaults listing to current financial year by order_date plus older pending orders', function () {

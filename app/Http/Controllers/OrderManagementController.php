@@ -65,7 +65,12 @@ class OrderManagementController extends Controller
             ]);
 
             $receivableService = app(PaymentReceivableService::class);
-            $bagSummary = $this->bagSummary(clone $query);
+            $productId = $this->activeProductFilterId($request);
+            $qtyTitle = $productId
+                ? (string) (Product::query()->whereKey($productId)->value('name') ?: 'Selected product')
+                : 'All products on this order';
+            $bagSummary = $this->bagSummary(clone $query, $productId);
+            $kgSummary = $this->kgSummary(clone $query, $productId);
 
             return DataTables::of($query)
                 ->addIndexColumn()
@@ -114,30 +119,30 @@ class OrderManagementController extends Controller
                         . '<div class="ol-amount-avg text-muted">' . e($avg) . '</div>'
                         . '</div>';
                 })
-                ->addColumn('first_ordered', function ($row) {
+                ->addColumn('first_ordered', function ($row) use ($productId, $qtyTitle) {
                     if ($row->items->isEmpty()) {
                         return '—';
                     }
-                    $summary = $row->listingQtySummary();
+                    $summary = $row->listingQtySummary($productId);
 
-                    return '<span title="All products on this order">'.e($summary['ordered']).'</span>';
+                    return '<span title="'.e($qtyTitle).'">'.e($summary['ordered']).'</span>';
                 })
-                ->addColumn('first_pending', function ($row) {
+                ->addColumn('first_pending', function ($row) use ($productId, $qtyTitle) {
                     if ($row->items->isEmpty()) {
                         return '—';
                     }
-                    $summary = $row->listingQtySummary();
+                    $summary = $row->listingQtySummary($productId);
 
-                    return '<span class="'.($summary['pending_open'] ? 'ol-badge-pending' : 'ol-badge-done').'" title="All products on this order">'
+                    return '<span class="'.($summary['pending_open'] ? 'ol-badge-pending' : 'ol-badge-done').'" title="'.e($qtyTitle).'">'
                         .e($summary['pending']).'</span>';
                 })
-                ->addColumn('first_dispatched', function ($row) {
+                ->addColumn('first_dispatched', function ($row) use ($productId, $qtyTitle) {
                     if ($row->items->isEmpty()) {
                         return '—';
                     }
-                    $summary = $row->listingQtySummary();
+                    $summary = $row->listingQtySummary($productId);
 
-                    return '<span class="ol-badge-dispatched" title="All products on this order">'
+                    return '<span class="ol-badge-dispatched" title="'.e($qtyTitle).'">'
                         .e($summary['dispatched']).'</span>';
                 })
                 ->addColumn('has_return', fn ($row) => $row->creditNotes->isNotEmpty() ? 1 : 0)
@@ -264,6 +269,7 @@ class OrderManagementController extends Controller
                     'checkbox', 'payment_status', 'order_status', 'action',
                 ])
                 ->with('bag_summary', $bagSummary)
+                ->with('kg_summary', $kgSummary)
                 ->make(true);
         }
 
@@ -275,15 +281,37 @@ class OrderManagementController extends Controller
         return view('order_management.index', $data);
     }
 
-    public function listItemsDetail(OrderManagement $order)
+    public function listItemsDetail(Request $request, OrderManagement $order)
     {
         $query = OrderManagement::with(['items.product', 'items.dispatches.trip', 'creditAllocation'])
             ->whereKey($order->id);
         SalesScope::scopeOrders($query);
         $order = $query->firstOrFail();
 
+        $productId = $this->activeProductFilterId($request);
+        if ($productId) {
+            $order->setRelation(
+                'items',
+                $order->items->filter(fn ($item) => (int) $item->product_id === $productId)->values()
+            );
+        }
+
+        $returns = \App\Models\CreditNote::query()->forDisplay()->where('order_id', $order->id);
+        if ($productId) {
+            $itemIds = $order->items->pluck('id');
+            $returns->where(function ($notes) use ($itemIds, $productId) {
+                $notes->whereIn('order_item_id', $itemIds)
+                    ->orWhere(function ($fallback) use ($productId) {
+                        $fallback->whereNull('order_item_id')->where('product_id', $productId);
+                    });
+            });
+        }
+
         return response()->json([
-            'html' => view('order_management.partials.list-items-detail', ['order' => $order])->render(),
+            'html' => view('order_management.partials.list-items-detail', [
+                'order' => $order,
+                'returns' => $returns->get(),
+            ])->render(),
         ]);
     }
 
@@ -1104,8 +1132,10 @@ class OrderManagementController extends Controller
             return redirect()->back()->with('error', 'No records found to export for the current filters.');
         }
 
+        $productId = $this->activeProductFilterId($request);
+
         return Excel::download(
-            new SodaOrderExport($this->bagSummary(clone $query), $this->ordersForExport($query), $this->exportTitle($request, false)),
+            new SodaOrderExport($this->bagSummary(clone $query, $productId), $this->ordersForExport($query), $this->exportTitle($request, false), $productId),
             $this->exportBasename($request, false) . '.xlsx'
         );
     }
@@ -1117,11 +1147,14 @@ class OrderManagementController extends Controller
             return redirect()->back()->with('error', 'No records found to export for the current filters.');
         }
 
+        $productId = $this->activeProductFilterId($request);
+
         return $this->downloadOrderPdf(
-            $this->bagSummary(clone $query),
+            $this->bagSummary(clone $query, $productId),
             $this->ordersForExport($query),
             $this->exportTitle($request, false),
-            $this->exportBasename($request, false) . '.pdf'
+            $this->exportBasename($request, false) . '.pdf',
+            $productId
         );
     }
 
@@ -1171,10 +1204,10 @@ class OrderManagementController extends Controller
      * @param  array{ordered: int, dispatched: int, pending: int}  $summary
      * @param  \Illuminate\Support\Collection<int, OrderManagement>  $orders
      */
-    private function downloadOrderPdf($summary, $orders, string $title, string $filename)
+    private function downloadOrderPdf($summary, $orders, string $title, string $filename, ?int $productId = null)
     {
         ini_set('memory_limit', '512M');
-        $simple = SodaOrderExportRows::simple($summary, $orders);
+        $simple = SodaOrderExportRows::simple($summary, $orders, $productId);
         $orderCount = $orders->count();
         $orders->each(fn ($order) => $order->unsetRelations());
 
@@ -1281,13 +1314,9 @@ class OrderManagementController extends Controller
             $query->where('payment_status', $status);
         }
 
-        $productId = $request->input('product_id');
-        if ($productId !== null && $productId !== '' && $productId !== 'all') {
-            $productId = (int) $productId;
-            $isActiveProduct = Product::query()->where('status', 1)->whereKey($productId)->exists();
-            if ($isActiveProduct) {
-                $query->whereHas('items', fn (Builder $items) => $items->where('product_id', $productId));
-            }
+        $productId = $this->activeProductFilterId($request);
+        if ($productId) {
+            $query->whereHas('items', fn (Builder $items) => $items->where('product_id', $productId));
         }
 
         return $query;
@@ -1310,38 +1339,53 @@ class OrderManagementController extends Controller
         $query->where('order_type', $type);
     }
 
+    private function activeProductFilterId(Request $request): ?int
+    {
+        $productId = $request->input('product_id');
+        if ($productId === null || $productId === '' || $productId === 'all') {
+            return null;
+        }
+
+        $productId = (int) $productId;
+
+        return Product::query()->where('status', 1)->whereKey($productId)->exists()
+            ? $productId
+            : null;
+    }
+
     /**
      * Bag totals for every order matching the current list filters, not just the current page.
      *
      * @param  Builder<OrderManagement>  $orders
      * @return array{ordered: int, dispatched: int, pending: int}
      */
-    private function bagSummary(Builder $orders): array
+    private function bagSummary(Builder $orders, ?int $productId = null): array
     {
         $orderIds = fn () => (clone $orders)->reorder()->select('order_management.id');
 
-        $ordered = (int) OrderItem::query()
+        $qtyItems = fn () => OrderItem::query()
             ->whereIn('order_id', $orderIds())
-            ->sum('qty');
+            ->when($productId, fn (Builder $items) => $items->where('product_id', $productId))
+            ->where(function (Builder $items) {
+                $items->whereNull('contract_qty_kg')
+                    ->orWhere('contract_qty_kg', '<=', 0);
+            });
 
-        $itemIds = OrderItem::query()
-            ->whereIn('order_id', $orderIds())
-            ->select('order_items.id');
+        $ordered = (int) $qtyItems()->sum('qty');
+
+        $itemIds = $qtyItems()->select('order_items.id');
 
         $dispatched = (int) DispatchManagement::query()
             ->whereIn('order_item_id', $itemIds)
             ->sum('no_of_bags');
         $returned = (int) \App\Models\CreditNote::query()
-            ->whereIn('order_item_id', OrderItem::query()
-                ->whereIn('order_id', $orderIds())
-                ->select('order_items.id'))
+            ->whereIn('order_item_id', $qtyItems()->select('order_items.id'))
             ->sum('bags');
         $dispatched = max(0, $dispatched - $returned);
 
         $clamp = DB::connection()->getDriverName() === 'sqlite' ? 'MAX' : 'GREATEST';
 
-        $pendingRow = OrderItem::query()
-            ->whereIn('order_id', $orderIds())
+        $pendingRow = $qtyItems()
             ->selectRaw("COALESCE(SUM({$clamp}(0, qty - COALESCE((
                 SELECT SUM(dm.no_of_bags)
                 FROM dispatch_management dm
@@ -1358,6 +1402,67 @@ class OrderManagementController extends Controller
             'ordered'    => $ordered,
             'dispatched' => $dispatched,
             'pending'    => (int) ($pendingRow->pending ?? 0),
+        ];
+    }
+
+    /**
+     * Contract KG totals for every order matching the current list filters.
+     * QTY lines stay on the bag cards.
+     *
+     * @param  Builder<OrderManagement>  $orders
+     * @return array{ordered: float, dispatched: float, pending: float}
+     */
+    private function kgSummary(Builder $orders, ?int $productId = null): array
+    {
+        $orderIds = fn () => (clone $orders)->reorder()->select('order_management.id');
+
+        $kgItems = fn () => OrderItem::query()
+            ->whereIn('order_id', $orderIds())
+            ->when($productId, fn (Builder $items) => $items->where('product_id', $productId))
+            ->where('contract_qty_kg', '>', 0);
+
+        $ordered = round((float) $kgItems()->sum('contract_qty_kg'), 2);
+        $itemIds = $kgItems()->select('order_items.id');
+
+        $dispatched = round((float) DispatchManagement::query()
+            ->whereIn('order_item_id', $itemIds)
+            ->sum('dispatch_kg'), 2);
+
+        $returned = round((float) DB::table('credit_notes')
+            ->join('dispatch_management', function ($join) {
+                $join->on('dispatch_management.id', '=', 'credit_notes.dispatch_id')
+                    ->whereNull('dispatch_management.deleted_at');
+            })
+            ->whereIn('credit_notes.order_item_id', $kgItems()->select('order_items.id'))
+            ->where('dispatch_management.dispatch_kg', '>', 0)
+            ->where('dispatch_management.bag_kg', '>', 0)
+            ->selectRaw('COALESCE(SUM(credit_notes.bags * dispatch_management.bag_kg), 0) as returned_kg')
+            ->value('returned_kg'), 2);
+
+        $dispatched = max(0, round($dispatched - $returned, 2));
+
+        $clamp = DB::connection()->getDriverName() === 'sqlite' ? 'MAX' : 'GREATEST';
+
+        $pendingRow = $kgItems()
+            ->selectRaw("COALESCE(SUM({$clamp}(0, contract_qty_kg - COALESCE((
+                SELECT SUM(dm.dispatch_kg)
+                FROM dispatch_management dm
+                WHERE dm.order_item_id = order_items.id
+                  AND dm.deleted_at IS NULL
+            ), 0) + COALESCE((
+                SELECT SUM(cn.bags * dm.bag_kg)
+                FROM credit_notes cn
+                INNER JOIN dispatch_management dm ON dm.id = cn.dispatch_id AND dm.deleted_at IS NULL
+                WHERE cn.order_item_id = order_items.id
+                  AND dm.dispatch_kg > 0
+                  AND dm.bag_kg > 0
+            ), 0))), 0) as pending")
+            ->first();
+
+        return [
+            'ordered'    => $ordered,
+            'dispatched' => $dispatched,
+            'pending'    => round((float) ($pendingRow->pending ?? 0), 2),
         ];
     }
 }

@@ -45,9 +45,9 @@ class SodaOrderExportRows
      * @param  Collection<int, OrderManagement>  $orders
      * @return array{rows: list<list<int|string>>, kinds: list<string>}
      */
-    public static function excel(array $summary, Collection $orders, string $title): array
+    public static function excel(array $summary, Collection $orders, string $title, ?int $productId = null): array
     {
-        $simple = self::simple($summary, $orders);
+        $simple = self::simple($summary, $orders, $productId);
         $rows = [];
         $kinds = [];
 
@@ -111,7 +111,7 @@ class SodaOrderExportRows
      *     soda: list<array{name: string, qty: string}>
      * }
      */
-    public static function simple(array $summary, Collection $orders): array
+    public static function simple(array $summary, Collection $orders, ?int $productId = null): array
     {
         $receivable = app(PaymentReceivableService::class);
         $lines = [];
@@ -138,9 +138,12 @@ class SodaOrderExportRows
                 self::money((float) ($due['total_balance_due'] ?? 0)),
             ];
 
-            $matched = [];
-            foreach ($order->items as $item) {
-                $matched[] = (int) $item->id;
+            $orderItemIds = $order->items->pluck('id')->map(fn ($id) => (int) $id)->all();
+            $items = $productId
+                ? $order->items->filter(fn ($item) => (int) $item->product_id === $productId)->values()
+                : $order->items;
+
+            foreach ($items as $item) {
                 $itemDispatches = $order->dispatches
                     ->filter(fn (DispatchManagement $dispatch) => (int) $dispatch->order_item_id === (int) $item->id)
                     ->values();
@@ -181,8 +184,13 @@ class SodaOrderExportRows
             }
 
             $orphans = $order->dispatches->reject(
-                fn (DispatchManagement $dispatch) => in_array((int) $dispatch->order_item_id, $matched, true)
+                fn (DispatchManagement $dispatch) => in_array((int) $dispatch->order_item_id, $orderItemIds, true)
             );
+            if ($productId) {
+                $orphans = $orphans->filter(
+                    fn (DispatchManagement $dispatch) => (int) $dispatch->product_id === $productId
+                );
+            }
             foreach ($orphans as $dispatch) {
                 $bags = (int) $dispatch->no_of_bags;
                 $lines[] = array_merge(

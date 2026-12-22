@@ -166,7 +166,7 @@
         @endif
         @include('sales.partials.reserved-credit', ['allocation' => $order->creditAllocation])
         @include('sales.partials.return-lines', [
-            'returns' => \App\Models\CreditNote::query()->forDisplay()->where('order_id', $order->id)->get(),
+            'returns' => $returns ?? \App\Models\CreditNote::query()->forDisplay()->where('order_id', $order->id)->get(),
         ])
     @endif
 </div>
