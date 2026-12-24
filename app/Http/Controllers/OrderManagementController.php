@@ -1206,7 +1206,7 @@ class OrderManagementController extends Controller
      */
     private function downloadOrderPdf($summary, $orders, string $title, string $filename, ?int $productId = null)
     {
-        ini_set('memory_limit', '20480M');
+        ini_set('memory_limit', '102400M');
         $simple = SodaOrderExportRows::simple($summary, $orders, $productId);
         $orderCount = $orders->count();
         $orders->each(fn ($order) => $order->unsetRelations());
