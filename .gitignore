@@ -21,6 +21,11 @@
 /public/storage
 /storage/*.key
 /storage/pail
+/storage/*
+!/storage/**/
+!/storage/**/.gitignore
+/bootstrap/cache/*
+!/bootstrap/cache/.gitignore
 /vendor
 Homestead.json
 Homestead.yaml
