@@ -65,14 +65,23 @@ class OrderManagementController extends Controller
             ]);
 
             $receivableService = app(PaymentReceivableService::class);
-            $productId = $this->activeProductFilterId($request);
-            $qtyTitle = $productId
-                ? (string) (Product::query()->whereKey($productId)->value('name') ?: 'Selected product')
+            $productIds = $this->activeProductFilterIds($request);
+            $qtyTitle = $productIds
+                ? Product::query()->whereKey($productIds)->orderBy('name')->pluck('name')->implode(', ')
                 : 'All products on this order';
-            $bagSummary = $this->bagSummary(clone $query, $productId);
-            $kgSummary = $this->kgSummary(clone $query, $productId);
+            $bagSummary = $this->bagSummary(clone $query, $productIds);
+            $kgSummary = $this->kgSummary(clone $query, $productIds);
+            $listCounts = $this->listCounts($query);
+
+            // The tabs only split the listing. Cards and exports cover both.
+            match ($request->input('list')) {
+                'active' => $query->notCompleted(),
+                'completed' => $query->completed(),
+                default => null,
+            };
 
             return DataTables::of($query)
+                ->skipAutoFilter() // scopedOrderQuery() already applied the search
                 ->addIndexColumn()
                 ->addColumn('expand_control', function ($row) {
                     return '<button type="button" class="btn btn-sm btn-light border-0 order-expand-btn" '
@@ -119,28 +128,28 @@ class OrderManagementController extends Controller
                         . '<div class="ol-amount-avg text-muted">' . e($avg) . '</div>'
                         . '</div>';
                 })
-                ->addColumn('first_ordered', function ($row) use ($productId, $qtyTitle) {
+                ->addColumn('first_ordered', function ($row) use ($productIds, $qtyTitle) {
                     if ($row->items->isEmpty()) {
                         return '—';
                     }
-                    $summary = $row->listingQtySummary($productId);
+                    $summary = $row->listingQtySummary($productIds);
 
                     return '<span title="'.e($qtyTitle).'">'.e($summary['ordered']).'</span>';
                 })
-                ->addColumn('first_pending', function ($row) use ($productId, $qtyTitle) {
+                ->addColumn('first_pending', function ($row) use ($productIds, $qtyTitle) {
                     if ($row->items->isEmpty()) {
                         return '—';
                     }
-                    $summary = $row->listingQtySummary($productId);
+                    $summary = $row->listingQtySummary($productIds);
 
                     return '<span class="'.($summary['pending_open'] ? 'ol-badge-pending' : 'ol-badge-done').'" title="'.e($qtyTitle).'">'
                         .e($summary['pending']).'</span>';
                 })
-                ->addColumn('first_dispatched', function ($row) use ($productId, $qtyTitle) {
+                ->addColumn('first_dispatched', function ($row) use ($productIds, $qtyTitle) {
                     if ($row->items->isEmpty()) {
                         return '—';
                     }
-                    $summary = $row->listingQtySummary($productId);
+                    $summary = $row->listingQtySummary($productIds);
 
                     return '<span class="ol-badge-dispatched" title="'.e($qtyTitle).'">'
                         .e($summary['dispatched']).'</span>';
@@ -270,6 +279,7 @@ class OrderManagementController extends Controller
                 ])
                 ->with('bag_summary', $bagSummary)
                 ->with('kg_summary', $kgSummary)
+                ->with('list_counts', $listCounts)
                 ->make(true);
         }
 
@@ -288,21 +298,21 @@ class OrderManagementController extends Controller
         SalesScope::scopeOrders($query);
         $order = $query->firstOrFail();
 
-        $productId = $this->activeProductFilterId($request);
-        if ($productId) {
+        $productIds = $this->activeProductFilterIds($request);
+        if ($productIds) {
             $order->setRelation(
                 'items',
-                $order->items->filter(fn ($item) => (int) $item->product_id === $productId)->values()
+                $order->items->whereIn('product_id', $productIds)->values()
             );
         }
 
         $returns = \App\Models\CreditNote::query()->forDisplay()->where('order_id', $order->id);
-        if ($productId) {
+        if ($productIds) {
             $itemIds = $order->items->pluck('id');
-            $returns->where(function ($notes) use ($itemIds, $productId) {
+            $returns->where(function ($notes) use ($itemIds, $productIds) {
                 $notes->whereIn('order_item_id', $itemIds)
-                    ->orWhere(function ($fallback) use ($productId) {
-                        $fallback->whereNull('order_item_id')->where('product_id', $productId);
+                    ->orWhere(function ($fallback) use ($productIds) {
+                        $fallback->whereNull('order_item_id')->whereIn('product_id', $productIds);
                     });
             });
         }
@@ -1132,10 +1142,10 @@ class OrderManagementController extends Controller
             return redirect()->back()->with('error', 'No records found to export for the current filters.');
         }
 
-        $productId = $this->activeProductFilterId($request);
+        $productIds = $this->activeProductFilterIds($request);
 
         return Excel::download(
-            new SodaOrderExport($this->bagSummary(clone $query, $productId), $this->ordersForExport($query), $this->exportTitle($request, false), $productId),
+            new SodaOrderExport($this->bagSummary(clone $query, $productIds), $this->ordersForExport($query), $this->exportTitle($request, false), $productIds),
             $this->exportBasename($request, false) . '.xlsx'
         );
     }
@@ -1147,14 +1157,14 @@ class OrderManagementController extends Controller
             return redirect()->back()->with('error', 'No records found to export for the current filters.');
         }
 
-        $productId = $this->activeProductFilterId($request);
+        $productIds = $this->activeProductFilterIds($request);
 
         return $this->downloadOrderPdf(
-            $this->bagSummary(clone $query, $productId),
+            $this->bagSummary(clone $query, $productIds),
             $this->ordersForExport($query),
             $this->exportTitle($request, false),
             $this->exportBasename($request, false) . '.pdf',
-            $productId
+            $productIds
         );
     }
 
@@ -1204,10 +1214,10 @@ class OrderManagementController extends Controller
      * @param  array{ordered: int, dispatched: int, pending: int}  $summary
      * @param  \Illuminate\Support\Collection<int, OrderManagement>  $orders
      */
-    private function downloadOrderPdf($summary, $orders, string $title, string $filename, ?int $productId = null)
+    private function downloadOrderPdf($summary, $orders, string $title, string $filename, array $productIds = [])
     {
         ini_set('memory_limit', '102400M');
-        $simple = SodaOrderExportRows::simple($summary, $orders, $productId);
+        $simple = SodaOrderExportRows::simple($summary, $orders, $productIds);
         $orderCount = $orders->count();
         $orders->each(fn ($order) => $order->unsetRelations());
 
@@ -1271,13 +1281,33 @@ class OrderManagementController extends Controller
 
         $query = $this->applyOrderIndexFilters($query, $request);
 
+        return $this->applyOrderSearch($query, $request);
+    }
+
+    /**
+     * One search for the listing, tab counts, cards and exports.
+     * Every word must match the order ID, party name or payment status.
+     *
+     * @param  Builder<OrderManagement>  $query
+     * @return Builder<OrderManagement>
+     */
+    private function applyOrderSearch(Builder $query, Request $request): Builder
+    {
+        // Exports send plain text. The listing table sends search[value].
         $search = $request->input('search');
-        if (is_string($search) && trim($search) !== '') {
-            $term = trim($search);
-            $query->where(function (Builder $inner) use ($term) {
-                $inner->where('unique_order_id', 'like', '%' . $term . '%')
-                    ->orWhere('party_name', 'like', '%' . $term . '%')
-                    ->orWhere('payment_status', 'like', '%' . $term . '%');
+        if (is_array($search)) {
+            $search = $search['value'] ?? '';
+        }
+        if (! is_string($search)) {
+            return $query;
+        }
+
+        foreach (preg_split('/\s+/', $search, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $word) {
+            $query->where(function (Builder $inner) use ($word) {
+                $inner->where('unique_order_id', 'like', '%' . $word . '%')
+                    ->orWhere('party_name', 'like', '%' . $word . '%')
+                    // Starts with, so "paid" does not also find "unpaid".
+                    ->orWhere('payment_status', 'like', $word . '%');
             });
         }
 
@@ -1314,9 +1344,9 @@ class OrderManagementController extends Controller
             $query->where('payment_status', $status);
         }
 
-        $productId = $this->activeProductFilterId($request);
-        if ($productId) {
-            $query->whereHas('items', fn (Builder $items) => $items->where('product_id', $productId));
+        $productIds = $this->activeProductFilterIds($request);
+        if ($productIds) {
+            $query->whereHas('items', fn (Builder $items) => $items->whereIn('product_id', $productIds));
         }
 
         return $query;
@@ -1339,18 +1369,40 @@ class OrderManagementController extends Controller
         $query->where('order_type', $type);
     }
 
-    private function activeProductFilterId(Request $request): ?int
+    /**
+     * Selected active products, sent as "3" or "3,7". Empty means every product.
+     *
+     * @return list<int>
+     */
+    private function activeProductFilterIds(Request $request): array
     {
-        $productId = $request->input('product_id');
-        if ($productId === null || $productId === '' || $productId === 'all') {
-            return null;
+        $value = $request->input('product_id');
+        if (! is_scalar($value)) {
+            return [];
         }
 
-        $productId = (int) $productId;
+        $ids = array_filter(array_map('intval', explode(',', (string) $value)));
+        if ($ids === []) {
+            return [];
+        }
 
-        return Product::query()->where('status', 1)->whereKey($productId)->exists()
-            ? $productId
-            : null;
+        return Product::query()->where('status', 1)->whereKey($ids)->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
+    /**
+     * Orders in each listing tab for the current filters and search.
+     *
+     * @param  Builder<OrderManagement>  $orders
+     * @return array{active: int, completed: int}
+     */
+    private function listCounts(Builder $orders): array
+    {
+        return [
+            'active' => (clone $orders)->notCompleted()->count(),
+            'completed' => (clone $orders)->completed()->count(),
+        ];
     }
 
     /**
@@ -1359,13 +1411,13 @@ class OrderManagementController extends Controller
      * @param  Builder<OrderManagement>  $orders
      * @return array{ordered: int, dispatched: int, pending: int}
      */
-    private function bagSummary(Builder $orders, ?int $productId = null): array
+    private function bagSummary(Builder $orders, array $productIds = []): array
     {
         $orderIds = fn () => (clone $orders)->reorder()->select('order_management.id');
 
         $qtyItems = fn () => OrderItem::query()
             ->whereIn('order_id', $orderIds())
-            ->when($productId, fn (Builder $items) => $items->where('product_id', $productId))
+            ->when($productIds, fn (Builder $items) => $items->whereIn('product_id', $productIds))
             ->where(function (Builder $items) {
                 $items->whereNull('contract_qty_kg')
                     ->orWhere('contract_qty_kg', '<=', 0);
@@ -1412,13 +1464,13 @@ class OrderManagementController extends Controller
      * @param  Builder<OrderManagement>  $orders
      * @return array{ordered: float, dispatched: float, pending: float}
      */
-    private function kgSummary(Builder $orders, ?int $productId = null): array
+    private function kgSummary(Builder $orders, array $productIds = []): array
     {
         $orderIds = fn () => (clone $orders)->reorder()->select('order_management.id');
 
         $kgItems = fn () => OrderItem::query()
             ->whereIn('order_id', $orderIds())
-            ->when($productId, fn (Builder $items) => $items->where('product_id', $productId))
+            ->when($productIds, fn (Builder $items) => $items->whereIn('product_id', $productIds))
             ->where('contract_qty_kg', '>', 0);
 
         $ordered = round((float) $kgItems()->sum('contract_qty_kg'), 2);

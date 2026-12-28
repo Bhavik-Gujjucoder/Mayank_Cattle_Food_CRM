@@ -648,7 +648,6 @@ class RawMaterialOrderController extends Controller
                 'headings' => RawMaterialOrderExportRows::listingHeadings(),
                 'lines' => $built['lines'],
                 'summary' => $built['summary'],
-                'recordCount' => $orders->count(),
             ])->setPaper('a4', 'landscape')->download($filename);
         }
 

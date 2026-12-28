@@ -1,14 +1,3 @@
-@php
-    $groups = [
-        ['Order ID', 'Order Type', 'Broker', 'Brand', 'Dealer', 'City', 'Order Date', 'Payment Status', 'Payment Type'],
-        ['Order Amount', 'Less Freight', 'Net Amount', 'Due Charges', 'Note'],
-        ['Trip', 'Reference', 'Product', 'Unit Price', 'Ordered', 'Dispatched', 'Pending', 'Line Total'],
-        ['Dispatch Date', 'Dispatch Bags', 'Dispatch Amount', 'Dispatch Less Freight', 'Final Amount', 'Late Fee', 'Balance Due', 'Dispatch Payment'],
-        ['Transporter', 'Truck Number', 'Driver Contact'],
-    ];
-    $index = array_flip($headings);
-    $referenceIndex = $index['Reference'] ?? null;
-@endphp
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -19,14 +8,15 @@
         h1 { font-size: 16px; margin: 0 0 4px; }
         h2 { font-size: 12px; margin: 14px 0 6px; color: #1e3a5f; }
         .muted { color: #64748b; font-size: 9px; margin-bottom: 10px; }
-        table.block { width: 100%; border-collapse: collapse; margin: 0 0 8px; page-break-inside: avoid; }
-        table.block th { background: #e8f1fb; color: #1e3a5f; font-weight: bold; text-align: left; padding: 3px 4px; border: 1px solid #d6e4f5; font-size: 7px; }
-        table.block td { padding: 3px 4px; border: 1px solid #e2e8f0; font-size: 8px; vertical-align: top; }
+        table.list { width: 100%; border-collapse: collapse; }
+        table.list th { background: #e8f1fb; color: #1e3a5f; font-weight: bold; text-align: left; padding: 3px; border: 1px solid #d6e4f5; border-bottom-color: #4f81bd; font-size: 7px; }
+        table.list td { padding: 3px; border: 1px solid #e2e8f0; border-bottom-color: #4f81bd; font-size: 7px; vertical-align: top; }
+        table.list .num { text-align: right; }
+        table.list .date { white-space: nowrap; }
         table.summary { width: 280px; border-collapse: collapse; }
         table.summary td { padding: 3px 6px; border: 1px solid #d6e4f5; font-size: 9px; }
         table.summary td:first-child { width: 200px; }
         table.summary td:last-child { font-weight: bold; }
-        .ref { color: #DC2626; font-weight: bold; font-size: 10px; border: 1px solid #DC2626; padding: 0 3px; white-space: nowrap; }
         .label { font-weight: bold; color: #1e3a5f; margin: 6px 0 2px; }
     </style>
 </head>
@@ -34,31 +24,28 @@
     <h1>{{ $title }}</h1>
     <div class="muted">Mayank Cattle Food — Exported {{ now()->format('d M Y') }} ({{ $orderCount }} orders)</div>
 
-    @forelse ($lines as $line)
-        <table class="block">
-            @foreach ($groups as $group)
+    <table class="list">
+        <thead>
+            <tr>
+                @foreach ($headings as $heading)
+                    <th @class(['num' => $loop->index >= 6])>{{ $heading }}</th>
+                @endforeach
+            </tr>
+        </thead>
+        <tbody>
+            @forelse ($lines as $line)
                 <tr>
-                    @foreach ($group as $heading)
-                        <th>{{ $heading }}</th>
+                    @foreach ($line as $cell)
+                        <td @class(['num' => $loop->index >= 6, 'date' => in_array($loop->index, [4, 14], true)])>{{ $cell }}</td>
                     @endforeach
                 </tr>
+            @empty
                 <tr>
-                    @foreach ($group as $heading)
-                        @php $cell = $line[$index[$heading]] ?? '—'; @endphp
-                        <td>
-                            @if ($referenceIndex !== null && $heading === 'Reference' && $cell !== '—')
-                                <span class="ref">{{ $cell }}</span>
-                            @else
-                                {{ $cell }}
-                            @endif
-                        </td>
-                    @endforeach
+                    <td colspan="{{ count($headings) }}">No orders</td>
                 </tr>
-            @endforeach
-        </table>
-    @empty
-        <p>No orders</p>
-    @endforelse
+            @endforelse
+        </tbody>
+    </table>
 
     <h2>Summary</h2>
     <table class="summary">

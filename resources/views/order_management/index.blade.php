@@ -31,6 +31,18 @@
         color: #667085;
         margin-bottom: 0.65rem;
     }
+    /* Many selected products scroll inside the box instead of stretching the filter bar. */
+    .order-product-filter .select2-selection--multiple {
+        max-height: 84px;
+        overflow-y: auto;
+    }
+    #select2-productFilter-results .select2-results__option[aria-selected="true"] {
+        font-weight: 600;
+    }
+    #select2-productFilter-results .select2-results__option[aria-selected="true"]::after {
+        content: '\2713';
+        float: right;
+    }
     .order-list-module .dataTables_wrapper {
         width: 100%;
         min-width: 0;
@@ -530,10 +542,9 @@
                         </select>
                     </div>
                 @endif
-                <div class="common-hed-form cls-form-select-input">
+                <div class="common-hed-form cls-form-select-input order-product-filter">
                     <label class="col-form-label">Product</label>
-                    <select class="form-select select search-dropdown" name="product_id" id="productFilter">
-                        <option value="all">All Products</option>
+                    <select class="form-select" name="product_id" id="productFilter" multiple>
                         @foreach ($products as $product)
                             <option value="{{ $product->id }}">{{ $product->name }}</option>
                         @endforeach
@@ -567,26 +578,26 @@
                                 <i class="ti ti-file-export me-2"></i>Export (0)
                             </button>
                             <ul class="dropdown-menu dropdown-menu-end">
-                                <li><h6 class="dropdown-header">Soda</h6></li>
-                                <li>
+                                <li class="export-type-soda"><h6 class="dropdown-header">Soda</h6></li>
+                                <li class="export-type-soda">
                                     <a class="dropdown-item export-filtered-link" href="#" data-export-url="{{ route('order.export', ['order_type' => 'soda']) }}">
                                         <i class="ti ti-file-spreadsheet me-2"></i>Export Excel
                                     </a>
                                 </li>
-                                <li>
+                                <li class="export-type-soda">
                                     <a class="dropdown-item export-filtered-link" href="#" data-export-url="{{ route('order.export-pdf', ['order_type' => 'soda']) }}">
                                         <i class="ti ti-file-type-pdf me-2"></i>Export PDF
                                     </a>
                                 </li>
                                 @if (\App\Support\SalesScope::hasGlobalAccess())
-                                    <li><hr class="dropdown-divider"></li>
-                                    <li><h6 class="dropdown-header">Retail</h6></li>
-                                    <li>
+                                    <li class="export-type-soda export-type-retail"><hr class="dropdown-divider"></li>
+                                    <li class="export-type-retail"><h6 class="dropdown-header">Retail</h6></li>
+                                    <li class="export-type-retail">
                                         <a class="dropdown-item export-filtered-link" href="#" data-export-url="{{ route('order.export', ['order_type' => 'retail']) }}">
                                             <i class="ti ti-file-spreadsheet me-2"></i>Export Excel
                                         </a>
                                     </li>
-                                    <li>
+                                    <li class="export-type-retail">
                                         <a class="dropdown-item export-filtered-link" href="#" data-export-url="{{ route('order.export-pdf', ['order_type' => 'retail']) }}">
                                             <i class="ti ti-file-type-pdf me-2"></i>Export PDF
                                         </a>
@@ -700,6 +711,20 @@
         <!-- /Search -->
     </div>
     <div class="card-body">
+        <input type="hidden" id="orderListTab" value="active">
+        <ul class="nav nav-tabs mb-3" id="orderListTabs">
+            <li class="nav-item">
+                <button type="button" class="nav-link active" data-list="active" aria-pressed="true">
+                    Active Orders (<span id="activeOrdersCount">0</span>)
+                </button>
+            </li>
+            <li class="nav-item">
+                <button type="button" class="nav-link" data-list="completed" aria-pressed="false"
+                    title="Fully dispatched and paid">
+                    Completed Orders (<span id="completedOrdersCount">0</span>)
+                </button>
+            </li>
+        </ul>
         <p class="order-table-scroll-hint mb-0">
             <i class="ti ti-arrows-horizontal"></i>
             Swipe horizontally to see all columns
@@ -756,6 +781,16 @@
         $('.search-dropdown').select2({
             placeholder: 'Select'
         });
+        $('#productFilter').select2({
+            placeholder: 'All Products',
+            width: '260px',
+            closeOnSelect: false
+        });
+
+        /* "3,7" for the selected products, or "all". */
+        function selectedProducts() {
+            return ($('#productFilter').val() || []).join(',') || 'all';
+        }
 
         const isShowAction = {{ auth()->user()->canAny(['edit-order', 'delete-order', 'view-dispatch'])? 'true': 'false' }};
         const isShowCheckbox = {{ auth()->user()->can('delete-order') ? 'true' : 'false' }};
@@ -781,7 +816,7 @@
             var id   = data.id;
             expandedOrderIds.add(id);
 
-            var productId = $('#productFilter').val() || 'all';
+            var productId = selectedProducts();
             var cacheKey = id + ':' + productId;
 
             if (orderDetailHtmlCache.has(cacheKey)) {
@@ -832,7 +867,7 @@
         function restoreExpandedOrderRows() {
             order_table.rows({ page: 'current' }).every(function() {
                 var id = this.data().id;
-                var cacheKey = id + ':' + ($('#productFilter').val() || 'all');
+                var cacheKey = id + ':' + selectedProducts();
                 if (expandedOrderIds.has(id) && orderDetailHtmlCache.has(cacheKey)) {
                     if (!this.child.isShown()) {
                         this.child(orderDetailHtmlCache.get(cacheKey)).show();
@@ -886,7 +921,8 @@
                 if ($('#dealerFilter').length) {
                     d.dealer_id = $('#dealerFilter').val() || 'all';
                 }
-                d.product_id = $('#productFilter').val() || 'all';
+                d.list = $('#orderListTab').val() || 'active';
+                d.product_id = selectedProducts();
                 d.date_from = $('#orderDateFrom').val() || '';
                 d.date_to   = $('#orderDateTo').val() || '';
                 d.payment_status = $('#paymentStatusFilter').val() || 'all';
@@ -904,6 +940,17 @@
             return Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
         }
 
+        /* The export file is for one type, so offer only the type being listed. */
+        $('#order_table').on('preXhr.dt', function() {
+            var type = $('#orderTypeFilter').val() || 'all';
+            $('.export-type-soda, .export-type-retail').removeClass('d-none');
+            if (type === 'retail') {
+                $('.export-type-soda').addClass('d-none');
+            } else if (type === 'soda') {
+                $('.export-type-retail').addClass('d-none');
+            }
+        });
+
         $('#order_table').on('xhr.dt', function (e, settings, json) {
             var summary = (json && json.bag_summary) || {};
             var kgSummary = (json && json.kg_summary) || {};
@@ -913,7 +960,23 @@
             $('#totalKgs').text(formatKgCount(kgSummary.ordered));
             $('#dispatchedKgs').text(formatKgCount(kgSummary.dispatched));
             $('#pendingKgs').text(formatKgCount(kgSummary.pending));
+
+            var counts = (json && json.list_counts) || {};
+            var active = Number(counts.active || 0);
+            var completed = Number(counts.completed || 0);
+            $('#activeOrdersCount').text(active.toLocaleString('en-IN'));
+            $('#completedOrdersCount').text(completed.toLocaleString('en-IN'));
+            /* The export file has both tabs, so its count does too. */
+            $('#exportOrdersBtn').html('<i class="ti ti-file-export me-2"></i>Export (' + (active + completed) + ')');
         });
+
+        function markOrderListTab() {
+            var list = $('#orderListTab').val();
+            $('#orderListTabs .nav-link').each(function() {
+                var isCurrent = $(this).data('list') === list;
+                $(this).toggleClass('active', isCurrent).attr('aria-pressed', isCurrent ? 'true' : 'false');
+            });
+        }
 
         function applyOrderCardMode() {
             var showKg = $('input[name="order_card_mode"]:checked').val() === 'kg';
@@ -932,7 +995,8 @@
             { selector: '#orderDateFrom', key: 'date_from' },
             { selector: '#orderDateTo', key: 'date_to' },
             { selector: '#paymentStatusFilter', key: 'payment_status', select2: true },
-            { selector: '#orderTypeFilter', key: 'order_type', select2: true }
+            { selector: '#orderTypeFilter', key: 'order_type', select2: true },
+            { selector: '#orderListTab', key: 'list' }
         ], '#customSearch'), {
             pageLength: 10,
             deferRender: true,
@@ -1069,14 +1133,23 @@
             drawCallback: function() {
                 restoreExpandedOrderRows();
                 order_table.columns.adjust();
-                if ($('#exportOrdersBtn').length) {
-                    var n = order_table.page.info().recordsDisplay;
-                    $('#exportOrdersBtn').html('<i class="ti ti-file-export me-2"></i>Export (' + n + ')');
-                }
             }
         }));
         orderAjax._bindTable(order_table);
         keepDataTablePage(order_table);
+        markOrderListTab();
+
+        $('#orderListTabs').on('click', '.nav-link', function() {
+            var list = $(this).data('list');
+            if ($('#orderListTab').val() === list) {
+                return;
+            }
+            $('#orderListTab').val(list);
+            markOrderListTab();
+            $('#select-all').prop('checked', false);
+            $('#bulk_delete_button').hide();
+            order_table.draw();
+        });
 
         var orderTableResizeTimer;
         $(window).on('resize', function() {
@@ -1131,7 +1204,6 @@
                 broker_id: '#broker_id',
                 brand_id: '#BrandId',
                 dealer_id: '#dealerFilter',
-                product_id: '#productFilter',
                 payment_status: '#paymentStatusFilter',
                 date_from: '#orderDateFrom',
                 date_to: '#orderDateTo'
@@ -1146,6 +1218,9 @@
                     params.set(key, value);
                 }
             });
+            if (selectedProducts() !== 'all') {
+                params.set('product_id', selectedProducts());
+            }
             var search = order_table.search();
             if (search) {
                 params.set('search', search);
@@ -1191,7 +1266,7 @@
             if ($('#dealerFilter').length) {
                 $('#dealerFilter').val('all');
             }
-            $('#productFilter').val('all');
+            $('#productFilter').val([]).trigger('change.select2');
 
             $('.search-dropdown').trigger('change.select2');
             expandedOrderIds.clear();

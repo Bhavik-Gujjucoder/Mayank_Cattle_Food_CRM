@@ -39,15 +39,16 @@ class SodaOrderExportRows
     }
 
     /**
-     * One worksheet laid out like the PDF: cards, then each order, then each product with its dispatches underneath.
+     * One worksheet laid out like the PDF: one row per product, then the summary and dispatch quantities.
      *
      * @param  array{ordered: int, dispatched: int, pending: int}  $summary
      * @param  Collection<int, OrderManagement>  $orders
+     * @param  list<int>  $productIds
      * @return array{rows: list<list<int|string>>, kinds: list<string>}
      */
-    public static function excel(array $summary, Collection $orders, string $title, ?int $productId = null): array
+    public static function excel(array $summary, Collection $orders, string $title, array $productIds = []): array
     {
-        $simple = self::simple($summary, $orders, $productId);
+        $simple = self::simple($summary, $orders, $productIds);
         $rows = [];
         $kinds = [];
 
@@ -100,10 +101,11 @@ class SodaOrderExportRows
     }
 
     /**
-     * One row per order line, then bag totals and quantity by product.
+     * One row per product on an order, then bag totals and quantity by product.
      *
      * @param  array{ordered: int, dispatched: int, pending: int}  $summary
      * @param  Collection<int, OrderManagement>  $orders
+     * @param  list<int>  $productIds
      * @return array{
      *     lines: list<list<int|string>>,
      *     summary: list<list<int|string>>,
@@ -111,7 +113,7 @@ class SodaOrderExportRows
      *     soda: list<array{name: string, qty: string}>
      * }
      */
-    public static function simple(array $summary, Collection $orders, ?int $productId = null): array
+    public static function simple(array $summary, Collection $orders, array $productIds = []): array
     {
         $receivable = app(PaymentReceivableService::class);
         $lines = [];
@@ -121,26 +123,20 @@ class SodaOrderExportRows
         foreach ($orders as $order) {
             $retail = $order->isRetail();
             $due = $receivable->summarizeOrderPendingDispatches($order->dispatches);
-            $note = trim((string) ($order->note ?? ''));
-            $orderCells = [
-                $order->unique_order_id ?: '—',
-                $order->orderTypeLabel(),
-                $retail ? '—' : ($order->broker?->name ?? '—'),
-                $order->brand?->name ?? '—',
-                $order->partyLabel(),
-                $order->dealer?->city?->city_name ?? '—',
-                $order->order_date?->format('d-m-Y') ?? '—',
-                self::orderPaymentLabel($order->payment_status),
-                $order->paymentTypeLabel(),
-                self::money((float) $order->grand_total),
-                self::money($order->lessFreightTotal()),
-                self::money($order->netAmount()),
-                self::money((float) ($due['total_balance_due'] ?? 0)),
-            ];
+            $broker = $retail ? '—' : ($order->broker?->name ?? '—');
+            $party = $order->partyLabel();
+            $city = $order->dealer?->city?->city_name ?? '—';
+            $orderDate = $order->order_date?->format('d-m-Y') ?? '—';
+            $dueCharges = self::money((float) ($due['total_balance_due'] ?? 0));
+            $netAmount = self::money($order->netAmount());
+            $row = fn (string $product, int|float|string $ordered, string $unitPrice, int|float|string $dispatched, int|float|string $pending, string $lineTotal, Collection $dispatches) => array_merge(
+                [$product, $broker, $party, $city, $orderDate, $order->paymentTypeLabel(), $ordered, $unitPrice, $dueCharges, $netAmount, $dispatched, $pending, $lineTotal],
+                self::lastDispatchCells($dispatches)
+            );
 
             $orderItemIds = $order->items->pluck('id')->map(fn ($id) => (int) $id)->all();
-            $items = $productId
-                ? $order->items->filter(fn ($item) => (int) $item->product_id === $productId)->values()
+            $items = $productIds
+                ? $order->items->whereIn('product_id', $productIds)->values()
                 : $order->items;
 
             foreach ($items as $item) {
@@ -153,24 +149,15 @@ class SodaOrderExportRows
                 $ordered = $usesKg ? $kg->formatKg($orderedQty) : $orderedQty;
                 $dispatched = $usesKg ? $kg->formatKg($kg->dispatchedKg($item)) : $item->dispatchedQty();
                 $pending = $usesKg ? $kg->formatKg($kg->pendingKg($item)) : $item->pendingQty();
-                $productCells = [
+                $lines[] = $row(
                     $item->product?->name ?? '—',
-                    self::money((float) $item->unit_price),
                     $ordered,
+                    self::money((float) $item->unit_price),
                     $dispatched,
                     $pending,
                     self::money($kg->itemAmount($item)),
-                ];
-                $dispatchRows = $itemDispatches->isEmpty() ? [null] : $itemDispatches->all();
-                foreach ($dispatchRows as $dispatch) {
-                    $lines[] = array_merge(
-                        $orderCells,
-                        self::tripCells($dispatch, $retail),
-                        $productCells,
-                        self::dispatchAmountCells($dispatch, $retail, $receivable),
-                        [$note !== '' ? $note : '—']
-                    );
-                }
+                    $itemDispatches
+                );
 
                 self::addQuantity(
                     $retail,
@@ -186,28 +173,14 @@ class SodaOrderExportRows
             $orphans = $order->dispatches->reject(
                 fn (DispatchManagement $dispatch) => in_array((int) $dispatch->order_item_id, $orderItemIds, true)
             );
-            if ($productId) {
-                $orphans = $orphans->filter(
-                    fn (DispatchManagement $dispatch) => (int) $dispatch->product_id === $productId
-                );
+            if ($productIds) {
+                $orphans = $orphans->whereIn('product_id', $productIds);
             }
-            foreach ($orphans as $dispatch) {
-                $bags = (int) $dispatch->no_of_bags;
-                $lines[] = array_merge(
-                    $orderCells,
-                    self::tripCells($dispatch, $retail),
-                    [
-                        $dispatch->product?->name ?? 'Other',
-                        '—',
-                        0,
-                        $bags,
-                        0,
-                        '—',
-                    ],
-                    self::dispatchAmountCells($dispatch, $retail, $receivable),
-                    [$note !== '' ? $note : '—']
-                );
-                self::addQuantity($retail, $dispatch->product?->name ?? 'Other', (string) ($dispatch->product?->unit ?? ''), $bags, (int) $dispatch->product_id, $retailByUnit, $sodaByProduct);
+            foreach ($orphans->groupBy('product_id') as $productDispatches) {
+                $product = $productDispatches->first()->product;
+                $bags = (int) $productDispatches->sum('no_of_bags');
+                $lines[] = $row($product?->name ?? 'Other', 0, '—', $bags, 0, '—', $productDispatches);
+                self::addQuantity($retail, $product?->name ?? 'Other', (string) ($product?->unit ?? ''), $bags, (int) $productDispatches->first()->product_id, $retailByUnit, $sodaByProduct);
             }
         }
 
@@ -236,86 +209,42 @@ class SodaOrderExportRows
     public static function simpleHeadings(): array
     {
         return [
-            'Order ID',
-            'Order Type',
+            'Product',
             'Broker',
-            'Brand',
             'Dealer',
             'City',
             'Order Date',
-            'Payment Status',
             'Payment Type',
-            'Order Amount',
-            'Less Freight',
-            'Net Amount',
-            'Due Charges',
-            'Trip',
-            'Reference',
-            'Product',
+            'Ordered IN BAGS / KGS',
             'Unit Price',
-            'Ordered',
+            'Due Charges',
+            'Net Amount',
             'Dispatched',
             'Pending',
             'Line Total',
-            'Dispatch Date',
-            'Dispatch Bags',
-            'Dispatch Amount',
-            'Dispatch Less Freight',
-            'Final Amount',
-            'Transporter',
-            'Truck Number',
-            'Driver Contact',
-            'Late Fee',
-            'Balance Due',
-            'Dispatch Payment',
-            'Note',
+            'LAST DISPATCH BAGS',
+            'LAST DISPATCH DATE',
         ];
     }
 
     /**
-     * @return list<string>
+     * All bags sent on the latest dispatch date, and that date.
+     *
+     * @param  Collection<int, DispatchManagement>  $dispatches
+     * @return array{0: int|string, 1: string}
      */
-    private static function tripCells(?DispatchManagement $dispatch, bool $retail): array
+    private static function lastDispatchCells(Collection $dispatches): array
     {
-        if ($dispatch === null || $retail) {
+        $lastDate = $dispatches->map(fn ($dispatch) => $dispatch->dispatch_date?->format('Y-m-d'))->filter()->max();
+        if ($lastDate === null) {
             return ['—', '—'];
         }
 
-        $reference = trim((string) ($dispatch->trip?->reference ?? ''));
+        $last = $dispatches->filter(fn ($dispatch) => $dispatch->dispatch_date?->format('Y-m-d') === $lastDate);
 
         return [
-            $dispatch->trip?->label() ?? '—',
-            $reference !== '' ? $reference : '—',
-        ];
-    }
-
-    /**
-     * @return list<int|string>
-     */
-    private static function dispatchAmountCells(?DispatchManagement $dispatch, bool $retail, PaymentReceivableService $receivable): array
-    {
-        if ($dispatch === null) {
-            return ['—', '—', '—', '—', '—', '—', '—', '—', '—', '—', '—'];
-        }
-
-        $bags = (int) $dispatch->no_of_bags;
-        $unitPrice = app(\App\Services\KgContract::class)->billingUnitPrice($dispatch);
-        $onTrip = ! $retail && $dispatch->dispatch_trip_id !== null;
-
-        return [
-            $dispatch->dispatch_date?->format('d-m-Y') ?? '—',
-            app(\App\Services\KgContract::class)->qtyLabel($bags, $dispatch->product?->unit ?? $dispatch->orderItem?->product?->unit, $dispatch->bag_kg, $dispatch->dispatch_kg, $dispatch->line_role),
-            self::money(app(\App\Services\KgContract::class)->goodsAmount($dispatch)),
-            $onTrip ? '—' : self::money(LessFreight::deduction($bags, $dispatch->less_freight_per_qty)),
-            self::money($onTrip
-                ? app(\App\Services\KgContract::class)->goodsAmount($dispatch)
-                : app(\App\Services\PaymentReceivableService::class)->baseAmount($dispatch)),
-            $dispatch->transporter?->name ?? '—',
-            $dispatch->truck_number ?: '—',
-            $dispatch->driver_contact ?: '—',
-            $onTrip ? '—' : self::money($receivable->accruedLateFee($dispatch)),
-            $onTrip ? '—' : self::money($receivable->balanceDue($dispatch)),
-            $onTrip ? '—' : self::dispatchPaymentLabel((int) $dispatch->status),
+            (int) $last->sum('no_of_bags'),
+            $last->first()->dispatch_date->format('d-m-Y'),
         ];
     }
 

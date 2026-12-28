@@ -32,14 +32,11 @@ class RawMaterialOrderExportRows
         $grandTotal = 0.0;
 
         foreach ($orders->values() as $order) {
-            $orderOnRoad = rmQty($order->receives->where('status', 0)->sum('qty'));
-            $orderPending = max(0, rmQty(rmQty($order->items->sum('pending_qty')) - $orderOnRoad));
             $grandTotal += (float) $order->total_price;
-            $status = self::orderStatusLabel($order, $orderOnRoad, $orderPending);
             $items = $order->items->values();
 
             if ($items->isEmpty()) {
-                $lines[] = self::listingItemRow($order, null, 0, 0, 0, 0, 0, $status);
+                $lines[] = self::listingItemRow($order, null, 0, 0, 0, 0, 0);
                 continue;
             }
 
@@ -66,8 +63,7 @@ class RawMaterialOrderExportRows
                     $received,
                     $onRoad,
                     $pending,
-                    $writeOff,
-                    $status
+                    $writeOff
                 );
             }
         }
@@ -97,15 +93,11 @@ class RawMaterialOrderExportRows
         float $received,
         float $onRoad,
         float $pending,
-        float $writeOff,
-        string $status
+        float $writeOff
     ): array {
         return [
-            $order->order_unique_id ?: '—',
             $order->supplierBroker?->name ?? '—',
             $order->supplier?->name ?? '—',
-            $order->supplier_order_id ?: '—',
-            $item?->rawMaterial?->category?->name ?? '—',
             $item?->rawMaterial?->name ?? '—',
             $order->price_basis ?: '—',
             $order->order_date?->format('d-m-Y') ?? '—',
@@ -114,15 +106,16 @@ class RawMaterialOrderExportRows
             $onRoad,
             $pending,
             $writeOff,
-            $item ? '₹ ' . number_format((float) $item->price, 3) : '—',
+            $item ? self::pricePerKg($item) : '—',
             $item ? self::taxPercent($item) : '—',
-            $item ? number_format((float) $item->other_expense, 2, '.', '') : '—',
-            $item ? number_format((float) $item->tds_amount, 2, '.', '') : '—',
             $item ? number_format((float) $item->total_price, 2, '.', '') : '—',
-            number_format((float) $order->advance_payment, 2, '.', ''),
-            number_format((float) $order->total_freight, 2, '.', ''),
-            $status,
         ];
+    }
+
+    /** Two decimals, or three when the price needs it. */
+    private static function pricePerKg(RawMaterialOrderItem $item): string
+    {
+        return preg_replace('/(\.\d\d)0$/', '$1', number_format((float) $item->price, 3, '.', ''));
     }
 
     private static function taxPercent(RawMaterialOrderItem $item): string
@@ -147,8 +140,6 @@ class RawMaterialOrderExportRows
         };
 
         $push([$title], 'title');
-        $push(['Exported ' . now()->format('d M Y') . ' · ' . $orders->count() . ' orders'], 'subtitle');
-        $push([], 'blank');
         $push(self::listingHeadings(), 'head');
 
         if ($built['lines'] === []) {
@@ -172,11 +163,8 @@ class RawMaterialOrderExportRows
     public static function listingHeadings(): array
     {
         return [
-            'Order ID',
             'Supplier Broker',
             'Supplier',
-            'Supplier Order ID',
-            'Category',
             'Raw Material',
             'Price Basis',
             'Order Date',
@@ -187,12 +175,7 @@ class RawMaterialOrderExportRows
             'Write Off',
             'Price/kg',
             'Tax (%)',
-            'Other Expense',
-            'TDS',
             'Total Price',
-            'Advance Payment',
-            'Total Freight',
-            'Status',
         ];
     }
 

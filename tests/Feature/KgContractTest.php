@@ -317,7 +317,8 @@ it('exports a contract kg order with kg quantities', function () {
         ->map(fn ($row) => implode(' ', array_map(fn ($cell) => (string) $cell, $row)))
         ->implode("\n");
 
-    expect($text)->toContain('ORD/KG/EXPORT')
+    expect($text)->toContain($ctx['main']->name)
+        ->and($text)->toContain('125 21-12-2026')
         ->and($text)->toContain('44000 KG')
         ->and($text)->toContain('5000 KG')
         ->and($text)->toContain('39000 KG')

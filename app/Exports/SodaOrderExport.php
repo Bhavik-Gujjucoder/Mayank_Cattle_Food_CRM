@@ -4,7 +4,6 @@ namespace App\Exports;
 
 use App\Models\OrderManagement;
 use App\Support\SodaOrderExportRows;
-use App\Support\TripReferenceColor;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\WithColumnWidths;
@@ -19,6 +18,9 @@ use PhpOffice\PhpSpreadsheet\Style\Fill;
 
 class SodaOrderExport implements FromArray, WithColumnWidths, WithEvents, WithStrictNullComparison, WithTitle
 {
+    /** Column widths, in the order of simpleHeadings(). */
+    private const WIDTHS = [33, 17, 44, 18, 13, 16, 25, 13, 14, 15, 14, 12, 14, 23, 23];
+
     /** @var list<list<int|string>> */
     private array $rows;
 
@@ -33,9 +35,9 @@ class SodaOrderExport implements FromArray, WithColumnWidths, WithEvents, WithSt
         array $summary,
         Collection $orders,
         private string $title,
-        private ?int $productId = null,
+        private array $productIds = [],
     ) {
-        $layout = SodaOrderExportRows::excel($summary, $orders, $title, $productId);
+        $layout = SodaOrderExportRows::excel($summary, $orders, $title, $productIds);
         $this->rows = $layout['rows'];
         $this->kinds = $layout['kinds'];
     }
@@ -53,8 +55,8 @@ class SodaOrderExport implements FromArray, WithColumnWidths, WithEvents, WithSt
     public function columnWidths(): array
     {
         $widths = [];
-        foreach (SodaOrderExportRows::simpleHeadings() as $index => $heading) {
-            $widths[Coordinate::stringFromColumnIndex($index + 1)] = max(14, min(28, strlen($heading) + 6));
+        foreach (self::WIDTHS as $index => $width) {
+            $widths[Coordinate::stringFromColumnIndex($index + 1)] = $width;
         }
 
         return $widths;
@@ -67,7 +69,6 @@ class SodaOrderExport implements FromArray, WithColumnWidths, WithEvents, WithSt
                 $sheet = $event->sheet->getDelegate();
                 $headings = SodaOrderExportRows::simpleHeadings();
                 $lastColumn = Coordinate::stringFromColumnIndex(count($headings));
-                $referenceColumn = Coordinate::stringFromColumnIndex((int) array_search('Reference', $headings, true) + 1);
                 $lastDataRow = 4;
 
                 $sheet->mergeCells('A1:'.$lastColumn.'1');
@@ -109,19 +110,13 @@ class SodaOrderExport implements FromArray, WithColumnWidths, WithEvents, WithSt
                         $sheet->getStyle($range)->applyFromArray($style);
                     }
 
-                    if ($kind === 'line') {
-                        $reference = trim((string) $sheet->getCell($referenceColumn.$row)->getValue());
-                        if ($reference !== '' && $reference !== '—') {
-                            $sheet->getStyle($referenceColumn.$row)->applyFromArray([
-                                'font' => ['bold' => true, 'size' => 14, 'color' => ['rgb' => 'DC2626']],
-                                'borders' => [
-                                    'allBorders' => [
-                                        'borderStyle' => Border::BORDER_MEDIUM,
-                                        'color' => ['rgb' => 'DC2626'],
-                                    ],
-                                ],
-                            ]);
-                        }
+                    if (in_array($kind, ['head', 'line'], true)) {
+                        $sheet->getStyle($range)
+                            ->getBorders()
+                            ->getBottom()
+                            ->setBorderStyle(Border::BORDER_THIN)
+                            ->getColor()
+                            ->setRGB('4F81BD');
                     }
                 }
 
@@ -129,8 +124,6 @@ class SodaOrderExport implements FromArray, WithColumnWidths, WithEvents, WithSt
                     $sheet->setAutoFilter('A4:'.$lastColumn.$lastDataRow);
                     $sheet->freezePane('A5');
                 }
-
-                TripReferenceColor::paintSheet($sheet);
             },
         ];
     }

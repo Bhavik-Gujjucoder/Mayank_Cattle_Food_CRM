@@ -481,8 +481,8 @@ describe('index', function () {
             ->and((int) $bagRow[1])->toBe(10)
             ->and($dispatchedRow[1])->not->toBeNull()
             ->and((int) $dispatchedRow[1])->toBe(0)
-            ->and($filteredText)->toContain('ORD/MATCH')
-            ->and(str_contains($filteredText, 'ORD/SKIP'))->toBeFalse();
+            ->and($filteredText)->toContain('Filter Feed')
+            ->and(str_contains($filteredText, 'Other Feed'))->toBeFalse();
 
         actingAs($actor)
             ->get(route('order.export', ['date_from' => '2099-01-01']))
@@ -499,8 +499,8 @@ describe('index', function () {
         $fullText = sodaSheetText($fullSheet);
         $fullBags = collect($fullSheet->toArray())->first(fn ($row) => ($row[0] ?? '') === 'Total number of bags');
         expect($fullBook->getSheetCount())->toBe(1)
-            ->and($fullText)->toContain('ORD/MATCH')
-            ->and($fullText)->toContain('ORD/SKIP')
+            ->and($fullText)->toContain('Filter Feed')
+            ->and($fullText)->toContain('Other Feed')
             ->and((int) $fullBags[1])->toBe(14);
     });
 
@@ -920,9 +920,320 @@ describe('index', function () {
 
         expect($response->json('recordsTotal'))->toBe(1);
     });
+
+    it('splits completed orders into their own list and keeps cards and exports on both', function () {
+        $brand = mkOrdBrand();
+        $broker = mkOrdBroker();
+        $dealer = mkOrdDealer($broker->id, $brand->id);
+        $product = mkOrdProduct($brand->id);
+        $actor = ordActor(['view-order']);
+        $transporter = User::factory()->create(['status' => 1]);
+
+        $make = function (string $number, string $payment, array $line, array $dispatch = [], int $returnedBags = 0) use ($brand, $broker, $product, $transporter) {
+            // The export has no order ID, so the dealer carries the order number.
+            $dealer = mkOrdDealer($broker->id, $brand->id, null, ['firm_shop_name' => $number]);
+            $order = mkOrder($broker->id, $brand->id, $dealer->id, [
+                'unique_order_id' => $number,
+                'order_date' => '2026-01-15',
+                'payment_status' => $payment,
+            ]);
+            $item = mkOrderItem($order->id, $product->id, $line);
+            if ($dispatch === []) {
+                return $order;
+            }
+            $row = DispatchManagement::create(array_merge([
+                'order_id' => $order->id,
+                'order_item_id' => $item->id,
+                'product_id' => $product->id,
+                'dispatch_date' => '2026-01-16',
+                'transport_id' => $transporter->id,
+                'truck_number' => 'GJ01AA1234',
+                'driver_contact' => '9876543210',
+                'status' => $payment === 'paid' ? 1 : 0,
+                'accrued_late_fee' => 0,
+            ], $dispatch));
+            if ($returnedBags > 0) {
+                \App\Models\CreditNote::create([
+                    'dealer_id' => $dealer->id,
+                    'order_id' => $order->id,
+                    'dispatch_id' => $row->id,
+                    'order_item_id' => $item->id,
+                    'product_id' => $product->id,
+                    'bags' => $returnedBags,
+                    'amount' => 100,
+                    'apply_as' => \App\Models\CreditNote::TO_WALLET,
+                ]);
+            }
+
+            return $order;
+        };
+
+        $kgLine = ['qty' => 0, 'contract_qty_kg' => 400];
+        $kgSent = ['no_of_bags' => 10, 'bag_kg' => 40, 'dispatch_kg' => 400, 'line_role' => 'main'];
+
+        $make('T-DONE', 'paid', ['qty' => 10], ['no_of_bags' => 10]);
+        $make('T-KGDONE', 'paid', $kgLine, $kgSent);
+        $make('T-DUE', 'unpaid', ['qty' => 10], ['no_of_bags' => 10]);
+        $make('T-PARTPAID', 'partial', ['qty' => 10], ['no_of_bags' => 10]);
+        $make('T-PARTSENT', 'paid', ['qty' => 10], ['no_of_bags' => 6]);
+        $make('T-NOTSENT', 'paid', ['qty' => 10]);
+        $make('T-RETURNED', 'paid', ['qty' => 10], ['no_of_bags' => 10], 2);
+        $make('T-KGRETURNED', 'paid', $kgLine, $kgSent, 1);
+        $make('T-KGPART', 'paid', $kgLine, array_merge($kgSent, ['no_of_bags' => 9, 'dispatch_kg' => 360]));
+        $twoLines = $make('T-TWOLINES', 'paid', ['qty' => 10], ['no_of_bags' => 10]);
+        mkOrderItem($twoLines->id, $product->id, ['qty' => 3]);
+
+        $completed = ['T-DONE', 'T-KGDONE'];
+        $active = ['T-DUE', 'T-KGPART', 'T-KGRETURNED', 'T-NOTSENT', 'T-PARTPAID', 'T-PARTSENT', 'T-RETURNED', 'T-TWOLINES'];
+
+        $list = fn (array $query) => actingAs($actor)
+            ->getJson(route('order.index', $query + ['date_from' => '2026-01-01']), ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertOk();
+        $numbers = fn ($response) => collect($response->json('data'))->pluck('unique_order_id')->sort()->values()->all();
+
+        $activeList = $list(['list' => 'active']);
+        $completedList = $list(['list' => 'completed']);
+        $both = $list([]);
+
+        expect($numbers($activeList))->toBe($active)
+            ->and($numbers($completedList))->toBe($completed)
+            ->and($both->json('recordsTotal'))->toBe(10)
+            ->and($activeList->json('list_counts'))->toBe(['active' => 8, 'completed' => 2])
+            ->and($completedList->json('list_counts'))->toBe(['active' => 8, 'completed' => 2]);
+
+        // The lists follow the same rule as the model.
+        OrderManagement::with('items.dispatches')->get()->each(fn ($order) => expect(
+            in_array($order->unique_order_id, $completed, true)
+        )->toBe($order->payment_status === 'paid' && $order->isFullyDispatched()));
+
+        // Cards are the same on both tabs.
+        foreach (['bag_summary', 'kg_summary'] as $cards) {
+            expect($activeList->json($cards))->toBe($both->json($cards))
+                ->and($completedList->json($cards))->toBe($both->json($cards));
+        }
+
+        // Filters and search work inside a tab, and the counts follow them.
+        $paidActive = $list(['list' => 'active', 'payment_status' => 'paid']);
+        expect($paidActive->json('list_counts'))->toBe(['active' => 6, 'completed' => 2])
+            ->and($numbers($paidActive))->not->toContain('T-DUE', 'T-PARTPAID');
+
+        $searched = $list([
+            'list' => 'active',
+            'draw' => 1,
+            'start' => 0,
+            'length' => 10,
+            'columns' => [['data' => 'unique_order_id', 'name' => 'unique_order_id', 'searchable' => 'true', 'orderable' => 'true', 'search' => ['value' => '', 'regex' => 'false']]],
+            'search' => ['value' => 'DONE', 'regex' => 'false'],
+        ]);
+        expect($searched->json('data'))->toBe([])
+            ->and($searched->json('list_counts'))->toBe(['active' => 0, 'completed' => 2]);
+
+        // Exports still carry both.
+        $text = sodaSheetText(sodaWorkbook(
+            actingAs($actor)->get(route('order.export', ['date_from' => '2026-01-01']))->assertOk()
+        )->getSheet(0));
+        foreach (array_merge($active, $completed) as $number) {
+            expect($text)->toContain($number);
+        }
+
+        actingAs($actor)->get(route('order.index'))
+            ->assertOk()
+            ->assertSee('Active Orders')
+            ->assertSee('Completed Orders');
+    });
 });
 
 // ─────────────────────────────────────────────
+
+describe('order listing search', function () {
+    it('finds the same orders in the listing, tab counts, cards and exports', function (string $search, array $expected) {
+        $brand = mkOrdBrand();
+        $broker = mkOrdBroker();
+        $dealer = mkOrdDealer($broker->id, $brand->id);
+        $product = mkOrdProduct($brand->id);
+        $actor = ordActor(['view-order']);
+
+        foreach ([
+            ['S-101', 'soda', null, 'unpaid', 10],
+            ['S-102', 'soda', null, 'paid', 20],
+            ['R-201', 'retail', 'Ramesh Traders', 'paid', 40],
+            ['R-202', 'retail', 'Ramesh Stores', 'partial', 80],
+        ] as [$number, $type, $party, $payment, $qty]) {
+            // The export has no order ID, so the dealer carries the order number.
+            $dealer = mkOrdDealer($broker->id, $brand->id, null, ['firm_shop_name' => $number]);
+            $order = mkOrder($broker->id, $brand->id, $dealer->id, [
+                'unique_order_id' => $number,
+                'order_type' => $type,
+                'party_name' => $party,
+                'payment_status' => $payment,
+            ]);
+            mkOrderItem($order->id, $product->id, ['qty' => $qty]);
+        }
+        $qty = ['S-101' => 10, 'S-102' => 20, 'R-201' => 40, 'R-202' => 80];
+        $inFile = ['S-101' => 'S-101', 'S-102' => 'S-102', 'R-201' => 'Ramesh Traders', 'R-202' => 'Ramesh Stores'];
+
+        $listing = actingAs($actor)->getJson(route('order.index', [
+            'date_from' => '2026-01-01',
+            'list' => 'active',
+            'draw' => 1,
+            'start' => 0,
+            'length' => 10,
+            'columns' => [['data' => 'unique_order_id', 'name' => 'unique_order_id', 'searchable' => 'true', 'orderable' => 'true', 'search' => ['value' => '', 'regex' => 'false']]],
+            'search' => ['value' => $search, 'regex' => 'false'],
+        ]), ['X-Requested-With' => 'XMLHttpRequest'])->assertOk();
+
+        expect(collect($listing->json('data'))->pluck('unique_order_id')->sort()->values()->all())->toBe($expected)
+            ->and($listing->json('recordsFiltered'))->toBe(count($expected))
+            ->and($listing->json('list_counts'))->toBe(['active' => count($expected), 'completed' => 0])
+            ->and($listing->json('bag_summary.ordered'))->toBe(array_sum(array_intersect_key($qty, array_flip($expected))));
+
+        foreach (['soda' => 'S-', 'retail' => 'R-'] as $type => $prefix) {
+            $wanted = array_values(array_filter($expected, fn ($number) => str_starts_with($number, $prefix)));
+            $export = actingAs($actor)->get(route('order.export', ['date_from' => '2026-01-01', 'order_type' => $type, 'search' => $search]));
+            if ($wanted === []) {
+                $export->assertRedirect();
+
+                continue;
+            }
+            $text = sodaSheetText(sodaWorkbook($export->assertOk())->getSheet(0));
+            foreach (array_keys($qty) as $number) {
+                expect(str_contains($text, $inFile[$number]))->toBe(in_array($number, $wanted, true));
+            }
+        }
+    })->with([
+        'order id' => ['101', ['S-101']],
+        'party name' => ['Ramesh', ['R-201', 'R-202']],
+        'party name and status' => ['ramesh paid', ['R-201']],
+        'paid without unpaid' => ['paid', ['R-201', 'S-102']],
+        'unpaid' => ['unpaid', ['S-101']],
+        'no match' => ['zzz', []],
+    ]);
+});
+
+describe('several products filter', function () {
+    it('applies every selected product to the listing, tabs, cards, details and exports', function () {
+        $actor = ordActor(['view-order']);
+        $brand = mkOrdBrand();
+        $broker = mkOrdBroker();
+        $dealer = mkOrdDealer($broker->id, $brand->id);
+        $alpha = mkOrdProduct($brand->id, ['name' => 'Alpha Feed']);
+        $beta = mkOrdProduct($brand->id, ['name' => 'Beta Feed']);
+        $gamma = mkOrdProduct($brand->id, ['name' => 'Gamma Feed']);
+        $inactive = mkOrdProduct($brand->id, ['name' => 'Old Feed', 'status' => 0]);
+
+        $orders = [];
+        foreach ([
+            'S-101' => [[$alpha, 1], [$gamma, 100]],
+            'S-102' => [[$beta, 10]],
+            'S-103' => [[$gamma, 1000]],
+            'S-104' => [[$alpha, 2], [$beta, 20], [$gamma, 200]],
+        ] as $number => $lines) {
+            $dealer = mkOrdDealer($broker->id, $brand->id, null, ['firm_shop_name' => $number]);
+            $orders[$number] = mkOrder($broker->id, $brand->id, $dealer->id, ['unique_order_id' => $number]);
+            foreach ($lines as [$product, $qty]) {
+                mkOrderItem($orders[$number]->id, $product->id, ['qty' => $qty]);
+            }
+        }
+
+        $both = "{$alpha->id},{$beta->id}";
+        $list = fn (string $products) => actingAs($actor)
+            ->getJson(route('order.index', ['date_from' => '2026-01-01', 'list' => 'active', 'product_id' => $products]), ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertOk();
+        $rows = fn ($response) => collect($response->json('data'))->sortBy('unique_order_id')
+            ->mapWithKeys(fn ($row) => [$row['unique_order_id'] => strip_tags($row['first_ordered'])])->all();
+
+        $listing = $list($both);
+        expect($rows($listing))->toBe(['S-101' => '1', 'S-102' => '10', 'S-104' => '22'])
+            ->and($listing->json('list_counts'))->toBe(['active' => 3, 'completed' => 0])
+            ->and($listing->json('bag_summary'))->toBe(['ordered' => 33, 'dispatched' => 0, 'pending' => 33])
+            ->and($listing->json('data.0.first_ordered'))->toContain('Alpha Feed, Beta Feed');
+
+        // One product, none, and an inactive one beside an active one.
+        expect(array_keys($rows($list((string) $beta->id))))->toBe(['S-102', 'S-104'])
+            ->and($rows($list('all')))->toHaveCount(4)
+            ->and($rows($list("{$inactive->id},{$beta->id}")))->toBe(['S-102' => '10', 'S-104' => '20']);
+
+        $html = actingAs($actor)
+            ->getJson(route('order.listItemsDetail', ['order' => $orders['S-104'], 'product_id' => $both]))
+            ->assertOk()->json('html');
+        expect($html)->toContain('Alpha Feed')->toContain('Beta Feed')->not->toContain('Gamma Feed');
+
+        $filters = ['date_from' => '2026-01-01', 'order_type' => 'soda', 'product_id' => $both];
+        $text = sodaSheetText(sodaWorkbook(actingAs($actor)->get(route('order.export', $filters))->assertOk())->getSheet(0));
+        expect($text)->toContain('S-101')->toContain('S-102')->toContain('S-104')
+            ->toContain('Total number of bags 33')
+            ->not->toContain('S-103')
+            ->not->toContain('Gamma Feed');
+
+        actingAs($actor)->get(route('order.export-pdf', $filters))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+    });
+});
+
+describe('order export layout', function () {
+    it('writes one row per product with the last dispatch in excel and pdf', function () {
+        $actor = ordActor(['view-order']);
+        $brand = mkOrdBrand();
+        $broker = mkOrdBroker(['name' => 'Layout Broker']);
+        $dealer = mkOrdDealer($broker->id, $brand->id, null, ['firm_shop_name' => 'Layout Dealer']);
+        $feed = mkOrdProduct($brand->id, ['name' => 'Layout Feed']);
+        $cake = mkOrdProduct($brand->id, ['name' => 'Layout Cake']);
+        $transporter = User::factory()->create(['status' => 1]);
+
+        $order = mkOrder($broker->id, $brand->id, $dealer->id, ['order_date' => '2026-01-10', 'order_type' => 'soda', 'payment_type' => 'credit']);
+        $item = mkOrderItem($order->id, $feed->id, ['qty' => 520, 'unit_price' => 1810, 'total_price' => 941200]);
+        mkOrderItem($order->id, $cake->id, ['qty' => 7]);
+        // Entered out of order: the latest date wins, and all of its bags are added up.
+        foreach ([['2026-01-20', 80], ['2026-01-20', 60], ['2026-01-12', 100]] as [$date, $bags]) {
+            DispatchManagement::create([
+                'order_id' => $order->id,
+                'order_item_id' => $item->id,
+                'product_id' => $feed->id,
+                'no_of_bags' => $bags,
+                'dispatch_date' => $date,
+                'transport_id' => $transporter->id,
+                'truck_number' => 'GJ01AA1234',
+                'driver_contact' => '9876543210',
+                'status' => 0,
+                'accrued_late_fee' => 0,
+            ]);
+        }
+        $filters = ['date_from' => '2026-01-01', 'order_type' => 'soda'];
+        $headings = ['Product', 'Broker', 'Dealer', 'City', 'Order Date', 'Payment Type', 'Ordered IN BAGS / KGS', 'Unit Price', 'Due Charges', 'Net Amount', 'Dispatched', 'Pending', 'Line Total', 'LAST DISPATCH BAGS', 'LAST DISPATCH DATE'];
+
+        $sheet = sodaWorkbook(actingAs($actor)->get(route('order.export', $filters))->assertOk())->getSheet(0);
+        $feedRow = $sheet->rangeToArray('A5:O5', null, true, false)[0];
+        $cakeRow = $sheet->rangeToArray('A6:O6', null, true, false)[0];
+
+        expect($sheet->rangeToArray('A4:P4')[0])->toBe([...$headings, null])
+            ->and(array_slice($feedRow, 0, 3))->toBe(['Layout Feed', 'Layout Broker', 'Layout Dealer'])
+            ->and($feedRow[4])->toBe('10-01-2026')
+            ->and($feedRow[5])->toBe('Credit')
+            ->and($feedRow[6])->toEqual(520)
+            ->and($feedRow[7])->toEqual(1810)
+            ->and($feedRow[10])->toEqual(240)
+            ->and($feedRow[11])->toEqual(280)
+            ->and($feedRow[12])->toEqual(941200)
+            ->and($feedRow[13])->toEqual(140)
+            ->and($feedRow[14])->toBe('20-01-2026')
+            ->and($cakeRow[0])->toBe('Layout Cake')
+            ->and(array_slice($cakeRow, 13))->toBe(['—', '—'])
+            ->and($sheet->getAutoFilter()->getRange())->toBe('A4:O6')
+            ->and($sheet->getStyle('C5')->getBorders()->getBottom()->getColor()->getRGB())->toBe('4F81BD')
+            ->and($sheet->getCell('A8')->getValue())->toBe('Summary')
+            ->and($sheet->getCell('B9')->getValue())->toBe(527);
+
+        $pdf = null;
+        \Illuminate\Support\Facades\View::composer('order_management.pdf_export', function ($view) use (&$pdf) {
+            $pdf = $view->getData();
+        });
+        actingAs($actor)->get(route('order.export-pdf', $filters))->assertOk();
+        expect($pdf['headings'])->toBe($headings)
+            ->and($pdf['lines'])->toHaveCount(2)
+            ->and(array_slice($pdf['lines'][0], 13))->toBe([140, '20-01-2026']);
+    });
+});
 
 describe('create', function () {
     it('returns create view with brands, brokers, and products', function () {

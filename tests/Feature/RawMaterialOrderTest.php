@@ -448,7 +448,9 @@ describe('index', function () {
     it('lists pending and every partially received order in the pending filter, cards and exports', function () {
         $s = rmoSetup();
         $makeOrder = function (string $code, int $status, float $received) use ($s) {
-            $order = mkRmoOrder($s['broker']->id, $s['supplier']->id, ['order_unique_id' => $code]);
+            // The export has no order ID, so each order gets its own supplier name.
+            $supplier = mkRmoSupplier($s['broker']->id, ['name' => $code]);
+            $order = mkRmoOrder($s['broker']->id, $supplier->id, ['order_unique_id' => $code]);
             $item = mkRmoOrderItem($order->id, $s['material']->id);
             DB::table('raw_material_order_items')->where('id', $item->id)
                 ->update(['received_qty' => $received, 'pending_qty' => 10 - $received]);
@@ -494,12 +496,13 @@ describe('index', function () {
             ->and(collect($list(['status' => 1])->json('data'))->pluck('order_unique_id')->all())
             ->toEqualCanonicalizing(['ORD-PARTIAL-OPEN', 'ORD-PARTIAL-ONROAD']);
 
+        $expected[0] = $s['supplier']->name;
         $pdfLines = null;
         \Illuminate\Support\Facades\View::composer('raw_material_order.pdf_orders_listing', function ($view) use (&$pdfLines) {
             $pdfLines = $view->getData()['lines'];
         });
         $this->get(route('raw-material.order.export-list-pdf', ['status' => 0]))->assertOk();
-        expect(collect($pdfLines)->pluck(0)->all())->toEqualCanonicalizing($expected);
+        expect(collect($pdfLines)->pluck(1)->all())->toEqualCanonicalizing($expected);
 
         \Maatwebsite\Excel\Facades\Excel::fake();
         $this->get(route('raw-material.order.export', ['status' => 0]))->assertOk();
@@ -551,11 +554,8 @@ describe('index', function () {
 
         expect($built['lines'])->toHaveCount(2)
             ->and($headings)->toBe([
-                'Order ID',
                 'Supplier Broker',
                 'Supplier',
-                'Supplier Order ID',
-                'Category',
                 'Raw Material',
                 'Price Basis',
                 'Order Date',
@@ -566,24 +566,45 @@ describe('index', function () {
                 'Write Off',
                 'Price/kg',
                 'Tax (%)',
-                'Other Expense',
-                'TDS',
                 'Total Price',
-                'Advance Payment',
-                'Total Freight',
-                'Status',
             ])
-            ->and($built['lines'][0][array_search('Order ID', $headings, true)])->toBe($s['order']->order_unique_id)
-            ->and($built['lines'][1][array_search('Order ID', $headings, true)])->toBe($s['order']->order_unique_id)
-            ->and($built['lines'][0][array_search('Category', $headings, true)])->toBe($s['category']->name)
+            ->and($built['lines'][0])->toHaveCount(13)
+            ->and($built['lines'][0][array_search('Supplier', $headings, true)])->toBe($s['supplier']->name)
+            ->and($built['lines'][1][array_search('Supplier', $headings, true)])->toBe($s['supplier']->name)
             ->and($built['lines'][0][array_search('Raw Material', $headings, true)])->toBe($s['material']->name)
             ->and($built['lines'][1][array_search('Raw Material', $headings, true)])->toBe($secondMaterial->name)
             ->and($built['lines'][0][array_search('On Road Qty', $headings, true)])->toEqual(2.5)
             ->and($built['lines'][1][array_search('On Road Qty', $headings, true)])->toEqual(0)
+            ->and($built['lines'][1][array_search('Price/kg', $headings, true)])->toBe('250.00')
             ->and($built['lines'][1][array_search('Tax (%)', $headings, true)])->toBe('5')
-            ->and($built['lines'][1][array_search('Other Expense', $headings, true)])->toBe('20.00')
-            ->and($built['lines'][1][array_search('TDS', $headings, true)])->toBe('10.00')
             ->and($built['lines'][1][array_search('Total Price', $headings, true)])->toBe(number_format((float) $secondItem->fresh()->total_price, 2, '.', ''));
+    });
+
+    it('lays out the order excel with a centred title, headings in row 2 and the summary below', function () {
+        $s = rmoSetup();
+        DB::table('raw_material_order_items')->where('id', $s['item']->id)->update(['price' => 35.25]);
+        $second = mkRmoOrderItem($s['order']->id, mkRmoMaterial($s['category']->id)->id);
+        DB::table('raw_material_order_items')->where('id', $second->id)->update(['price' => 35.125]);
+
+        $response = actingAs(rmoActor(['export-raw-material-purchas-order']))
+            ->get(route('raw-material.order.export'))
+            ->assertOk();
+        $sheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($response->baseResponse->getFile()->getPathname())->getSheet(0);
+
+        expect($sheet->getCell('A1')->getValue())->toBe('Raw Material Orders')
+            ->and($sheet->getMergeCells())->toHaveKey('A1:M1')
+            ->and($sheet->getStyle('A1')->getAlignment()->getHorizontal())->toBe('center')
+            ->and($sheet->getStyle('A1')->getFill()->getStartColor()->getRGB())->toBe('E8F1FB')
+            ->and($sheet->getCell('A2')->getValue())->toBe('Supplier Broker')
+            ->and($sheet->getCell('M2')->getValue())->toBe('Total Price')
+            ->and($sheet->getCell('N2')->getValue())->toBeNull()
+            ->and($sheet->getAutoFilter()->getRange())->toBe('A2:M4')
+            ->and($sheet->getFreezePane())->toBe('A3')
+            ->and($sheet->getCell('K3')->getValue())->toBe(35.25)
+            ->and($sheet->getCell('K3')->getFormattedValue())->toBe('35.25')
+            ->and($sheet->getCell('K4')->getFormattedValue())->toBe('35.125')
+            ->and($sheet->getCell('A6')->getValue())->toBe('Summary')
+            ->and($sheet->getCell('A7')->getValue())->toBe('Total Qty');
     });
 
     it('filters orders by active material in AJAX response', function () {

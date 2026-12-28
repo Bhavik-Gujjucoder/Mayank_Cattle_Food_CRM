@@ -23,6 +23,9 @@ class RawMaterialOrderReportExport implements FromArray, WithColumnWidths, WithE
     /** @var list<string> */
     private array $kinds = [];
 
+    /** Listing column widths, in the order of listingHeadings(). */
+    private const LISTING_WIDTHS = [23, 26, 24, 16, 13, 12, 15, 15, 14, 12, 11, 10, 14];
+
     /** @param  list<int>|null  $orderIds  Null exports every order. */
     public function __construct(
         private ?array $orderIds,
@@ -63,10 +66,15 @@ class RawMaterialOrderReportExport implements FromArray, WithColumnWidths, WithE
     public function columnWidths(): array
     {
         $widths = [];
-        $headings = $this->listing
-            ? RawMaterialOrderExportRows::listingHeadings()
-            : RawMaterialOrderExportRows::headings();
-        foreach ($headings as $index => $heading) {
+        if ($this->listing) {
+            foreach (self::LISTING_WIDTHS as $index => $width) {
+                $widths[Coordinate::stringFromColumnIndex($index + 1)] = $width;
+            }
+
+            return $widths;
+        }
+
+        foreach (RawMaterialOrderExportRows::headings() as $index => $heading) {
             $widths[Coordinate::stringFromColumnIndex($index + 1)] = max(14, min(28, strlen($heading) + 6));
         }
 
@@ -82,16 +90,26 @@ class RawMaterialOrderReportExport implements FromArray, WithColumnWidths, WithE
                     ? RawMaterialOrderExportRows::listingHeadings()
                     : RawMaterialOrderExportRows::headings();
                 $lastColumn = Coordinate::stringFromColumnIndex(count($headings));
-                $lastDataRow = 4;
+                $headRow = array_search('head', $this->kinds, true) + 1;
+                $lastDataRow = $headRow;
 
                 $sheet->mergeCells('A1:' . $lastColumn . '1');
-                $sheet->mergeCells('A2:' . $lastColumn . '2');
                 $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(14);
-                $sheet->getStyle('A2')->getFont()->setItalic(true)->setSize(9)->getColor()->setRGB('64748B');
+                if (! $this->listing) {
+                    $sheet->mergeCells('A2:' . $lastColumn . '2');
+                    $sheet->getStyle('A2')->getFont()->setItalic(true)->setSize(9)->getColor()->setRGB('64748B');
+                }
                 $sheet->getStyle('A1:' . $lastColumn . max(1, count($this->rows)))
                     ->getAlignment()
                     ->setVertical(Alignment::VERTICAL_CENTER)
                     ->setWrapText(true);
+                if ($this->listing) {
+                    $sheet->getStyle('A1:' . $lastColumn . '1')->applyFromArray([
+                        'font' => ['color' => ['rgb' => '1E3A5F']],
+                        'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'E8F1FB']],
+                        'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER],
+                    ]);
+                }
 
                 foreach ($this->kinds as $index => $kind) {
                     $row = $index + 1;
@@ -133,10 +151,22 @@ class RawMaterialOrderReportExport implements FromArray, WithColumnWidths, WithE
                     }
                 }
 
-                if ($lastDataRow >= 4) {
-                    $sheet->setAutoFilter('A4:' . $lastColumn . $lastDataRow);
-                    $sheet->freezePane('A5');
+                if ($this->listing) {
+                    $priceIndex = array_search('Price/kg', $headings, true);
+                    $priceColumn = Coordinate::stringFromColumnIndex($priceIndex + 1);
+                    foreach ($this->kinds as $index => $kind) {
+                        if ($kind === 'line') {
+                            // Same decimals as the PDF: 35.25, or 35.125 when needed.
+                            $threeDecimals = preg_match('/\.\d{3}$/', (string) $this->rows[$index][$priceIndex]) === 1;
+                            $sheet->getStyle($priceColumn . ($index + 1))
+                                ->getNumberFormat()
+                                ->setFormatCode($threeDecimals ? '0.000' : '0.00');
+                        }
+                    }
                 }
+
+                $sheet->setAutoFilter('A' . $headRow . ':' . $lastColumn . $lastDataRow);
+                $sheet->freezePane('A' . ($headRow + 1));
             },
         ];
     }

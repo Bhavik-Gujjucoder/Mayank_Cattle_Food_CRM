@@ -38,6 +38,63 @@ class OrderManagement extends Model
         return SalesScope::scopeOrders($query, $user);
     }
 
+    /**
+     * Fully dispatched and paid. Same dispatch rule as isFullyDispatched().
+     *
+     * @param  Builder<OrderManagement>  $query
+     */
+    public function scopeCompleted(Builder $query): Builder
+    {
+        return $query->where('order_management.payment_status', 'paid')
+            ->whereDoesntHave('items', fn (Builder $items) => self::wherePendingItem($items));
+    }
+
+    /**
+     * Every order that is not completed.
+     *
+     * @param  Builder<OrderManagement>  $query
+     */
+    public function scopeNotCompleted(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $open) => $open
+            ->where('order_management.payment_status', '!=', 'paid')
+            ->orWhereHas('items', fn (Builder $items) => self::wherePendingItem($items)));
+    }
+
+    /**
+     * Lines with bags or contract KG still to dispatch. Returned bags count as pending again.
+     *
+     * @param  Builder<OrderItem>  $items
+     */
+    private static function wherePendingItem(Builder $items): Builder
+    {
+        return $items->whereRaw('(CASE WHEN COALESCE(order_items.contract_qty_kg, 0) > 0
+            THEN ROUND(order_items.contract_qty_kg - COALESCE((
+                SELECT SUM(dm.dispatch_kg)
+                FROM dispatch_management dm
+                WHERE dm.order_item_id = order_items.id
+                  AND dm.deleted_at IS NULL
+            ), 0) + COALESCE((
+                SELECT SUM(cn.bags * dm.bag_kg)
+                FROM credit_notes cn
+                INNER JOIN dispatch_management dm ON dm.id = cn.dispatch_id AND dm.deleted_at IS NULL
+                WHERE cn.order_item_id = order_items.id
+                  AND dm.dispatch_kg > 0
+                  AND dm.bag_kg > 0
+            ), 0), 2)
+            ELSE order_items.qty - COALESCE((
+                SELECT SUM(dm.no_of_bags)
+                FROM dispatch_management dm
+                WHERE dm.order_item_id = order_items.id
+                  AND dm.deleted_at IS NULL
+            ), 0) + COALESCE((
+                SELECT SUM(cn.bags)
+                FROM credit_notes cn
+                WHERE cn.order_item_id = order_items.id
+            ), 0)
+            END) > 0');
+    }
+
     /* ── Relationships ───────────────────────────────────────────── */
 
     public function isRetail(): bool
@@ -152,14 +209,15 @@ class OrderManagement extends Model
 
     /**
      * Listing Ordered / Pending / Dispatched for every line on the order.
-     * A product filter keeps only that product's lines.
+     * A product filter keeps only the lines of those products.
      *
+     * @param  list<int>  $productIds
      * @return array{ordered: string, pending: string, dispatched: string, pending_open: bool}
      */
-    public function listingQtySummary(?int $productId = null): array
+    public function listingQtySummary(array $productIds = []): array
     {
-        $items = $productId
-            ? $this->items->filter(fn ($item) => (int) $item->product_id === $productId)->values()
+        $items = $productIds
+            ? $this->items->whereIn('product_id', $productIds)->values()
             : $this->items;
 
         if ($items->isEmpty()) {
