@@ -445,6 +445,75 @@ describe('index', function () {
             ->and($response->json('data.0.pending_qty'))->toBe(rmQtyFormat(7) . ' tons');
     });
 
+    it('lists pending and every partially received order in the pending filter, cards and exports', function () {
+        $s = rmoSetup();
+        $makeOrder = function (string $code, int $status, float $received) use ($s) {
+            $order = mkRmoOrder($s['broker']->id, $s['supplier']->id, ['order_unique_id' => $code]);
+            $item = mkRmoOrderItem($order->id, $s['material']->id);
+            DB::table('raw_material_order_items')->where('id', $item->id)
+                ->update(['received_qty' => $received, 'pending_qty' => 10 - $received]);
+            DB::table('raw_material_orders')->where('id', $order->id)->update(['status' => $status]);
+
+            return [$order, $item];
+        };
+        $makeOrder('ORD-PARTIAL-OPEN', 1, 4);
+        [$onRoadOrder, $onRoadItem] = $makeOrder('ORD-PARTIAL-ONROAD', 1, 7);
+        $makeOrder('ORD-RECEIVED', 2, 10);
+        $makeOrder('ORD-CANCELLED', 3, 0);
+        $makeOrder('ORD-WRITTENOFF', 4, 0);
+        // The whole remaining quantity of this partially received order is on road.
+        DB::table('raw_material_receives')->insert([
+            'raw_material_id' => $s['material']->id,
+            'raw_material_order_id' => $onRoadOrder->id,
+            'raw_material_order_item_id' => $onRoadItem->id,
+            'qty' => 3,
+            'freight' => 0,
+            'on_road_date' => now()->toDateString(),
+            'status' => 0,
+        ]);
+        $expected = [$s['order']->order_unique_id, 'ORD-PARTIAL-OPEN', 'ORD-PARTIAL-ONROAD'];
+        $hidden = ['ORD-RECEIVED', 'ORD-CANCELLED', 'ORD-WRITTENOFF'];
+
+        actingAs(rmoActor(['view-raw-material-purchas-order', 'export-raw-material-purchas-order']));
+        $list = fn (array $params) => $this->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.order.index', $params))
+            ->assertOk();
+
+        $pending = $list(['status' => 0]);
+        $rows = collect($pending->json('data'))->keyBy('order_unique_id');
+        expect($rows->keys()->all())->toEqualCanonicalizing($expected)
+            ->and($rows['ORD-PARTIAL-OPEN']['status'])->toContain('Partially Received')
+            ->and($rows['ORD-PARTIAL-ONROAD']['status'])->toContain('Partially Received')
+            ->and($rows[$s['order']->order_unique_id]['status'])->toContain('Pending')
+            ->and((float) $pending->json('qty_summary.total'))->toEqual(30.0)
+            ->and((float) $pending->json('qty_summary.pending'))->toEqual(16.0)
+            ->and((float) $pending->json('qty_summary.received'))->toEqual(11.0);
+
+        // Other filters still combine with Pending, and Partially Received is unchanged.
+        expect($list(['status' => 0, 'supplier_id' => mkRmoSupplier($s['broker']->id)->id])->json('recordsFiltered'))->toBe(0)
+            ->and(collect($list(['status' => 1])->json('data'))->pluck('order_unique_id')->all())
+            ->toEqualCanonicalizing(['ORD-PARTIAL-OPEN', 'ORD-PARTIAL-ONROAD']);
+
+        $pdfLines = null;
+        \Illuminate\Support\Facades\View::composer('raw_material_order.pdf_orders_listing', function ($view) use (&$pdfLines) {
+            $pdfLines = $view->getData()['lines'];
+        });
+        $this->get(route('raw-material.order.export-list-pdf', ['status' => 0]))->assertOk();
+        expect(collect($pdfLines)->pluck(0)->all())->toEqualCanonicalizing($expected);
+
+        \Maatwebsite\Excel\Facades\Excel::fake();
+        $this->get(route('raw-material.order.export', ['status' => 0]))->assertOk();
+        \Maatwebsite\Excel\Facades\Excel::assertDownloaded(
+            'raw-material-orders-' . now()->format('Y-m-d') . '.xlsx',
+            function ($export) use ($expected, $hidden) {
+                $cells = collect($export->array())->flatten()->map(fn ($cell) => (string) $cell);
+
+                return collect($expected)->every(fn ($code) => $cells->contains($code))
+                    && collect($hidden)->every(fn ($code) => ! $cells->contains($code));
+            }
+        );
+    });
+
     it('exports one row per order item with the parent order details', function () {
         $s = rmoSetup();
         $secondMaterial = mkRmoMaterial($s['category']->id);

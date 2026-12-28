@@ -73,7 +73,11 @@ class RawMaterialFilterService
             if ($request->status === 'on_road') {
                 $query->whereHas('receives', fn ($receives) => $receives->where('status', 0));
             } elseif ((string) $request->status === '0') {
-                $query->where('status', 0)->whereRaw(self::orderDisplayPendingSql() . ' > 0');
+                // Pending also lists every Partially Received order.
+                $query->where(function ($pending) {
+                    $pending->where('status', 1)
+                        ->orWhere(fn ($open) => $open->where('status', 0)->whereRaw(self::orderDisplayPendingSql() . ' > 0'));
+                });
             } else {
                 $query->where('status', $request->status);
             }
