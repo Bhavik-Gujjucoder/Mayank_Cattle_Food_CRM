@@ -276,27 +276,31 @@ class HomeController extends Controller
 
         $canEdit = $request->user()->can('edit-raw-material-purchas-order');
 
-        $receives = RawMaterialReceive::with(['rawMaterial.category', 'order'])
-            ->where('status', 0)
+        // One row for each received entry, with all its products.
+        $receives = RawMaterialReceive::with(['entryLines.rawMaterial.category', 'entryLines.order'])
+            ->whereIn('id', RawMaterialReceive::query()->where('status', 0)->toBase()
+                ->selectRaw('MIN(id)')->groupByRaw('COALESCE(receive_group_id, id)'))
             ->latest()
             ->limit(self::DASHBOARD_RECENT_LIMIT)
             ->get();
 
+        $joined = fn ($row, callable $value) => $row->entryLines->map($value)->filter()->unique()->implode(', ') ?: '—';
+
         return DataTables::of($receives)
             ->addIndexColumn()
-            ->addColumn('order_ref', function ($row) use ($canEdit) {
-                $label = e($row->order?->order_unique_id ?? '#' . $row->id);
+            ->addColumn('order_ref', function ($row) use ($canEdit, $joined) {
+                $label = e($joined($row, fn ($line) => $line->order?->order_unique_id ?? '#' . $line->id));
 
                 return $canEdit
                     ? '<a href="' . route('raw-material.receive.edit', $row->id) . '" class="text-info">' . $label . '</a>'
                     : $label;
             })
-            ->addColumn('supplier_order_id', fn ($row) => e($row->order?->supplier_order_id ?? '—'))
-            ->addColumn('category_name', fn ($row) => '<span class="fw-semibold">' . e($row->rawMaterial?->category?->name ?? '—') . '</span>')
-            ->addColumn('material_name', fn ($row) => e($row->rawMaterial?->name ?? '—'))
-            ->editColumn('qty', fn ($row) => rmQtyFormat($row->qty))
-            ->addColumn('qty_sort', fn ($row) => (float) $row->qty)
-            ->addColumn('freight_html', fn ($row) => RawMaterialCacheService::receiveFreightHtml($row))
+            ->addColumn('supplier_order_id', fn ($row) => e($joined($row, fn ($line) => $line->order?->supplier_order_id)))
+            ->addColumn('category_name', fn ($row) => '<span class="fw-semibold">' . e($joined($row, fn ($line) => $line->rawMaterial?->category?->name)) . '</span>')
+            ->addColumn('material_name', fn ($row) => e($joined($row, fn ($line) => $line->rawMaterial?->name)))
+            ->editColumn('qty', fn ($row) => rmQtyFormat($row->entryLines->sum('qty')))
+            ->addColumn('qty_sort', fn ($row) => (float) $row->entryLines->sum('qty'))
+            ->addColumn('freight_html', fn ($row) => $row->entryLines->map(fn ($line) => RawMaterialCacheService::receiveFreightHtml($line))->implode('<br>'))
             ->addColumn('freight_sort', fn ($row) => (float) ($row->freight ?? 0))
             ->editColumn('received_date', fn ($row) => $row->received_date?->format('d M Y') ?? '—')
             ->addColumn('received_date_sort', fn ($row) => $row->received_date?->format('Y-m-d') ?? '')

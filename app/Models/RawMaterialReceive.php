@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class RawMaterialReceive extends Model
@@ -32,6 +33,17 @@ class RawMaterialReceive extends Model
     public function orderItem(): BelongsTo
     {
         return $this->belongsTo(RawMaterialOrderItem::class, 'raw_material_order_item_id');
+    }
+
+    /** Every product saved in the same received form, this one included. */
+    public function entryLines(): HasMany
+    {
+        return $this->hasMany(self::class, 'receive_group_id', 'receive_group_id')->orderBy('id');
+    }
+
+    public function entryNumber(): string
+    {
+        return 'RE-'.($this->receive_group_id ?: $this->id);
     }
 
     public function statusBadge(): string

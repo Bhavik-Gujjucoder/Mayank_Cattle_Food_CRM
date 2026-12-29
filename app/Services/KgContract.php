@@ -85,25 +85,25 @@ class KgContract
         return max(0, round($this->contractKg($item) - $this->dispatchedKg($item, $exceptDispatchId), 2));
     }
 
-    public function bagsFromKg(float $qtyKg, float $bagKg): int
+    public function bagsFromKg(float $qtyKg, float $bagKg, string $errorPrefix = ''): int
     {
         if ($bagKg <= 0) {
             throw ValidationException::withMessages([
-                'bag_kg' => 'Enter kg per bag.',
+                $errorPrefix.'bag_kg' => 'Enter kg per bag.',
             ]);
         }
 
         $bags = $qtyKg / $bagKg;
         if (abs($bags - round($bags)) > 0.001) {
             throw ValidationException::withMessages([
-                'dispatch_kg' => 'Qty KG must divide evenly by kg per bag.',
+                $errorPrefix.'dispatch_kg' => 'Qty KG must divide evenly by kg per bag.',
             ]);
         }
 
         $whole = (int) round($bags);
         if ($whole < 1) {
             throw ValidationException::withMessages([
-                'quantity' => ProductUnit::minMessage(),
+                $errorPrefix.'quantity' => ProductUnit::minMessage(),
             ]);
         }
 
@@ -141,6 +141,11 @@ class KgContract
                     $errorPrefix.'product_id' => 'Select a sub product.',
                 ]);
             }
+            if ($productId === (int) $item->product_id) {
+                throw ValidationException::withMessages([
+                    $errorPrefix.'product_id' => 'Select a sub product other than the main product.',
+                ]);
+            }
 
             $qtyKg = (float) ($line['dispatch_kg'] ?? $line['qty_kg'] ?? 0);
             if ($qtyKg <= 0) {
@@ -149,7 +154,7 @@ class KgContract
                 ]);
             }
 
-            $bags = $this->bagsFromKg($qtyKg, $bagKg);
+            $bags = $this->bagsFromKg($qtyKg, $bagKg, $errorPrefix);
             $dispatchKg = $this->dispatchKg($bags, $bagKg);
             $postedPrice = (float) ($line['unit_price'] ?? 0);
             $productPrice = (float) $product->price;
@@ -165,7 +170,7 @@ class KgContract
             $productId = (int) $item->product_id;
             $qtyKg = (float) ($line['dispatch_kg'] ?? $line['qty_kg'] ?? 0);
             if ($qtyKg > 0) {
-                $bags = $this->bagsFromKg($qtyKg, $bagKg);
+                $bags = $this->bagsFromKg($qtyKg, $bagKg, $errorPrefix);
                 $dispatchKg = $this->dispatchKg($bags, $bagKg);
             } else {
                 $bags = (int) ($line['quantity'] ?? $line['no_of_bags'] ?? 0);
@@ -187,6 +192,26 @@ class KgContract
             'dispatch_kg' => $dispatchKg,
             'unit_price' => $unitPrice,
         ];
+    }
+
+    /** The order's main product behind a sub product line. Empty for main product lines. */
+    public function mainProductName(WeeklyReportItem|DispatchManagement $line): string
+    {
+        $orderItem = $line->line_role === 'sub' ? $line->orderItem : null;
+        if ($orderItem === null || (int) $orderItem->product_id === (int) $line->product_id) {
+            return '';
+        }
+
+        return (string) ($orderItem->product?->name ?? '');
+    }
+
+    /** Product text of a line: "Sub · Lamin (Main: Cotton Cake)", or just the product name. */
+    public function productLabel(WeeklyReportItem|DispatchManagement $line): string
+    {
+        $name = $line->product?->name ?? $line->orderItem?->product?->name ?? '—';
+        $main = $this->mainProductName($line);
+
+        return ($line->line_role === 'sub' ? 'Sub · ' : '').$name.($main !== '' ? ' (Main: '.$main.')' : '');
     }
 
     public function assertFits(OrderItem $item, float $dispatchKg, ?int $exceptDispatchId = null, ?int $exceptWeeklyItemId = null, string $errorKey = 'dispatch_kg'): void

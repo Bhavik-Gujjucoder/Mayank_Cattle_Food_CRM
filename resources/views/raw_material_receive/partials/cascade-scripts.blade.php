@@ -1,7 +1,7 @@
 @php
-    $excludeReceiveId = $excludeReceiveId ?? null;
-    $initialOrderId = $initialOrderId ?? '';
-    $initialItemId = $initialItemId ?? '';
+    $lineErrors = (object) collect($errors->getMessages())
+        ->filter(fn ($messages, $key) => str_starts_with($key, 'lines.'))
+        ->map(fn ($messages) => $messages[0])->all();
 @endphp
 <script>
 window.RECEIVE_FORM_ORDERS = @json($receivableOrders);
@@ -10,40 +10,22 @@ window.RECEIVE_FORM_SUPPLIERS = @json($allSuppliers);
 function initReceiveCascadeForm(options) {
     options = options || {};
     var requireStatus = !!options.requireStatus;
-    var pendingQty = 0;
-    var orderedRemaining = 0;
+    var nextIndex = 0;
+    var $lines = $('#receiveLines');
 
     function formatRmQty(n) {
         var rounded = Math.round((parseFloat(n) || 0) * 1000) / 1000;
         return rounded.toLocaleString(undefined, { maximumFractionDigits: 3 });
     }
 
-    $('#receive_supplier_broker_id, #receive_supplier_id, #receive_material_id, #receive_order_pick').select2({ width: '100%' });
+    $('#receive_supplier_broker_id, #receive_supplier_id').select2({ width: '100%' });
 
-    function clearChosenLine() {
-        pendingQty = 0;
-        orderedRemaining = 0;
-        $('#pendingQtyVal').text('—');
-        $('#extraQtyHint').addClass('d-none');
-        $('#raw_material_order_id').val('');
-        $('#raw_material_order_item_id').val('');
-    }
-
-    function resetOrderSelect() {
-        clearChosenLine();
-        var $orderSelect = $('#receive_order_pick');
-        $orderSelect.empty().append('<option value="">-- Select Order Item First --</option>');
-        $orderSelect.prop('disabled', true).trigger('change.select2');
-    }
-
-    function resetMaterialSelect() {
-        var $materialSelect = $('#receive_material_id');
-        $materialSelect.empty().append('<option value="">-- Select Supplier First --</option>');
-        $materialSelect.prop('disabled', true).trigger('change.select2');
-        resetOrderSelect();
-    }
-
-    function ordersForSelection(brokerId, supplierId) {
+    function ordersForSelection() {
+        var brokerId = $('#receive_supplier_broker_id').val();
+        var supplierId = $('#receive_supplier_id').val();
+        if (!brokerId || !supplierId) {
+            return [];
+        }
         return (window.RECEIVE_FORM_ORDERS || []).filter(function (order) {
             return String(order.supplier_broker_id) === String(brokerId)
                 && String(order.supplier_id) === String(supplierId);
@@ -57,195 +39,209 @@ function initReceiveCascadeForm(options) {
             + ' · ' + (order.order_date || '—');
     }
 
-    function populateSuppliers(brokerId, selectedSupplierId, selectedMaterialId, selectedItemId) {
-        var $supplierSelect = $('#receive_supplier_id');
-        $supplierSelect.empty().append('<option value="">-- Select Supplier --</option>');
-
-        if (!brokerId) {
-            $supplierSelect.prop('disabled', true).trigger('change.select2');
-            resetMaterialSelect();
-            return;
-        }
-
-        $.each(window.RECEIVE_FORM_SUPPLIERS || [], function (i, supplier) {
-            var brokerIds = (supplier.supplier_broker_ids || []).map(String);
-            if (brokerIds.indexOf(String(brokerId)) === -1) {
-                return;
-            }
-            var $opt = $('<option>', { value: supplier.id, text: supplier.name });
-            if (selectedSupplierId && String(selectedSupplierId) === String(supplier.id)) {
-                $opt.prop('selected', true);
-            }
-            $supplierSelect.append($opt);
-        });
-
-        $supplierSelect.prop('disabled', false).trigger('change.select2');
-        populateMaterials(brokerId, $supplierSelect.val(), selectedMaterialId || null, selectedItemId || null);
-    }
-
-    function populateMaterials(brokerId, supplierId, selectedMaterialId, selectedItemId) {
-        var $materialSelect = $('#receive_material_id');
-        $materialSelect.empty().append('<option value="">-- Select Order Item --</option>');
-        resetOrderSelect();
-
-        if (!supplierId) {
-            $materialSelect.prop('disabled', true).trigger('change.select2');
-            return;
-        }
-
-        var materials = {};
-        $.each(ordersForSelection(brokerId, supplierId), function (i, order) {
+    function materialOfItem(itemId) {
+        var materialId = null;
+        $.each(window.RECEIVE_FORM_ORDERS || [], function (i, order) {
             $.each(order.items || [], function (j, line) {
-                materials[String(line.raw_material_id)] = line.name;
+                if (String(line.id) === String(itemId || '')) {
+                    materialId = line.raw_material_id;
+                }
             });
         });
+        return materialId;
+    }
 
+    /* ── Product rows ─────────────────────────────────────────────── */
+    function setLineError($line, field, message) {
+        $line.find('.' + field + '_error').text(message || '');
+        var $field = {
+            raw_material_order_item_id: $line.find('.receive-material'),
+            raw_material_order_id: $line.find('.receive-order'),
+            qty: $line.find('.receive-qty'),
+            freight: $line.find('.receive-freight')
+        }[field];
+        rmSetInvalid($field, !!message);
+    }
+
+    function addLine(values) {
+        values = values || {};
+        var index = values.index !== undefined && values.index !== null ? values.index : nextIndex;
+        nextIndex = Math.max(nextIndex, (parseInt(index, 10) || 0) + 1);
+
+        var $line = $($.trim($('#receiveLineTemplate').html().replace(/__INDEX__/g, index)));
+        $lines.append($line);
+        $line.attr('data-index', index);
+        $line.find('.receive-line-id').val(values.id || '');
+        $line.find('.receive-qty').val(values.qty === undefined || values.qty === null ? '' : values.qty);
+        $line.find('.receive-freight').val(values.freight === undefined || values.freight === null ? 0 : values.freight);
+        $line.find('.receive-material, .receive-order').select2({ width: '100%' });
+        populateMaterials($line, materialOfItem(values.raw_material_order_item_id), values.raw_material_order_item_id);
+        refreshLines();
+        return $line;
+    }
+
+    function resetLines() {
+        // A saved product that is dropped here must also be removed from the entry.
+        $lines.children('.receive-line').each(function () { removeLine($(this)); });
+        addLine();
+    }
+
+    function removeLine($line) {
+        var id = $line.find('.receive-line-id').val();
+        if (id) {
+            $('#receiveForm').append($('<input>', { type: 'hidden', name: 'removed_lines[]', value: id }));
+        }
+        $line.find('.receive-material, .receive-order').select2('destroy');
+        $line.remove();
+    }
+
+    function refreshLines() {
+        var $all = $lines.children('.receive-line');
+        $all.each(function (i) {
+            $(this).find('.receive-line-title').text('Product ' + (i + 1)).toggle($all.length > 1);
+            $(this).find('.receive-line-remove').toggle($all.length > 1);
+        });
+        $('#addReceiveLine').prop('disabled', !ordersForSelection().length);
+    }
+
+    function populateMaterials($line, selectedMaterialId, selectedItemId) {
+        var $select = $line.find('.receive-material').empty();
+        var hasSupplier = !!$('#receive_supplier_id').val();
+        var materials = {};
+        $.each(ordersForSelection(), function (i, order) {
+            $.each(order.items || [], function (j, item) {
+                materials[String(item.raw_material_id)] = item.name;
+            });
+        });
         var ids = Object.keys(materials).sort(function (a, b) {
             return String(materials[a]).localeCompare(String(materials[b]));
         });
 
-        if (!ids.length) {
-            $materialSelect.append('<option value="">No open order items</option>');
-            $materialSelect.prop('disabled', true).trigger('change.select2');
-            return;
-        }
-
+        $select.append($('<option>', {
+            value: '',
+            text: !hasSupplier ? '-- Select Supplier First --' : (ids.length ? '-- Select Order Item --' : 'No open order items')
+        }));
         $.each(ids, function (i, materialId) {
-            var $opt = $('<option>', { value: materialId, text: materials[materialId] });
-            if (selectedMaterialId && String(selectedMaterialId) === String(materialId)) {
-                $opt.prop('selected', true);
-            }
-            $materialSelect.append($opt);
+            $select.append($('<option>', {
+                value: materialId,
+                text: materials[materialId],
+                selected: String(selectedMaterialId || '') === String(materialId)
+            }));
         });
-
-        $materialSelect.prop('disabled', false).trigger('change.select2');
-        if ($materialSelect.val()) {
-            populateOrders(brokerId, supplierId, $materialSelect.val(), selectedItemId || null);
-        }
+        $select.prop('disabled', !ids.length).trigger('change.select2');
+        populateOrders($line, selectedItemId);
     }
 
-    function populateOrders(brokerId, supplierId, materialId, selectedItemId) {
-        var $orderSelect = $('#receive_order_pick');
-        $orderSelect.empty().append('<option value="">-- Select Order --</option>');
-        clearChosenLine();
+    function populateOrders($line, selectedItemId) {
+        var materialId = $line.find('.receive-material').val();
+        var $select = $line.find('.receive-order').empty()
+            .append($('<option>', { value: '', text: materialId ? '-- Select Order --' : '-- Select Order Item First --' }));
 
-        if (!materialId) {
-            $orderSelect.prop('disabled', true).trigger('change.select2');
-            return;
-        }
-
-        var matched = 0;
-        $.each(ordersForSelection(brokerId, supplierId), function (i, order) {
-            $.each(order.items || [], function (j, line) {
-                if (String(line.raw_material_id) !== String(materialId)) {
-                    return;
-                }
-                matched++;
-                var remaining = parseFloat(line.pending) || 0;
-                var $opt = $('<option>', {
-                    value: line.id,
-                    text: orderOptionLabel(order, line)
-                }).attr('data-order-id', order.id).data('remaining', remaining);
-                if (selectedItemId && String(selectedItemId) === String(line.id)) {
-                    $opt.prop('selected', true);
-                }
-                $orderSelect.append($opt);
+        if (materialId) {
+            $.each(ordersForSelection(), function (i, order) {
+                $.each(order.items || [], function (j, item) {
+                    if (String(item.raw_material_id) !== String(materialId)) {
+                        return;
+                    }
+                    $select.append($('<option>', {
+                        value: item.id,
+                        text: orderOptionLabel(order, item),
+                        selected: String(selectedItemId || '') === String(item.id)
+                    }).attr('data-order-id', order.id).data('remaining', parseFloat(item.pending) || 0));
+                });
             });
+        }
+        $select.prop('disabled', !materialId).trigger('change.select2');
+        applyChosenLine($line);
+    }
+
+    function applyChosenLine($line) {
+        var $opt = $line.find('.receive-order option:selected');
+        $line.find('.receive-order-id').val($opt.val() ? $opt.attr('data-order-id') : '');
+        $line.find('.receive-item-id').val($opt.val() || '');
+        $line.find('.pending-qty-val').text($opt.val() ? formatRmQty($opt.data('remaining')) : '—');
+        updateExtraHint($line);
+    }
+
+    function updateExtraHint($line) {
+        var $opt = $line.find('.receive-order option:selected');
+        var qty = parseFloat($.trim($line.find('.receive-qty').val())) || 0;
+        var extra = Math.max(0, Math.round((qty - (parseFloat($opt.data('remaining')) || 0)) * 1000) / 1000);
+        var show = !!$opt.val() && qty > 0 && extra > 0;
+        $line.find('.extra-qty-val').text(formatRmQty(extra));
+        $line.find('.extra-qty-hint').toggleClass('d-none', !show);
+    }
+
+    $('#addReceiveLine').on('click', function () {
+        addLine({ freight: $lines.find('.receive-freight').first().val() });
+    });
+    $lines.on('click', '.receive-line-remove', function () {
+        removeLine($(this).closest('.receive-line'));
+        refreshLines();
+    });
+    $lines.on('change', '.receive-material', function () {
+        var $line = $(this).closest('.receive-line');
+        setLineError($line, 'raw_material_order_item_id', '');
+        populateOrders($line, null);
+    });
+    $lines.on('change', '.receive-order', function () {
+        var $line = $(this).closest('.receive-line');
+        setLineError($line, 'raw_material_order_id', '');
+        applyChosenLine($line);
+    });
+    $lines.on('input', '.receive-qty', function () {
+        var $line = $(this).closest('.receive-line');
+        setLineError($line, 'qty', '');
+        updateExtraHint($line);
+    });
+    $lines.on('input', '.receive-freight', function () {
+        setLineError($(this).closest('.receive-line'), 'freight', '');
+    });
+
+    /* ── Supplier list of the chosen broker ───────────────────────── */
+    function populateSuppliers(selectedSupplierId) {
+        var brokerId = $('#receive_supplier_broker_id').val();
+        var $supplierSelect = $('#receive_supplier_id');
+        $supplierSelect.empty().append('<option value="">-- Select Supplier --</option>');
+
+        $.each(brokerId ? (window.RECEIVE_FORM_SUPPLIERS || []) : [], function (i, supplier) {
+            if ((supplier.supplier_broker_ids || []).map(String).indexOf(String(brokerId)) === -1) {
+                return;
+            }
+            $supplierSelect.append($('<option>', {
+                value: supplier.id,
+                text: supplier.name,
+                selected: String(selectedSupplierId || '') === String(supplier.id)
+            }));
         });
-
-        if (!matched) {
-            $orderSelect.append('<option value="">No open orders for this item</option>');
-            $orderSelect.prop('disabled', true).trigger('change.select2');
-            return;
-        }
-
-        $orderSelect.prop('disabled', false).trigger('change.select2');
-        applyChosenLine();
-    }
-
-    function applyChosenLine() {
-        var $opt = $('#receive_order_pick option:selected');
-        var lineId = $opt.val();
-        var orderId = $opt.attr('data-order-id') || '';
-        if (!lineId || !orderId) {
-            clearChosenLine();
-            return;
-        }
-        $('#raw_material_order_id').val(orderId);
-        $('#raw_material_order_item_id').val(lineId);
-        var remaining = parseFloat($opt.data('remaining')) || 0;
-        pendingQty = remaining;
-        orderedRemaining = remaining;
-        $('#pendingQtyVal').text(formatRmQty(remaining));
-        $('#qty').removeAttr('max');
-        updateExtraHint();
-    }
-
-    function updatePendingQty() {
-        applyChosenLine();
-    }
-
-    function updateExtraHint() {
-        var qty = parseFloat($.trim($('#qty').val())) || 0;
-        var extra = Math.max(0, Math.round((qty - orderedRemaining) * 1000) / 1000);
-        if ($('#raw_material_order_item_id').val() && qty > 0 && extra > 0) {
-            $('#extraQtyVal').text(formatRmQty(extra));
-            $('#extraQtyHint').removeClass('d-none');
-        } else {
-            $('#extraQtyHint').addClass('d-none');
-        }
+        $supplierSelect.prop('disabled', !brokerId).trigger('change.select2');
     }
 
     function clearFieldErrors() {
-        $('.receive_supplier_broker_id_error, .receive_supplier_id_error, .raw_material_order_id_error, .raw_material_order_item_id_error, .qty_error, .freight_error, .transport_error, .bill_no_error, .on_road_date_error, .received_date_error, .status_error').text('');
+        $('.receive_supplier_broker_id_error, .receive_supplier_id_error, .transport_error, .bill_no_error, .vehicle_number_error, .on_road_date_error, .received_date_error, .status_error, .payment_status_error').text('');
         rmSetInvalid($('#receive_supplier_broker_id'), false);
         rmSetInvalid($('#receive_supplier_id'), false);
-        rmSetInvalid($('#receive_material_id'), false);
-        rmSetInvalid($('#receive_order_pick'), false);
-        rmSetInvalid($('#qty'), false);
-        rmSetInvalid($('#freight'), false);
         rmSetInvalid($('#on_road_date'), false);
         rmSetInvalid($('#received_date'), false);
+        $lines.children('.receive-line').each(function () {
+            var $line = $(this);
+            ['raw_material_order_item_id', 'raw_material_order_id', 'qty', 'freight'].forEach(function (field) {
+                setLineError($line, field, '');
+            });
+        });
     }
 
     $('#receive_supplier_broker_id').on('change', function () {
         $(this).removeClass('is-invalid');
         $('.receive_supplier_broker_id_error').text('');
-        populateSuppliers($(this).val(), null, null, null);
+        populateSuppliers(null);
+        resetLines();
     });
 
     $('#receive_supplier_id').on('change', function () {
         $(this).removeClass('is-invalid');
         $('.receive_supplier_id_error').text('');
-        populateMaterials($('#receive_supplier_broker_id').val(), $(this).val(), null, null);
-    });
-
-    $('#receive_material_id').on('change', function () {
-        $(this).removeClass('is-invalid');
-        $('.receive_material_id_error, .raw_material_order_item_id_error').text('');
-        populateOrders(
-            $('#receive_supplier_broker_id').val(),
-            $('#receive_supplier_id').val(),
-            $(this).val(),
-            null
-        );
-    });
-
-    $('#receive_order_pick').on('change', function () {
-        $(this).removeClass('is-invalid');
-        $('.raw_material_order_id_error').text('');
-        applyChosenLine();
-    });
-
-    $('#qty').on('input', function () {
-        $(this).removeClass('is-invalid');
-        $('.qty_error').text('');
-        updateExtraHint();
-    });
-
-    $('#freight').on('input', function () {
-        $(this).removeClass('is-invalid');
-        $('.freight_error').text('');
+        resetLines();
     });
 
     $('#on_road_date, #received_date').on('change input', function () {
@@ -286,35 +282,35 @@ function initReceiveCascadeForm(options) {
             isValid = false;
         }
 
-        if ($('#receive_material_id').prop('disabled') || !$('#receive_material_id').val()) {
-            $('.receive_material_id_error').text('Please select an order item.');
-            rmSetInvalid($('#receive_material_id'), true);
-            isValid = false;
-        }
+        var usedItems = {};
+        $lines.children('.receive-line').each(function () {
+            var $line = $(this);
+            var itemId = $line.find('.receive-order').val();
+            var qtyVal = $.trim($line.find('.receive-qty').val());
+            var fail = function (field, message) {
+                setLineError($line, field, message);
+                isValid = false;
+            };
 
-        if ($('#receive_order_pick').prop('disabled') || !$('#receive_order_pick').val()) {
-            $('.raw_material_order_id_error').text('Please select a purchase order.');
-            rmSetInvalid($('#receive_order_pick'), true);
-            isValid = false;
-        }
+            if (!$line.find('.receive-material').val()) {
+                fail('raw_material_order_item_id', 'Please select an order item.');
+            }
+            if (!itemId) {
+                fail('raw_material_order_id', 'Please select a purchase order.');
+            } else if (usedItems[itemId]) {
+                fail('raw_material_order_id', 'This purchase order item is already added. Change its quantity instead.');
+            }
+            usedItems[itemId] = true;
 
-        var qtyVal = $.trim($('#qty').val());
-        if (!qtyVal) {
-            $('.qty_error').text('Please enter quantity.');
-            rmSetInvalid($('#qty'), true);
-            isValid = false;
-        } else if (!(parseFloat(qtyVal) > 0)) {
-            $('.qty_error').text('Quantity must be greater than 0.');
-            rmSetInvalid($('#qty'), true);
-            isValid = false;
-        }
-
-        var freightVal = $.trim($('#freight').val());
-        if (freightVal !== '' && parseFloat(freightVal) < 0) {
-            $('.freight_error').text('Freight cannot be negative.');
-            rmSetInvalid($('#freight'), true);
-            isValid = false;
-        }
+            if (!qtyVal) {
+                fail('qty', 'Please enter quantity.');
+            } else if (!(parseFloat(qtyVal) > 0)) {
+                fail('qty', 'Quantity must be greater than 0.');
+            }
+            if (parseFloat($line.find('.receive-freight').val()) < 0) {
+                fail('freight', 'Freight cannot be negative.');
+            }
+        });
 
         if (!$.trim($('#on_road_date').val())) {
             syncDateFields(true);
@@ -345,27 +341,12 @@ function initReceiveCascadeForm(options) {
         }
     });
 
-    // Initial cascade from current selections (edit / old input).
-    var initialBroker = $('#receive_supplier_broker_id').val();
-    var initialSupplier = $('#receive_supplier_id').val();
-    var initialOrder = @json($initialOrderId);
-    var initialItem = @json($initialItemId);
-
-    var initialMaterial = null;
-    if (initialItem) {
-        $.each(window.RECEIVE_FORM_ORDERS || [], function (i, order) {
-            $.each(order.items || [], function (j, line) {
-                if (String(line.id) === String(initialItem)) {
-                    initialMaterial = line.raw_material_id;
-                }
-            });
-        });
-    }
-
-    if (initialBroker) {
-        populateSuppliers(initialBroker, initialSupplier || null, initialMaterial, initialItem || null);
-    } else {
-        resetMaterialSelect();
-    }
+    // First load: saved products, the last submitted ones after an error, or one empty row.
+    populateSuppliers($('#receive_supplier_id').val());
+    $.each(@json($formLines), function (i, line) { addLine(line); });
+    $.each(@json($lineErrors), function (key, message) {
+        var parts = key.split('.');
+        setLineError($lines.children('.receive-line[data-index="' + parts[1] + '"]'), parts[2], message);
+    });
 }
 </script>

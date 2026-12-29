@@ -157,7 +157,7 @@
                                 —
                             @endif
                         </td>
-                        <td>{{ $line->orderItem?->product?->name ?? '—' }}</td>
+                        <td>{{ $line->line_role === 'sub' && $line->product ? 'Sub · '.$line->product->name : ($line->orderItem?->product?->name ?? '—') }}@include('partials.main-product-reference', ['line' => $line])</td>
                         <td>
                             {{ $kgLine->qtyLabel($qty, $line->product?->unit ?? $unit, $line->bag_kg, $line->dispatch_kg, $line->line_role) }}
                             @if ($lineReturned > 0)

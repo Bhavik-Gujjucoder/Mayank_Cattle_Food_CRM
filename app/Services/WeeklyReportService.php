@@ -184,6 +184,7 @@ class WeeklyReportService
             'items.trip.dispatches:id,dispatch_trip_id,order_item_id,no_of_bags,status',
             'items.product:id,name,unit,price,include_in_production_summary',
             'items.orderItem:id,product_id,unit_price,contract_qty_kg',
+            'items.orderItem.product:id,name,unit',
             'items.order:id,unique_order_id,dealer_id,order_type,party_name,payment_type',
             'items.order.dealer:id,user_id,firm_shop_name,city_id',
             'items.order.dealer.user:id,name',
@@ -1303,16 +1304,17 @@ class WeeklyReportService
             ]);
         }
 
-        $existingKeys = $trip->weeklyItems()->get()->map(function ($item) {
-            return (int) $item->order_item_id.'|'.strtolower((string) ($item->line_role ?: 'main')).'|'.(int) $item->product_id;
-        });
+        $existingKeys = $trip->weeklyItems()->get()->map(
+            fn ($item) => self::tripLineKey($item->order_item_id, $item->line_role, $item->product_id)
+        );
         foreach ($lines as $index => $line) {
-            $role = strtolower((string) ($line['line_role'] ?? 'main'));
-            $productId = (int) ($line['product_id'] ?? 0);
-            $key = (int) ($line['order_item_id'] ?? 0).'|'.$role.'|'.$productId;
-            if ($existingKeys->contains($key) && $role !== 'sub') {
+            $role = $line['line_role'] ?? null;
+            $key = self::tripLineKey($line['order_item_id'] ?? 0, $role, $line['product_id'] ?? 0);
+            if ($existingKeys->contains($key)) {
                 throw ValidationException::withMessages([
-                    'lines.'.$index.'.order_item_id' => 'That order is already on this trip.',
+                    'lines.'.$index.'.order_item_id' => strtolower((string) $role) === 'sub'
+                        ? 'That sub product is already on this trip. Change its quantity on the trip instead.'
+                        : 'That order is already on this trip.',
                 ]);
             }
         }
@@ -1625,11 +1627,21 @@ class WeeklyReportService
     public function saveTrip(DispatchTrip $trip, array $lines, array $charges): void
     {
         DB::transaction(function () use ($trip, $lines, $charges) {
+            $items = $trip->weeklyItems()->get()->keyBy('id');
+            // Save the lines that shrink first, so KG moved from one sub product
+            // to another is checked against the total of the whole trip.
+            $lines = collect($lines)->sortBy(function (array $line) use ($items) {
+                $item = $items->get((int) ($line['id'] ?? 0));
+                if (! $item || (float) $item->dispatch_kg <= 0) {
+                    return 0;
+                }
+                $bagKg = (float) ($line['bag_kg'] ?? 0) ?: (float) $item->bag_kg;
+
+                return (int) ($line['quantity'] ?? $item->quantity) * $bagKg - (float) $item->dispatch_kg;
+            });
+
             foreach ($lines as $line) {
-                $item = WeeklyReportItem::query()
-                    ->where('dispatch_trip_id', $trip->id)
-                    ->whereKey($line['id'] ?? 0)
-                    ->first();
+                $item = $items->get((int) ($line['id'] ?? 0));
 
                 if (! $item || $item->isLocked()) {
                     continue;
@@ -1879,12 +1891,9 @@ class WeeklyReportService
                 'lines' => 'Select an open soda order.',
             ]);
         }
-        $lineKeys = $rawLines->map(function (array $line) {
-            $role = strtolower((string) ($line['line_role'] ?? 'main'));
-            $productId = (int) ($line['product_id'] ?? 0);
-
-            return (int) ($line['order_item_id'] ?? 0).'|'.$role.'|'.$productId;
-        });
+        $lineKeys = $rawLines->map(
+            fn (array $line) => self::tripLineKey($line['order_item_id'] ?? 0, $line['line_role'] ?? null, $line['product_id'] ?? 0)
+        );
         if ($lineKeys->unique()->count() !== $lineKeys->count()) {
             throw ValidationException::withMessages([
                 'lines' => 'Each order product can be selected only once for the same main or sub product.',
@@ -2151,6 +2160,12 @@ class WeeklyReportService
         $number = round((float) $value, 2);
 
         return $number > 0 ? $number : null;
+    }
+
+    /** One main line, or one line per sub product, for each order product on a trip. */
+    private static function tripLineKey(mixed $orderItemId, mixed $role, mixed $productId): string
+    {
+        return (int) $orderItemId.'|'.(strtolower((string) $role) === 'sub' ? 'sub|'.(int) $productId : 'main');
     }
 
     private static function blankToNull(mixed $value): ?string

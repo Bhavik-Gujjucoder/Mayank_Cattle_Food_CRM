@@ -986,3 +986,159 @@ describe('model-methods', function () {
         expect($receive->orderItem->id)->toBe($s['item']->id);
     });
 });
+
+// ─────────────────────────────────────────────
+
+/** A second order of the same broker and supplier, for another product. */
+function rmrSecond(array $s, float $qty = 5, float $price = 300): array
+{
+    $material = RawMaterial::create([
+        'raw_material_unique_id' => 'RMR-' . uniqid(), 'raw_material_category_id' => $s['category']->id,
+        'name' => 'Second-' . uniqid(), 'unit' => 'Ton', 'status' => 1,
+    ]);
+    $order = RawMaterialOrder::create([
+        'order_unique_id' => 'ORDR-' . uniqid(), 'supplier_broker_id' => $s['broker']->id, 'supplier_id' => $s['supplier']->id,
+        'order_date' => now()->toDateString(), 'price_basis' => 'FOR + GST', 'status' => 0,
+    ]);
+    $item = $order->items()->create([
+        'raw_material_id' => $material->id, 'total_qty' => $qty, 'price' => $price, 'other_expense' => 0, 'pending_qty' => $qty, 'status' => 0,
+    ]);
+
+    return compact('material', 'order', 'item') + $s;
+}
+
+function rmrLine(array $s, float $qty, array $extra = []): array
+{
+    return $extra + ['raw_material_order_id' => $s['order']->id, 'raw_material_order_item_id' => $s['item']->id, 'qty' => $qty, 'freight' => 10];
+}
+
+function rmrEntry(array $lines, array $extra = []): array
+{
+    return $extra + [
+        'lines' => $lines, 'vehicle_number' => 'GJ01AB1234', 'bill_no' => 'B-1', 'status' => 0,
+        'on_road_date' => now()->toDateString(), 'received_date' => now()->toDateString(),
+    ];
+}
+
+describe('several products in one entry', function () {
+    beforeEach(function () {
+        $this->a = rmrSetup(10);
+        $this->b = rmrSecond($this->a);
+        $this->actor = rmrActor([
+            'view-raw-material-receive', 'add-raw-material-receive', 'edit-raw-material-receive',
+            'delete-raw-material-receive', 'export-raw-material-receive', 'raw-material-received-onroad',
+        ]);
+        $this->save = fn (array $lines, array $extra = []) => actingAs($this->actor)->post(route('raw-material.receive.store'), rmrEntry($lines, $extra));
+        $this->rows = fn (array $query = []) => actingAs($this->actor)->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->getJson(route('raw-material.receive.index', $query))->assertOk();
+    });
+
+    it('saves each product on its own order and keeps extra qty there', function () {
+        ($this->save)([rmrLine($this->a, 10), rmrLine($this->b, 7, ['freight' => 20])], ['status' => 1])->assertSessionHasNoErrors();
+
+        $lines = RawMaterialReceive::orderBy('id')->get();
+        expect($lines)->toHaveCount(2)
+            ->and($lines->pluck('receive_group_id')->unique()->all())->toBe([$lines[0]->id])
+            ->and($lines->pluck('vehicle_number')->unique()->all())->toBe(['GJ01AB1234'])
+            ->and($this->a['order']->fresh()->status)->toEqual(2)
+            ->and((float) $this->a['item']->fresh()->extra_qty)->toEqual(0)
+            ->and((float) $this->b['item']->fresh()->extra_qty)->toEqual(2)
+            ->and((float) $this->a['material']->fresh()->total_stock)->toEqual(10)
+            ->and((float) $this->b['material']->fresh()->total_stock)->toEqual(7);
+    });
+
+    it('shows one listing row for the entry and one export line for each product', function () {
+        ($this->save)([rmrLine($this->a, 4), rmrLine($this->b, 3)]);
+        rmrReceive($this->a, ['qty' => 1]);
+
+        $rows = ($this->rows)(['columns' => [['data' => 'id', 'name' => 'id', 'orderable' => 'true']], 'order' => [['column' => 0, 'dir' => 'desc']]]);
+        expect($rows->json('recordsFiltered'))->toBe(2)
+            ->and($rows->json('data.1.qty'))->toBe(rmQtyFormat(7))
+            ->and($rows->json('data.1.material_name'))->toContain($this->a['material']->name)->toContain($this->b['material']->name)
+            ->and($rows->json('data.1.products_html'))->toContain($this->b['order']->order_unique_id)
+            ->and($rows->json('data.0.products_html'))->toBe('')
+            ->and((float) $rows->json('qty_summary.on_road'))->toEqual(8.0);
+
+        // Found by its second product. The card still counts only the matching product.
+        $filtered = ($this->rows)(['raw_material_id' => $this->b['material']->id]);
+        expect($filtered->json('recordsFiltered'))->toBe(1)
+            ->and($filtered->json('data.0.qty'))->toBe(rmQtyFormat(7))
+            ->and((float) $filtered->json('qty_summary.on_road'))->toEqual(3.0);
+
+        $built = \App\Support\RawMaterialReceiveExportRows::build(
+            \App\Services\RawMaterial\RawMaterialFilterService::receives(new \Illuminate\Http\Request)->get()
+        );
+        expect(array_column($built['lines'], 0))->toHaveCount(3)
+            ->and($built['lines'][1][0])->toBe($built['lines'][2][0])
+            ->and($built['lines'][0][0])->not->toBe($built['lines'][1][0])
+            ->and($built['summary'])->toContain(['Entries', 2], ['Product lines', 3]);
+        actingAs($this->actor)->get(route('raw-material.receive.export-list-pdf'))->assertOk();
+        actingAs($this->actor)->get(route('raw-material.receive.export'))->assertOk();
+
+        $dashboard = actingAs($this->actor)->getJson(route('dashboard.data.raw-material-receives'))->assertOk();
+        expect($dashboard->json('data'))->toHaveCount(2);
+    });
+
+    it('blocks a repeated item, another supplier and a wrong order without saving anything', function () {
+        $other = rmrSetup();
+        $mismatch = ['raw_material_order_id' => $this->a['order']->id] + rmrLine($this->b, 1);
+
+        ($this->save)([rmrLine($this->a, 1), rmrLine($this->a, 2)])->assertSessionHasErrors('lines.1.raw_material_order_id');
+        ($this->save)([rmrLine($this->a, 1), rmrLine($other, 2)])->assertSessionHasErrors('lines.1.raw_material_order_id');
+        ($this->save)([$mismatch])->assertSessionHasErrors('lines.0.raw_material_order_id');
+        ($this->save)([rmrLine($this->a, 1), rmrLine($this->b, 0)])->assertSessionHasErrors('lines.1.qty');
+        ($this->save)([])->assertSessionHasErrors('lines');
+        expect(RawMaterialReceive::count())->toBe(0);
+    });
+
+    it('changes, removes and adds products when the entry is edited', function () {
+        $c = rmrSecond($this->a, 8);
+        ($this->save)([rmrLine($this->a, 4), rmrLine($this->b, 3)], ['status' => 1]);
+        [$first, $second] = RawMaterialReceive::orderBy('id')->get()->all();
+
+        $page = actingAs($this->actor)->get(route('raw-material.receive.edit', $second))->assertOk();
+        expect($page->viewData('form_lines'))->toHaveCount(2);
+
+        // Drop the first product, change the second, add a third.
+        actingAs($this->actor)->put(route('raw-material.receive.update', $second), rmrEntry(
+            [rmrLine($this->b, 5, ['id' => $second->id]), rmrLine($c, 2)],
+            ['status' => 1, 'removed_lines' => [$first->id], 'vehicle_number' => 'NEW-1']
+        ))->assertSessionHasNoErrors();
+
+        $lines = RawMaterialReceive::orderBy('id')->get();
+        expect($lines->pluck('raw_material_order_item_id')->all())->toBe([$this->b['item']->id, $c['item']->id])
+            ->and($lines->pluck('receive_group_id')->unique()->all())->toBe([$first->id])
+            ->and($lines->pluck('vehicle_number')->unique()->all())->toBe(['NEW-1'])
+            ->and((float) $this->a['material']->fresh()->total_stock)->toEqual(0)
+            ->and((float) $this->a['item']->fresh()->pending_qty)->toEqual(10)
+            ->and((float) $this->b['material']->fresh()->total_stock)->toEqual(5)
+            ->and((float) $c['material']->fresh()->total_stock)->toEqual(2)
+            ->and(($this->rows)()->json('recordsFiltered'))->toBe(1);
+
+        // A product of another entry cannot be pulled in.
+        $foreign = rmrReceive($this->a);
+        actingAs($this->actor)->put(route('raw-material.receive.update', $second), rmrEntry([rmrLine($this->a, 1, ['id' => $foreign->id])]))
+            ->assertSessionHasErrors('lines.0.raw_material_order_id');
+    });
+
+    it('marks received, cancels and deletes the whole entry', function () {
+        ($this->save)([rmrLine($this->a, 4), rmrLine($this->b, 3)], ['received_date' => null]);
+        $second = RawMaterialReceive::orderByDesc('id')->first();
+        actingAs($this->actor)->get(route('raw-material.receive.show', $second))->assertOk()
+            ->assertSee($this->a['material']->name)->assertSee($this->b['material']->name)->assertSee($second->entryNumber());
+
+        actingAs($this->actor)->patch(route('raw-material.receive.markReceived', $second), ['received_date' => now()->toDateString()]);
+        expect(RawMaterialReceive::pluck('status')->unique()->all())->toEqual([1])
+            ->and((float) $this->a['material']->fresh()->total_stock)->toEqual(4)
+            ->and((float) $this->b['material']->fresh()->total_stock)->toEqual(3);
+
+        actingAs($this->actor)->delete(route('raw-material.receive.destroy', $second));
+        expect(RawMaterialReceive::count())->toBe(0)
+            ->and((float) $this->a['material']->fresh()->total_stock)->toEqual(0)
+            ->and((float) $this->b['item']->fresh()->pending_qty)->toEqual(5);
+
+        ($this->save)([rmrLine($this->a, 4), rmrLine($this->b, 3)]);
+        actingAs($this->actor)->patch(route('raw-material.receive.cancel', RawMaterialReceive::first()));
+        expect(RawMaterialReceive::pluck('status')->unique()->all())->toEqual([2]);
+    });
+});

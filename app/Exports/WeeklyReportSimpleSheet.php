@@ -114,7 +114,7 @@ class WeeklyReportSimpleSheet implements FromArray, WithEvents, WithTitle
                     $item->order?->orderTypeLabel() ?? '—',
                     $item->order?->partyLabel() ?? '—',
                     $item->order?->dealer?->city?->city_name ?? '—',
-                    $item->product?->name ?? '—',
+                    app(\App\Services\KgContract::class)->productLabel($item),
                     app(\App\Services\KgContract::class)->qtyLabel($qty, $item->product?->unit, $item->bag_kg, $item->dispatch_kg, $item->line_role),
                     number_format($amount, 2),
                     $retail ? '—' : ($trip?->transporter?->name ?: ($item->transporter?->name ?? '—')),

@@ -105,7 +105,7 @@
                                 <td>{{ $item->order?->orderTypeLabel() ?? '—' }}</td>
                                 <td>{{ $item->order?->partyLabel() ?? '—' }}</td>
                                 <td>{{ $item->order?->dealer?->city?->city_name ?? '—' }}</td>
-                                <td>{{ $item->product?->name ?? '—' }}</td>
+                                <td>{{ ($item->line_role === 'sub' ? 'Sub · ' : '').($item->product?->name ?? '—') }}@include('partials.main-product-reference', ['line' => $item])</td>
                                 <td>{{ app(\App\Services\KgContract::class)->qtyLabel($qty, $item->product?->unit, $item->bag_kg, $item->dispatch_kg, $item->line_role) }}</td>
                                 <td>{{ number_format($amount, 2) }}</td>
                                 <td>{{ $retail ? '—' : ($trip?->transporter?->name ?: ($item->transporter?->name ?? '—')) }}</td>

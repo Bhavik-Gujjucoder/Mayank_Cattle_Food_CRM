@@ -34,6 +34,7 @@
             dealerId: $btn.data('dealer-id') || '',
             dealerName: $btn.data('dealer-name') || '',
             excludeOrderItemIds: $btn.data('exclude-ids') || [],
+            subProductsOnTrip: $btn.data('sub-products') || {},
             lines: [],
             onApply: function (lines) {
                 $btn.prop('disabled', true);

@@ -291,6 +291,24 @@ withDataTable(function () {
 
     bindDebouncedDataTableSearch('#customSearch', raw_material_receive_table);
 
+    /* Products of an entry open below its row. */
+    $('#raw_material_receive_table').on('click', '.entry-products-btn', function () {
+        var $row = $(this).closest('tr');
+        if ($row.hasClass('child')) {
+            $row = $row.prev('tr');
+        }
+        var row = raw_material_receive_table.row($row);
+        var open = $row.hasClass('entry-products-open');
+        if (open) {
+            row.child.hide();
+        } else {
+            row.child(row.data().products_html, 'entry-products-row').show();
+        }
+        $row.toggleClass('entry-products-open', !open);
+        $row.find('.entry-products-btn').attr('aria-expanded', String(!open))
+            .find('i').toggleClass('ti-chevron-down', open).toggleClass('ti-chevron-up', !open);
+    });
+
     function buildFilterQueryString() {
         const params = new URLSearchParams();
         Object.entries(filterParams).forEach(function ([key, selector]) {
@@ -321,7 +339,7 @@ withDataTable(function () {
         var url = $(this).data('url');
         Swal.fire({
             title: 'Cancel Entry?',
-            text: 'This receive entry will be marked as cancelled.',
+            text: 'This receive entry, with all its products, will be marked as cancelled.',
             icon: 'warning',
             showCancelButton: true,
             confirmButtonText: 'Yes, cancel it',
@@ -349,7 +367,7 @@ withDataTable(function () {
     function confirmDeletion(callback) {
         Swal.fire({
             title: 'Are you sure?',
-            text: 'You want to remove this receive entry? Once deleted, it cannot be recovered.',
+            text: 'You want to remove this receive entry, with all its products? Once deleted, it cannot be recovered.',
             icon: 'warning',
             showCancelButton: true,
             confirmButtonText: 'Yes, delete it!',

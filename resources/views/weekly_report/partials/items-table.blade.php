@@ -166,7 +166,8 @@
                                     @endif
                                 </td>
                                 <td data-label="Product" data-sort="{{ $item->product?->name ?? '' }}">
-                                    <div class="wr-readonly-value">{{ $item->product?->name ?? '—' }}</div>
+                                    <div class="wr-readonly-value">{{ ($item->line_role === 'sub' ? 'Sub · ' : '').($item->product?->name ?? '—') }}</div>
+                                    @include('partials.main-product-reference', ['line' => $item])
                                 </td>
                             @else
                                 <td data-label="Type" data-sort="{{ $item->order?->orderTypeLabel() ?? '' }}">

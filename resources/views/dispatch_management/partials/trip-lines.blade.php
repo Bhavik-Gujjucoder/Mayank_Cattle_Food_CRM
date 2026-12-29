@@ -43,7 +43,7 @@
                                     {{ $line->order?->unique_order_id ?? '—' }}
                                 </a>
                             </td>
-                            <td>{{ ($line->line_role === 'sub' ? 'Sub · ' : '').($line->product?->name ?? $line->orderItem?->product?->name ?? '—') }}</td>
+                            <td>{{ ($line->line_role === 'sub' ? 'Sub · ' : '').($line->product?->name ?? $line->orderItem?->product?->name ?? '—') }}@include('partials.main-product-reference', ['line' => $line])</td>
                             <td class="text-center">
                                 {{ app(\App\Services\KgContract::class)->qtyLabel($qty, $line->product?->unit ?? $line->orderItem?->product?->unit, $line->bag_kg, $line->dispatch_kg, $line->line_role) }}
                                 @if ($returned > 0)
@@ -83,7 +83,7 @@
                                             data-bs-toggle="modal" data-bs-target="#returnBagsModal"
                                             data-action="{{ route('dispatch.returns.store', $line->id) }}"
                                             data-max="{{ $returnable }}"
-                                            data-label="{{ $line->orderItem?->product?->name }} · {{ $trip->displayLabel() }}">
+                                            data-label="{{ app(\App\Services\KgContract::class)->productLabel($line) }} · {{ $trip->displayLabel() }}">
                                             <i class="ti ti-arrow-back-up"></i>
                                         </button>
                                     @endif

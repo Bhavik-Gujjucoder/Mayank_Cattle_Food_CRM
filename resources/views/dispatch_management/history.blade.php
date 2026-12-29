@@ -502,7 +502,7 @@
                                             @endif
                                         </td>
                                     @endunless
-                                    <td>{{ ($dispatch->line_role === 'sub' ? 'Sub · ' : '').($dispatch->product?->name ?? $item->product?->name ?? '—') }}</td>
+                                    <td>{{ ($dispatch->line_role === 'sub' ? 'Sub · ' : '').($dispatch->product?->name ?? $item->product?->name ?? '—') }}@include('partials.main-product-reference', ['line' => $dispatch])</td>
                                     <td>
                                         {{ $rowQtyLabel }}
                                         @if ($rowReturnedBags > 0)
@@ -572,6 +572,7 @@
                                                     data-dispatch-kg="{{ $dispatch->dispatch_kg }}"
                                                     data-product-id="{{ $dispatch->product_id }}"
                                                     data-main-product-id="{{ $item->product_id }}"
+                                                    data-main-unit-price="{{ $item->unit_price }}"
                                                     data-effective-pending="{{ $item->usesKgContract() ? app(\App\Services\KgContract::class)->remainingKg($item, null, null) + (float) $dispatch->dispatch_kg : $item->maxBagsWhenEditing($dispatch) }}"
                                                     data-update-url="{{ route('dispatch.update', $dispatch->id) }}">
                                                     <i class="ti ti-edit"></i>
@@ -721,7 +722,7 @@
                                             @php
                                                 $kg = app(\App\Services\KgContract::class);
                                                 $usesKg = $kg->usesKg($item);
-                                                $pending = $usesKg ? $kg->pendingKg($item) : $item->pendingQty();
+                                                $pending = $usesKg ? $kg->remainingKg($item) : $item->pendingQty();
                                             @endphp
                                             <option value="{{ $item->id }}" data-product-id="{{ $item->product_id }}"
                                                 data-product-unit="{{ $item->product?->unit ?? '' }}"
@@ -749,18 +750,24 @@
                                     <label class="col-form-label">Sub product</label>
                                     <select id="dispatchSubProduct" class="form-select">
                                         <option value="">— Select sub product —</option>
-                                        @foreach (\App\Models\Product::query()->where('status', 1)->where('brand_id', $order->brand_id)->orderBy('name')->get() as $product)
-                                            <option value="{{ $product->id }}">{{ $product->name }} ({{ $product->unit }})</option>
-                                        @endforeach
                                     </select>
+                                    <small class="text-muted d-block mt-1" id="dispatchMainReference"></small>
+                                    <span class="field-error" id="product_id-error"></span>
+                                </div>
+                                <div class="col-md-6 mb-3 d-none" id="dispatchSubPriceWrap">
+                                    <label class="col-form-label">Price</label>
+                                    <input type="number" name="unit_price" id="dispatchSubPrice" class="form-control" min="0.01" step="0.01" placeholder="0">
+                                    <span class="field-error" id="unit_price-error"></span>
                                 </div>
                                 <div class="col-md-6 mb-3 d-none" id="dispatchBagKgWrap">
                                     <label class="col-form-label">Per bag KG</label>
                                     <input type="number" name="bag_kg" id="dispatchBagKg" class="form-control" min="0.01" step="0.01" placeholder="Any number">
+                                    <span class="field-error" id="bag_kg-error"></span>
                                 </div>
                                 <div class="col-md-6 mb-3 d-none" id="dispatchKgWrap">
                                     <label class="col-form-label">Qty in KG</label>
                                     <input type="number" name="dispatch_kg" id="dispatchKg" class="form-control" min="0.01" step="0.01" placeholder="0">
+                                    <span class="field-error" id="dispatch_kg-error"></span>
                                 </div>
 
                                 {{-- ── No of Bags ────────────────────────────────── --}}
@@ -772,6 +779,9 @@
                                         placeholder="0" min="1">
                                     <span class="field-error" id="no_of_bags-error"></span>
                                 </div>
+                                @unless ($order->isRetail())
+                                    @include('dispatch_management.partials.extra-sub-products', ['boxId' => 'dispatchExtraSubs'])
+                                @endunless
 
                                 @unless ($order->isRetail())
                                     <div class="col-md-6 mb-3">
@@ -928,18 +938,24 @@
                                     <label class="col-form-label">Sub product</label>
                                     <select id="editSubProduct" class="form-select">
                                         <option value="">— Select sub product —</option>
-                                        @foreach (\App\Models\Product::query()->where('status', 1)->where('brand_id', $order->brand_id)->orderBy('name')->get() as $product)
-                                            <option value="{{ $product->id }}">{{ $product->name }} ({{ $product->unit }})</option>
-                                        @endforeach
                                     </select>
+                                    <small class="text-muted d-block mt-1" id="editMainReference"></small>
+                                    <span class="field-error" id="edit_product_id-error"></span>
+                                </div>
+                                <div class="col-md-6 mb-3 d-none" id="editSubPriceWrap">
+                                    <label class="col-form-label">Price</label>
+                                    <input type="number" name="unit_price" id="editSubPrice" class="form-control" min="0.01" step="0.01" placeholder="0">
+                                    <span class="field-error" id="edit_unit_price-error"></span>
                                 </div>
                                 <div class="col-md-6 mb-3 d-none" id="editBagKgWrap">
                                     <label class="col-form-label">Per bag KG</label>
                                     <input type="number" name="bag_kg" id="editBagKg" class="form-control" min="0.01" step="0.01" placeholder="Any number">
+                                    <span class="field-error" id="edit_bag_kg-error"></span>
                                 </div>
                                 <div class="col-md-6 mb-3 d-none" id="editKgWrap">
                                     <label class="col-form-label">Qty in KG</label>
                                     <input type="number" name="dispatch_kg" id="editDispatchKg" class="form-control" min="0.01" step="0.01" placeholder="0">
+                                    <span class="field-error" id="edit_dispatch_kg-error"></span>
                                 </div>
 
                                 {{-- ── No of Bags ────────────────────────────────── --}}
@@ -1298,16 +1314,51 @@
                 }
             });
 
+            var dispatchSubProducts = @json($subProducts);
+            var mainProductNames = @json($order->items->mapWithKeys(fn ($orderItem) => [$orderItem->product_id => $orderItem->product?->name])->all());
+
+            /* Read-only text under the Sub product box. */
+            function showMainReference(selector, mainProductId) {
+                var name = mainProductNames[mainProductId];
+                $(selector).text(name ? 'Main: ' + name : '');
+            }
+
+            /* The main product of the order line is never offered as its own sub product. */
+            function subProductsFor(mainProductId) {
+                return dispatchSubProducts.filter(function (product) {
+                    return String(product.id) !== String(mainProductId || '');
+                });
+            }
+
+            function fillSubProducts(selector, mainProductId) {
+                var $select = $(selector).empty().append($('<option>', { value: '', text: '— Select sub product —' }));
+                subProductsFor(mainProductId).forEach(function (product) {
+                    $('<option>', { value: product.id, text: product.name + ' (' + product.unit + ')' })
+                        .attr('data-price', product.price || 0)
+                        .appendTo($select);
+                });
+            }
+            var extraSubs = $('#dispatchExtraSubs').length ? window.extraSubProducts('#dispatchExtraSubs', {
+                products: function () { return subProductsFor($('#dispatchOrderItemId option:selected').data('product-id')); },
+                first: function () { return { productId: $('#dispatchSubProduct').val(), kg: $('#dispatchKg').val() }; },
+                remaining: function () { return $('#dispatchOrderItemId option:selected').data('pending'); },
+                onChange: function () { refreshAddFreightPreview(); }
+            }) : null;
+
             /* ── Product select: populate product_id + pending hint ─────── */
             function toggleDispatchKg() {
                 var usesKg = String($('#dispatchOrderItemId option:selected').data('uses-kg')) === '1';
                 var sub = $('#dispatchLineRole').val() === 'sub';
                 $('#dispatchRoleWrap, #dispatchBagKgWrap, #dispatchKgWrap').toggleClass('d-none', !usesKg);
-                $('#dispatchSubProductWrap').toggleClass('d-none', !usesKg || !sub);
+                $('#dispatchSubProductWrap, #dispatchSubPriceWrap').toggleClass('d-none', !usesKg || !sub);
+                if (extraSubs) extraSubs.toggle(usesKg && sub);
                 $('#dispatchNoBags').prop('readonly', usesKg);
                 if (usesKg && sub) {
                     var productId = $('#dispatchSubProduct').val();
                     if (productId) $('#dispatchProductId').val(productId);
+                    if (!(parseFloat($('#dispatchSubPrice').val()) > 0)) {
+                        $('#dispatchSubPrice').val(selectedSubPrice('#dispatchSubProduct'));
+                    }
                 }
                 if (usesKg) {
                     var bagKg = parseFloat($('#dispatchBagKg').val()) || 0;
@@ -1325,6 +1376,23 @@
                 }
             }
 
+            function selectedSubPrice(selector) {
+                var price = parseFloat($(selector).find('option:selected').data('price')) || 0;
+                return price > 0 ? price : '';
+            }
+
+            $('#dispatchSubProduct').on('change', function () {
+                $('#dispatchSubPrice').val(selectedSubPrice(this));
+            });
+            $('#editSubProduct').on('change', function () {
+                $('#editSubPrice').val(selectedSubPrice(this));
+            });
+            $('#dispatchOrderItemId').on('change', function () {
+                fillSubProducts('#dispatchSubProduct', $(this).find(':selected').data('product-id'));
+                showMainReference('#dispatchMainReference', $(this).find(':selected').data('product-id'));
+                $('#dispatchSubPrice').val('');
+                if (extraSubs) extraSubs.reset();
+            });
             $('#dispatchOrderItemId, #dispatchLineRole, #dispatchSubProduct, #dispatchBagKg, #dispatchKg').on('change input', function() {
                 var $opt = $('#dispatchOrderItemId').find(':selected');
                 var pending = $opt.data('pending');
@@ -1357,14 +1425,24 @@
             });
 
             /* ── Reset Add modal on open ────────────────────────────────── */
-            $('#dispatchForm').on('input change', '#dispatchNoBags, #dispatchLessFreight, #dispatchOrderItemId', function () {
-                var price = $('#dispatchOrderItemId').find(':selected').data('unit-price') || 0;
-                refreshDispatchFreightPreview('#dispatchNoBags', '#dispatchLessFreight', price, '#dispatchLessFreightPreview');
-            });
-            $('#editDispatchForm').on('input change', '#editNoBags, #editLessFreight', function () {
-                refreshDispatchFreightPreview('#editNoBags', '#editLessFreight', $('#editDispatchForm').data('unitPrice'), '#editLessFreightPreview');
-            });
+            function refreshAddFreightPreview() {
+                var usesKg = String($('#dispatchOrderItemId option:selected').data('uses-kg')) === '1';
+                var sub = usesKg && $('#dispatchLineRole').val() === 'sub';
+                var price = sub ? $('#dispatchSubPrice').val() : ($('#dispatchOrderItemId').find(':selected').data('unit-price') || 0);
+                refreshDispatchFreightPreview('#dispatchNoBags', '#dispatchLessFreight', price, '#dispatchLessFreightPreview',
+                    usesKg ? $('#dispatchKg').val() : null, sub && extraSubs ? extraSubs.totals() : null);
+            }
+            $('#dispatchForm').on('input change', '#dispatchNoBags, #dispatchLessFreight, #dispatchOrderItemId, #dispatchLineRole, #dispatchSubProduct, #dispatchSubPrice, #dispatchBagKg, #dispatchKg', refreshAddFreightPreview);
+
+            function refreshEditFreightPreview() {
+                var usesKg = String($('#editDispatchForm').attr('data-uses-kg')) === '1';
+                var sub = usesKg && $('#editLineRole').val() === 'sub';
+                refreshDispatchFreightPreview('#editNoBags', '#editLessFreight',
+                    sub ? $('#editSubPrice').val() : (usesKg ? $('#editDispatchForm').data('mainUnitPrice') : $('#editDispatchForm').data('unitPrice')),
+                    '#editLessFreightPreview', usesKg ? $('#editDispatchKg').val() : null);
+            }
             $('#editLineRole, #editSubProduct, #editBagKg, #editDispatchKg').on('change input', toggleEditKg);
+            $('#editDispatchForm').on('input change', '#editNoBags, #editLessFreight, #editLineRole, #editSubProduct, #editSubPrice, #editBagKg, #editDispatchKg', refreshEditFreightPreview);
 
             $('#addDispatchModal').on('show.bs.modal', function() {
                 /* Reset truck dropdown to initial disabled state */
@@ -1452,6 +1530,9 @@
                     var $form = $(form);
                     $form.find('select:disabled, input:disabled, textarea:disabled').prop('disabled', false);
                     $form.find('.field-error').empty();
+                    if (extraSubs && extraSubs.error()) {
+                        return false;
+                    }
                     var $btn = $form.find('[type="submit"]').prop('disabled', true);
                     $.ajax({
                         url: $form.attr('action'),
@@ -1469,6 +1550,7 @@
                             var errors = xhr.responseJSON && xhr.responseJSON.errors;
                             if (xhr.status === 422 && errors) {
                                 $.each(errors, function (key, msgs) {
+                                    key = key.split('.')[0];
                                     var $target = $('#' + key + '-error');
                                     if (!$target.length) {
                                         $target = $('#dispatch_' + key + '-error');
@@ -1690,7 +1772,7 @@
             }
 
             /* ── Helper: populate edit modal fields ─────────────────────── */
-            function refreshDispatchFreightPreview(qtySelector, rateSelector, price, previewSelector) {
+            function refreshDispatchFreightPreview(qtySelector, rateSelector, price, previewSelector, kg, extra) {
                 var qty = parseFloat($(qtySelector).val()) || 0;
                 var rate = parseFloat($(rateSelector).val()) || 0;
                 var unitPrice = parseFloat(price) || 0;
@@ -1698,13 +1780,17 @@
                     $(previewSelector).text('');
                     return;
                 }
-                var gross = qty * unitPrice;
-                var less = qty * rate;
+                /* Contract KG is billed by KG. Less freight stays on the bag count. */
+                var goodsQty = parseFloat(kg) || 0;
+                var gross = (goodsQty > 0 ? goodsQty : qty) * unitPrice + (extra ? extra.gross : 0);
+                var less = (qty + (extra ? extra.bags : 0)) * rate;
                 var finalAmt = Math.max(0, gross - less);
                 var fmt = function (n) {
                     return '₹ ' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
                 };
-                var text = qty + ' × ' + fmt(unitPrice) + ' = ' + fmt(gross);
+                var text = extra && extra.count
+                    ? (extra.count + 1) + ' sub products = ' + fmt(gross)
+                    : (goodsQty > 0 ? goodsQty + ' KG' : qty) + ' × ' + fmt(unitPrice) + ' = ' + fmt(gross);
                 if (rate > 0) {
                     text += ' − less freight ' + fmt(less);
                 }
@@ -1716,7 +1802,7 @@
                 var usesKg = String($('#editDispatchForm').attr('data-uses-kg')) === '1';
                 var sub = $('#editLineRole').val() === 'sub';
                 $('#editRoleWrap, #editBagKgWrap, #editKgWrap').toggleClass('d-none', !usesKg);
-                $('#editSubProductWrap').toggleClass('d-none', !usesKg || !sub);
+                $('#editSubProductWrap, #editSubPriceWrap').toggleClass('d-none', !usesKg || !sub);
                 $('#editNoBags').prop('readonly', usesKg);
                 if (usesKg && sub) {
                     var productId = $('#editSubProduct').val();
@@ -1752,7 +1838,10 @@
                 $('#editDispatchForm').attr('data-main-product-id', kg.mainProductId || '');
                 $('#editProductName').text(productName || '—');
                 $('#editLineRole').val(kg.lineRole || 'main');
+                fillSubProducts('#editSubProduct', kg.mainProductId);
+                showMainReference('#editMainReference', kg.mainProductId);
                 $('#editSubProduct').val(kg.lineRole === 'sub' ? (kg.productId || '') : '');
+                $('#editSubPrice').val(kg.lineRole === 'sub' ? (unitPrice || '') : '');
                 $('#editProductId').val(kg.productId || kg.mainProductId || '');
                 $('#editBagKg').val(kg.bagKg || '');
                 $('#editDispatchKg').val(kg.dispatchKg || '');
@@ -1760,7 +1849,8 @@
                 $('#editNoBags').val(noBags);
                 $('#editLessFreight').val(lessFreight || '');
                 $('#editDispatchForm').data('unitPrice', unitPrice || 0);
-                refreshDispatchFreightPreview('#editNoBags', '#editLessFreight', unitPrice, '#editLessFreightPreview');
+                $('#editDispatchForm').data('mainUnitPrice', kg.mainUnitPrice || unitPrice || 0);
+                refreshEditFreightPreview();
                 $('#editDriverContact').val(driverContact);
                 window.dispatchPaymentStatusHelpers.setFormStatus($('#editDispatchForm'), status, partialPaidAmount);
                 $('#edit_accrued_late_fee').val(accruedLateFee === undefined || accruedLateFee === null ? '' : accruedLateFee);
@@ -1851,6 +1941,7 @@
                         mainProductId: $btn.attr('data-main-product-id') || '',
                         bagKg: $btn.attr('data-bag-kg') || '',
                         dispatchKg: $btn.attr('data-dispatch-kg') || '',
+                        mainUnitPrice: $btn.attr('data-main-unit-price') || 0,
                         remainingKg: $btn.attr('data-effective-pending') || ''
                     }
                 );
@@ -1890,6 +1981,7 @@
                             mainProductId: payload.mainProductId || '',
                             bagKg: payload.bagKg || '',
                             dispatchKg: payload.dispatchKg || '',
+                            mainUnitPrice: payload.mainUnitPrice || 0,
                             remainingKg: payload.remainingKg || payload.effectivePending || ''
                         }
                     );

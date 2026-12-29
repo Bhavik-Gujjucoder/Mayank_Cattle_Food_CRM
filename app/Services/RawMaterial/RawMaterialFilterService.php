@@ -140,7 +140,8 @@ class RawMaterialFilterService
             });
         }
 
-        return $query->orderByDesc('id');
+        // Products of one entry stay together.
+        return $query->orderByDesc('receive_group_id')->orderBy('id');
     }
 
     public static function materialStatusLabel(int $status): string

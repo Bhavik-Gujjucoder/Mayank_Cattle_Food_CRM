@@ -234,7 +234,7 @@ class DispatchManagementExport implements FromArray, WithStyles, WithEvents
             '↳ '.$trip->displayLabel(),
             'On this trip',
             $line->order?->unique_order_id ?? '—',
-            ($line->line_role === 'sub' ? 'Sub · ' : '').($line->product?->name ?? $line->orderItem?->product?->name ?? '—'),
+            app(\App\Services\KgContract::class)->productLabel($line),
             app(\App\Services\KgContract::class)->qtyLabel($qty, $line->product?->unit ?? $line->orderItem?->product?->unit, $line->bag_kg, $line->dispatch_kg, $line->line_role),
             $this->money(app(\App\Services\KgContract::class)->goodsAmount($line)),
             '—',
@@ -264,7 +264,9 @@ class DispatchManagementExport implements FromArray, WithStyles, WithEvents
             $row->order?->unique_order_id ?? '—',
             $retail ? 'Retail order' : 'Soda order',
             $row->order?->unique_order_id ?? '—',
-            $row->orderItem?->product?->name ?? '—',
+            $row->line_role === 'sub'
+                ? app(\App\Services\KgContract::class)->productLabel($row)
+                : ($row->orderItem?->product?->name ?? '—'),
             ProductUnit::formatWithUnit((int) $row->no_of_bags, $unit),
             $this->money($summary['gross_amount']),
             $summary['less_freight'] > 0 ? $this->money($summary['less_freight']) : '—',

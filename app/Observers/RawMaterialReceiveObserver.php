@@ -9,6 +9,11 @@ class RawMaterialReceiveObserver
 {
     public function created(RawMaterialReceive $receive): void
     {
+        if (! $receive->receive_group_id) {
+            $receive->receive_group_id = $receive->id;
+            RawMaterialReceive::query()->whereKey($receive->id)->toBase()->update(['receive_group_id' => $receive->id]);
+        }
+
         if ((int) $receive->status === 1) {
             RawMaterialCacheService::applyReceive($receive);
         }

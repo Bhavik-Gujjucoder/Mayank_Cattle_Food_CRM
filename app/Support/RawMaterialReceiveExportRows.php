@@ -35,6 +35,7 @@ class RawMaterialReceiveExportRows
             $amount = RawMaterialCacheService::qtyMaterialAmount($qty, $price);
 
             $lines[] = [
+                $receive->entryNumber(),
                 $receive->order?->order_unique_id ?: '—',
                 $receive->order?->supplierBroker?->name ?? '—',
                 $receive->order?->supplier?->name ?? '—',
@@ -60,7 +61,8 @@ class RawMaterialReceiveExportRows
             'summary' => [
                 ['On Road Qty (tons)', rmQty($onRoadQty)],
                 ['Received Qty (tons)', rmQty($receivedQty)],
-                ['Entries', $receives->count()],
+                ['Entries', self::entryCount($receives)],
+                ['Product lines', $receives->count()],
             ],
         ];
     }
@@ -82,7 +84,7 @@ class RawMaterialReceiveExportRows
         };
 
         $push([$title], 'title');
-        $push(['Exported ' . now()->format('d M Y') . ' · ' . $receives->count() . ' entries'], 'subtitle');
+        $push(['Exported ' . now()->format('d M Y') . ' · ' . self::entryCount($receives) . ' entries'], 'subtitle');
         $push([], 'blank');
         $push(self::headings(), 'head');
 
@@ -103,10 +105,17 @@ class RawMaterialReceiveExportRows
         return ['rows' => $rows, 'kinds' => $kinds];
     }
 
+    /** One entry can hold several products, the same as one row in the Received list. */
+    private static function entryCount(Collection $receives): int
+    {
+        return $receives->unique('receive_group_id')->count();
+    }
+
     /** @return list<string> */
     public static function headings(): array
     {
         return [
+            'Entry No',
             'Order ID',
             'Supplier Broker',
             'Supplier',
@@ -131,7 +140,7 @@ class RawMaterialReceiveExportRows
     public static function pdfGroups(): array
     {
         return [
-            ['Order ID', 'Supplier Broker', 'Supplier', 'Order Date', 'Material'],
+            ['Entry No', 'Order ID', 'Supplier Broker', 'Supplier', 'Order Date', 'Material'],
             ['Qty (tons)', 'Price/kg', 'Amount', 'Freight / ton', 'Freight amount'],
             ['Transport', 'Vehicle No', 'Bill No', 'On Road Date', 'Received Date'],
             ['Status', 'Payment'],

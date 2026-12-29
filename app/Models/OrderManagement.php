@@ -66,7 +66,7 @@ class OrderManagement extends Model
      *
      * @param  Builder<OrderItem>  $items
      */
-    private static function wherePendingItem(Builder $items): Builder
+    public static function wherePendingItem(Builder $items): Builder
     {
         return $items->whereRaw('(CASE WHEN COALESCE(order_items.contract_qty_kg, 0) > 0
             THEN ROUND(order_items.contract_qty_kg - COALESCE((

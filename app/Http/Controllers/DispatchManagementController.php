@@ -89,12 +89,14 @@ class DispatchManagementController extends Controller
             $query = SalesScope::scopeDispatches(
                 DispatchManagement::with([
                     'order.items.dispatches',   /* needed for is_complete check */
+                    'product:id,name,unit,price',
                     'orderItem.product',
                     'orderItem.order.dealer.user',
                     'transporter',
                     'trip.lateFeeDispatch.order:id,unique_order_id',
                     'trip.dispatches.order:id,unique_order_id',
                     'trip.dispatches.orderItem.product:id,name,unit',
+                    'trip.dispatches.product:id,name,unit,price',
                     'lateFeeDispatch.order:id,unique_order_id',
                 ])
             );
@@ -211,16 +213,10 @@ class DispatchManagementController extends Controller
 
                 ->addColumn('product_name', function ($row) use ($summaryFor) {
                     if ($summaryFor($row)) {
-                        $names = $row->trip->dispatches
-                            ->map(fn ($line) => $line->orderItem?->product?->name)
-                            ->filter()
-                            ->unique()
-                            ->values();
-
-                        return $names->isEmpty() ? '—' : $names->implode(', ');
+                        return self::listingProductNames($row->trip->dispatches);
                     }
 
-                    return $row->orderItem?->product?->name ?? '—';
+                    return self::listingProductNames(collect([$row]));
                 })
                 ->editColumn('no_of_bags', function ($row) use ($summaryFor) {
                     if ($summary = $summaryFor($row)) {
@@ -419,6 +415,7 @@ class DispatchManagementController extends Controller
             'lines.*.order_item_id' => 'required|integer',
             'lines.*.quantity' => 'required|integer|min:1',
             'lines.*.unit_price' => 'nullable|numeric|min:0',
+            'lines.*.dispatch_kg' => 'nullable|numeric|min:0',
             'lines.*.unique_order_id' => 'nullable|string',
         ])['lines'];
 
@@ -441,6 +438,7 @@ class DispatchManagementController extends Controller
             'trip.lateFeeDispatch.order:id,unique_order_id',
             'trip.dispatches.order',
             'trip.dispatches.orderItem.product',
+            'trip.dispatches.product:id,name,unit,price',
         ])->reorder()->orderByDesc('dispatch_management.id')->get();
 
         if ($records->isEmpty()) {
@@ -498,6 +496,11 @@ class DispatchManagementController extends Controller
         SalesScope::authorizeOrderAccess($order);
 
         $data['page_title']   = 'Dispatch History';
+        $data['subProducts']  = Product::query()
+            ->where('status', 1)
+            ->where('brand_id', $order->brand_id)
+            ->orderBy('name')
+            ->get(['id', 'name', 'unit', 'price']);
         $data['creditNotes'] = \App\Models\CreditNote::query()
             ->forDisplay()
             ->where('order_id', $order->id)
@@ -597,8 +600,16 @@ class DispatchManagementController extends Controller
             'driver_contact' => 'required|string|max:20',
             'status'              => $isRetail ? 'required|in:0,1' : 'required|in:0,1,2',
             'partial_paid_amount' => 'nullable|numeric|min:0|required_if:status,2',
+            'extra_lines'               => 'nullable|array',
+            'extra_lines.*.product_id'  => 'required|integer|exists:products,id',
+            'extra_lines.*.unit_price'  => 'nullable|numeric|min:0',
+            'extra_lines.*.bag_kg'      => 'required|numeric|min:0.01',
+            'extra_lines.*.dispatch_kg' => 'required|numeric|min:0.01',
         ];
         $messages = [
+            'extra_lines.*.product_id.required'  => 'Select a product for every added sub product.',
+            'extra_lines.*.bag_kg.required'      => 'Enter kg per bag for every added sub product.',
+            'extra_lines.*.dispatch_kg.required' => 'Enter qty in KG for every added sub product.',
             'order_item_id.required'  => 'Please select a product.',
             'less_freight_per_qty.numeric' => 'Please enter a valid less freight amount.',
             'less_freight_per_qty.min'     => 'Less freight cannot be negative.',
@@ -645,6 +656,11 @@ class DispatchManagementController extends Controller
         }
         $validated['less_freight_per_qty'] = LessFreight::normalize($validated['less_freight_per_qty'] ?? null);
         $kgContract = app(\App\Services\KgContract::class);
+        $extraLines = $validated['extra_lines'] ?? [];
+        unset($validated['extra_lines']);
+        if ($extraLines !== [] && ! $isRetail && $kgContract->usesKg($orderItem) && ($validated['line_role'] ?? null) === 'sub') {
+            return $this->storeSubProducts($request, $parentOrder, $validated, array_values($extraLines));
+        }
         $validated['unit_price'] = null;
         if ($kgContract->usesKg($orderItem)) {
             try {
@@ -796,6 +812,51 @@ class DispatchManagementController extends Controller
         return redirect()
             ->route('dispatch.orderHistory', $validated['order_id'])
             ->with('success', $message);
+    }
+
+    /**
+     * Add Dispatch with more than one sub product. They are saved together as one trip.
+     *
+     * @param  array<string, mixed>  $validated
+     * @param  list<array<string, mixed>>  $extraLines
+     */
+    private function storeSubProducts(Request $request, OrderManagement $order, array $validated, array $extraLines)
+    {
+        $lines = collect([$validated, ...$extraLines])->map(fn (array $line) => [
+            'order_item_id' => $validated['order_item_id'],
+            'line_role' => 'sub',
+            'product_id' => $line['product_id'],
+            'unit_price' => $line['unit_price'] ?? null,
+            'bag_kg' => $line['bag_kg'] ?? null,
+            'dispatch_kg' => $line['dispatch_kg'] ?? null,
+        ])->all();
+
+        try {
+            $trip = $this->weeklyReports->dispatchSodaTrip([
+                'dealer_id' => $order->dealer_id,
+                'lines' => $lines,
+                'late_fee_dispatch_id' => $request->input('late_fee_dispatch_id'),
+            ] + $validated);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            // The first sub product uses the main form fields, the others share one message.
+            $errors = [];
+            foreach ($e->errors() as $key => $messages) {
+                $key = preg_replace('/^lines\.0\./', '', $key);
+                $errors[str_starts_with($key, 'lines') ? 'extra_lines' : $key] ??= $messages;
+            }
+
+            return $this->dispatchStoreErrorResponse($request, $errors);
+        }
+
+        $message = 'Trip '.$trip->displayLabel().' dispatched with '.count($lines).' sub products.';
+        $redirect = route('dispatch.orderHistory', $order->id);
+        if ($request->expectsJson()) {
+            session()->flash('success', $message);
+
+            return response()->json(['success' => true, 'message' => $message, 'redirect' => $redirect]);
+        }
+
+        return redirect($redirect)->with('success', $message);
     }
 
     public function storeTrip(Request $request)
@@ -1404,6 +1465,10 @@ class DispatchManagementController extends Controller
                 $kgLine = $kgContract->normalizeDispatchLine($orderItem, array_merge($validated, [
                     'line_role' => $request->input('line_role', $dispatch->line_role ?: 'main'),
                     'product_id' => $request->input('product_id', $dispatch->product_id),
+                    // Without a posted price, the same sub product keeps the price it was saved with.
+                    'unit_price' => (float) ($validated['unit_price'] ?? 0) > 0
+                        ? $validated['unit_price']
+                        : ((int) $request->input('product_id', $dispatch->product_id) === (int) $dispatch->product_id ? $dispatch->unit_price : null),
                     'quantity' => $validated['no_of_bags'],
                     'no_of_bags' => $validated['no_of_bags'],
                 ]));
@@ -1543,7 +1608,7 @@ class DispatchManagementController extends Controller
             $kg = app(\App\Services\KgContract::class);
             $usesKg = $kg->usesKg($item);
             $pending = $item->pendingQty();
-            $remainingKg = $usesKg ? $kg->pendingKg($item) : null;
+            $remainingKg = $usesKg ? $kg->remainingKg($item) : null;
 
             return [
                 'id'           => $item->id,
@@ -1634,6 +1699,25 @@ class DispatchManagementController extends Controller
         return $redirect;
     }
 
+    /**
+     * Main product names, each with the sub products sent against it: "Cotton Cake (Sub: Lamin, Feed)".
+     *
+     * @param  \Illuminate\Support\Collection<int, DispatchManagement>  $lines
+     */
+    private static function listingProductNames($lines): string
+    {
+        $names = $lines
+            ->groupBy(fn ($line) => $line->orderItem?->product?->name ?? '')
+            ->map(function ($group, $main) {
+                $subs = $group->where('line_role', 'sub')->map(fn ($line) => $line->product?->name)->filter()->unique();
+
+                return trim($main.($subs->isEmpty() ? '' : ' (Sub: '.$subs->implode(', ').')'));
+            })
+            ->filter();
+
+        return $names->isEmpty() ? '—' : $names->implode(', ');
+    }
+
     private function normalizeDispatchPayment(array $validated): array
     {
         $validated['partial_paid_amount'] = (int) $validated['status'] === DispatchManagement::STATUS_PARTIAL
@@ -1693,6 +1777,7 @@ class DispatchManagementController extends Controller
                     'lineRole'          => (string) ($dispatch->line_role ?: 'main'),
                     'productId'         => (string) ($dispatch->product_id ?: $item->product_id),
                     'mainProductId'     => (string) $item->product_id,
+                    'mainUnitPrice'     => (string) $item->unit_price,
                     'bagKg'             => (string) ($dispatch->bag_kg ?? ''),
                     'dispatchKg'        => (string) ($dispatch->dispatch_kg ?? ''),
                     'remainingKg'       => $usesKg ? (string) $effectivePending : '',
@@ -1715,6 +1800,7 @@ class DispatchManagementController extends Controller
             'order.dealer.user',
             'order.dealer.city',
             'orderItem.product',
+            'product:id,name,unit,price',
             'transporter',
             'trip.transporter',
             'trip.lateFeeDispatch.order:id,unique_order_id',
@@ -1730,6 +1816,7 @@ class DispatchManagementController extends Controller
             )->with([
                 'order:id,unique_order_id,order_type',
                 'orderItem.product:id,name,unit',
+                'product:id,name,unit,price',
             ])->orderBy('id')->get();
 
             return response()->json([

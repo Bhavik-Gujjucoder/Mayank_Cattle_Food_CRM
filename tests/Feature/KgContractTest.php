@@ -1044,3 +1044,339 @@ it('rejects trip less freight above the goods amount', function () {
 
     expect(WeeklyReportItem::count())->toBe(0);
 });
+
+function kgOrder(array $ctx, float $contractKg, string $number): OrderItem
+{
+    $order = OrderManagement::create([
+        'unique_order_id' => $number,
+        'order_date' => '2026-12-21',
+        'dealer_id' => $ctx['dealer']->id,
+        'brand_id' => $ctx['brand']->id,
+        'broker_id' => $ctx['broker']->id,
+        'delivery_address' => 'Addr',
+        'status' => 1,
+        'payment_status' => 'unpaid',
+        'payment_type' => 'cash',
+        'total_order_amount' => $contractKg * 10,
+        'grand_total' => $contractKg * 10,
+    ]);
+
+    return OrderItem::create([
+        'order_id' => $order->id,
+        'product_id' => $ctx['main']->id,
+        'qty' => 0,
+        'contract_qty_kg' => $contractKg,
+        'unit_price' => 10,
+        'total_price' => $contractKg * 10,
+    ]);
+}
+
+function kgTruck(array $ctx, array $lines, array $extra = []): array
+{
+    $transporter = User::factory()->create(['status' => 1]);
+    $transporter->assignRole('transporter');
+
+    return array_merge([
+        'dealer_id' => $ctx['dealer']->id,
+        'transport_id' => $transporter->id,
+        'truck_number' => 'GJ01AB1234',
+        'driver_contact' => '9999999999',
+        'lines' => $lines,
+    ], $extra);
+}
+
+function kgSubLine(OrderItem $item, Product $product, float $kg, float $bagKg, array $extra = []): array
+{
+    return array_merge([
+        'order_item_id' => $item->id,
+        'quantity' => (int) round($kg / $bagKg),
+        'line_role' => 'sub',
+        'product_id' => $product->id,
+        'bag_kg' => $bagKg,
+        'dispatch_kg' => $kg,
+        'unit_price' => 10,
+    ], $extra);
+}
+
+function kgReport(User $admin, string $date = '2026-12-21'): WeeklyReport
+{
+    return WeeklyReport::create(['report_date' => $date, 'already_produced' => 0, 'created_by' => $admin->id]);
+}
+
+it('uses all reserved credit only when the contract kg is finished', function () {
+    $ctx = kgSetup();
+    $admin = kgAdmin();
+    $item = kgOrder($ctx, 1000, 'ORD/KG/CREDIT');
+    $allocation = \App\Models\OrderCreditAllocation::create([
+        'dealer_id' => $ctx['dealer']->id,
+        'order_id' => $item->order_id,
+        'amount' => 3000,
+        'amount_used' => 0,
+    ]);
+    $report = kgReport($admin);
+    $preview = fn (array $lines) => actingAs($admin)
+        ->postJson(route('dispatch.tripCreditPreview'), ['lines' => array_map(
+            fn ($line) => $line + ['order_id' => $item->order_id, 'unique_order_id' => 'ORD/KG/CREDIT'],
+            $lines
+        )])->assertOk()->json('rows.0');
+
+    // First truck: 400 of 1000 KG, so the dealer chooses how much credit to use.
+    $first = [kgSubLine($item, $ctx['sub'], 400, 40)];
+    expect($preview($first))->toMatchArray(['last' => false, 'goods' => 4000, 'max' => 3000, 'amount' => 0]);
+    actingAs($admin)->postJson(route('weekly-report.trips.store', $report), kgTruck($ctx, $first, [
+        'credit_uses' => [$item->order_id => 500],
+    ]))->assertOk();
+    expect((float) $allocation->fresh()->amount_used)->toBe(500.0);
+
+    // Second truck finishes the contract with two sub products, so the rest is used.
+    $second = [kgSubLine($item, $ctx['sub'], 200, 40), kgSubLine($item, $ctx['plain'], 400, 50)];
+    expect($preview($second))->toMatchArray(['last' => true, 'goods' => 6000, 'amount' => 2500]);
+    actingAs($admin)->postJson(route('weekly-report.trips.store', $report), kgTruck($ctx, $second))->assertOk();
+    expect((float) $allocation->fresh()->amount_used)->toBe(3000.0);
+});
+
+function kgDispatchAdmin(): User
+{
+    $admin = kgAdmin();
+    foreach (['view-dispatch', 'edit-dispatch', 'delete-dispatch', 'delete-weekly-report', 'confirm-weekly-report'] as $perm) {
+        Permission::findOrCreate($perm, 'web');
+        $admin->givePermissionTo($perm);
+    }
+
+    return $admin;
+}
+
+it('checks several sub products together against the remaining contract kg', function () {
+    $ctx = kgSetup();
+    $admin = kgAdmin();
+    $item = kgOrder($ctx, 1000, 'ORD/KG/MULTI');
+    $report = kgReport($admin);
+    $url = route('weekly-report.trips.store', $report);
+
+    // Each fits alone, but 600 + 500 is more than 1000.
+    actingAs($admin)->postJson($url, kgTruck($ctx, [
+        kgSubLine($item, $ctx['sub'], 600, 40),
+        kgSubLine($item, $ctx['plain'], 500, 50),
+    ]))->assertStatus(422)->assertJsonValidationErrors('lines.1.dispatch_kg');
+
+    // The same sub product twice.
+    actingAs($admin)->postJson($url, kgTruck($ctx, [
+        kgSubLine($item, $ctx['sub'], 200, 40),
+        kgSubLine($item, $ctx['sub'], 100, 50),
+    ]))->assertStatus(422)->assertJsonValidationErrors('lines');
+    // The main product is not its own sub product.
+    actingAs($admin)->postJson($url, kgTruck($ctx, [kgSubLine($item, $ctx['main'], 200, 40)]))
+        ->assertStatus(422)->assertJsonValidationErrors('lines.0.product_id');
+    expect(WeeklyReportItem::count())->toBe(0);
+
+    actingAs($admin)->postJson($url, kgTruck($ctx, [
+        kgSubLine($item, $ctx['sub'], 400, 40, ['unit_price' => 12]),
+        kgSubLine($item, $ctx['plain'], 300, 50, ['unit_price' => 9]),
+    ]))->assertOk();
+
+    $rows = WeeklyReportItem::query()->orderBy('id')->get();
+    expect($rows->pluck('quantity')->all())->toBe([10, 6])
+        ->and($rows->map(fn ($row) => (float) $row->unit_price)->all())->toBe([12.0, 9.0])
+        ->and($item->fresh()->remainingKg())->toBe(300.0);
+
+    // The trip still offers this order, without the sub products already on it.
+    $page = actingAs($admin)->get(route('weekly-report.index', ['date' => '2026-12-21']))->assertOk()->getContent();
+    expect($page)->toContain("data-exclude-ids='[]'")
+        ->toContain("data-sub-products='".json_encode([$item->id => [$ctx['sub']->id, $ctx['plain']->id]])."'");
+});
+
+it('adds another sub product to a saved trip and moves kg between sub products', function () {
+    $ctx = kgSetup();
+    $admin = kgAdmin();
+    $item = kgOrder($ctx, 1000, 'ORD/KG/EDIT');
+    $report = kgReport($admin);
+    actingAs($admin)->postJson(route('weekly-report.trips.store', $report), kgTruck($ctx, [
+        kgSubLine($item, $ctx['sub'], 600, 40),
+    ]))->assertOk();
+    $trip = \App\Models\DispatchTrip::query()->first();
+    $add = fn (array $line) => actingAs($admin)->postJson(route('weekly-report.trips.lines.store', [$report, $trip]), ['lines' => [$line]]);
+
+    $add(kgSubLine($item, $ctx['sub'], 40, 40))->assertStatus(422);
+    $add(kgSubLine($item, $ctx['plain'], 450, 50))->assertStatus(422);
+    $add(kgSubLine($item, $ctx['plain'], 400, 50))->assertOk();
+    [$first, $second] = WeeklyReportItem::query()->orderBy('id')->get()->all();
+    $save = fn (int $firstBags, int $secondBags) => actingAs($admin)->putJson(route('weekly-report.trips.save', [$report, $trip]), ['lines' => [
+        ['id' => $first->id, 'quantity' => $firstBags, 'bag_kg' => 40, 'unit_price' => 10],
+        ['id' => $second->id, 'quantity' => $secondBags, 'bag_kg' => 50, 'unit_price' => 10],
+    ]]);
+
+    // The contract is full. 200 KG moves from the second line to the first.
+    $save(20, 4)->assertOk();
+    expect((float) $first->fresh()->dispatch_kg)->toBe(800.0)
+        ->and((float) $second->fresh()->dispatch_kg)->toBe(200.0);
+
+    // A total above the contract is still blocked and changes nothing.
+    $save(20, 5)->assertStatus(422);
+    expect((float) $second->fresh()->dispatch_kg)->toBe(200.0);
+});
+
+it('confirms, returns, reopens and deletes a trip with several sub products', function () {
+    $ctx = kgSetup();
+    $admin = kgDispatchAdmin();
+    $item = kgOrder($ctx, 1000, 'ORD/KG/LIFE');
+    $report = kgReport($admin);
+    actingAs($admin)->postJson(route('weekly-report.trips.store', $report), kgTruck($ctx, [
+        kgSubLine($item, $ctx['sub'], 400, 40, ['unit_price' => 12]),
+        kgSubLine($item, $ctx['plain'], 300, 50, ['unit_price' => 9]),
+    ]))->assertOk();
+    $trip = \App\Models\DispatchTrip::query()->first();
+    $confirm = fn () => actingAs($admin)
+        ->postJson(route('weekly-report.trips.confirm', [$report, $trip]), ['mark_paid' => 0, 'status' => 0])->assertOk();
+    $summary = fn () => app(\App\Services\PaymentReceivableService::class)->summarizeTrip($trip->fresh());
+
+    $confirm();
+    $dispatches = DispatchManagement::query()->orderBy('id')->get();
+    expect($dispatches->pluck('product_id')->all())->toBe([$ctx['sub']->id, $ctx['plain']->id])
+        ->and($summary()['balance_due'])->toEqual(400 * 12 + 300 * 9)
+        ->and($item->fresh()->remainingKg())->toBe(300.0);
+
+    // Both sub products are named in the dispatch listing.
+    $listing = actingAs($admin)->getJson(route('dispatch.index'), ['X-Requested-With' => 'XMLHttpRequest'])->assertOk();
+    expect($listing->json('data.0.product_name'))->toBe('Cotton Cake (Sub: Lamin, Cattle Feed)');
+
+    $file = actingAs($admin)->get(route('dispatch.export'))->assertOk()->baseResponse->getFile()->getPathname();
+    $cells = collect(\PhpOffice\PhpSpreadsheet\IOFactory::load($file)->getSheet(0)->toArray())->flatten()->map(fn ($cell) => (string) $cell);
+    expect($cells->contains('Sub · Lamin (Main: Cotton Cake)'))->toBeTrue()
+        ->and($cells->contains('Sub · Cattle Feed (Main: Cotton Cake)'))->toBeTrue();
+    foreach ([route('dispatch.trips.lines', $trip), route('dispatch.rowDetail', $dispatches[0])] as $url) {
+        expect(actingAs($admin)->getJson($url)->assertOk()->json('html'))->toContain('Lamin')->toContain('Cattle Feed');
+    }
+
+    // A return belongs to its own sub product: 2 bags of 50 KG at 9.
+    actingAs($admin)->post(route('dispatch.returns.store', $dispatches[1]), ['bags' => 2])->assertRedirect();
+    expect($summary()['balance_due'])->toEqual(400 * 12 + 300 * 9 - 900)
+        ->and($item->fresh()->remainingKg())->toBe(400.0);
+    \App\Models\DealerCreditLedger::query()->delete();
+    \App\Models\CreditNote::query()->delete();
+
+    // Removing one dispatch opens the whole trip again on Daily Dispatch.
+    actingAs($admin)->delete(route('dispatch.destroy', $dispatches[0]), ['delete_mode' => 'line'])->assertRedirect();
+    $open = WeeklyReportItem::query()->where('status', WeeklyReportItem::STATUS_PENDING)->orderBy('product_id')->get();
+    expect(DispatchManagement::count())->toBe(0)
+        ->and($open->map(fn ($row) => [$row->product_id, $row->line_role, (float) $row->dispatch_kg, (float) $row->bag_kg, (float) $row->unit_price])->all())
+        ->toBe([[$ctx['sub']->id, 'sub', 400.0, 40.0, 12.0], [$ctx['plain']->id, 'sub', 300.0, 50.0, 9.0]]);
+
+    // Confirm again, then delete the whole trip from Dispatch.
+    $confirm();
+    actingAs($admin)->delete(route('dispatch.destroy', DispatchManagement::query()->first()))->assertRedirect();
+    expect(DispatchManagement::count())->toBe(0)
+        ->and(WeeklyReportItem::query()->where('status', WeeklyReportItem::STATUS_PENDING)->count())->toBe(2);
+
+    // Delete one sub product, then the rest.
+    app(\App\Services\WeeklyReportService::class)->deleteItem(WeeklyReportItem::query()->orderByDesc('id')->first());
+    expect(WeeklyReportItem::count())->toBe(1);
+    app(\App\Services\WeeklyReportService::class)->deleteTrip($trip->fresh());
+    expect(WeeklyReportItem::count())->toBe(0)
+        ->and($item->fresh()->remainingKg())->toBe(1000.0);
+});
+
+it('adds several sub products from the add dispatch form as one trip', function () {
+    $ctx = kgSetup();
+    $admin = kgDispatchAdmin();
+    $item = kgOrder($ctx, 1000, 'ORD/KG/FORM');
+    $form = array_merge(kgTruck($ctx, []), [
+        'order_id' => $item->order_id,
+        'order_item_id' => $item->id,
+        'line_role' => 'sub',
+        'product_id' => $ctx['sub']->id,
+        'unit_price' => 12,
+        'bag_kg' => 40,
+        'dispatch_kg' => 400,
+        'no_of_bags' => 10,
+        'dispatch_date' => '2026-12-22',
+        'less_freight_per_qty' => 5,
+        'status' => 0,
+    ]);
+    $extra = fn (Product $product, float $kg, float $bagKg = 50) => ['product_id' => $product->id, 'unit_price' => 9, 'bag_kg' => $bagKg, 'dispatch_kg' => $kg];
+    $post = fn (array $data) => actingAs($admin)->postJson(route('dispatch.store'), $data + $form);
+
+    $post(['extra_lines' => [$extra($ctx['plain'], 650)]])->assertStatus(422)->assertJsonValidationErrors('extra_lines');
+    $post(['extra_lines' => [$extra($ctx['sub'], 100)]])->assertStatus(422);
+    $post(['extra_lines' => [$extra($ctx['plain'], 120)]])->assertStatus(422)->assertJsonValidationErrors('extra_lines');
+    $post(['dispatch_kg' => 1200, 'no_of_bags' => 30, 'extra_lines' => [$extra($ctx['plain'], 100)]])
+        ->assertStatus(422)->assertJsonValidationErrors('dispatch_kg');
+    expect(DispatchManagement::count())->toBe(0)->and(\App\Models\DispatchTrip::count())->toBe(0);
+
+    $post(['extra_lines' => [3 => $extra($ctx['plain'], 300)]])->assertOk();
+    $rows = DispatchManagement::query()->orderBy('id')->get();
+    $trip = \App\Models\DispatchTrip::query()->sole();
+    expect($rows->pluck('dispatch_trip_id')->unique()->all())->toBe([$trip->id])
+        ->and($rows->pluck('no_of_bags')->all())->toBe([10, 6])
+        ->and($rows->map(fn ($row) => (float) $row->unit_price)->all())->toBe([12.0, 9.0])
+        ->and($trip->dispatch_date->toDateString())->toBe('2026-12-22')
+        ->and(app(\App\Services\PaymentReceivableService::class)->summarizeTrip($trip)['balance_due'])->toEqual(400 * 12 + 300 * 9 - 16 * 5)
+        ->and($item->fresh()->remainingKg())->toBe(300.0);
+
+    actingAs($admin)->get(route('dispatch.orderHistory', $item->order_id))->assertOk()
+        ->assertSee('id="dispatchExtraSubs"', false)
+        ->assertSee('Remaining: 300 KG');
+
+    // Editing keeps a typed price when none is posted, and saves a new one.
+    $edit = ['no_of_bags' => 10, 'line_role' => 'sub', 'product_id' => $ctx['sub']->id, 'bag_kg' => 40, 'dispatch_kg' => 400] + $form;
+    unset($edit['unit_price'], $edit['less_freight_per_qty']);
+    actingAs($admin)->put(route('dispatch.update', $rows[0]), $edit)->assertSessionHasNoErrors();
+    expect((float) $rows[0]->fresh()->unit_price)->toBe(12.0);
+    actingAs($admin)->put(route('dispatch.update', $rows[0]), ['unit_price' => 13] + $edit)->assertSessionHasNoErrors();
+    expect((float) $rows[0]->fresh()->unit_price)->toBe(13.0);
+    actingAs($admin)->put(route('dispatch.update', $rows[0]), ['dispatch_kg' => 720, 'no_of_bags' => 18] + $edit)->assertSessionHasErrors('dispatch_kg');
+});
+
+it('offers a contract kg order in the dashboard dispatch form until its kg is finished', function () {
+    $ctx = kgSetup();
+    $admin = kgDispatchAdmin();
+    $item = kgOrder($ctx, 1000, 'ORD/KG/DASH');
+    $offered = fn () => collect(actingAs($admin)->getJson(route('dashboard.data.dispatch-form-orders'))->assertOk()->json('orders'))->pluck('id')->all();
+    $send = fn (float $kg) => actingAs($admin)->postJson(route('dispatch.store'), array_merge(kgTruck($ctx, []), [
+        'order_id' => $item->order_id, 'order_item_id' => $item->id, 'line_role' => 'main', 'product_id' => $ctx['main']->id,
+        'bag_kg' => 50, 'dispatch_kg' => $kg, 'no_of_bags' => $kg / 50, 'dispatch_date' => '2026-12-22', 'status' => 0,
+    ]))->assertOk();
+
+    expect($offered())->toBe([$item->order_id]);
+    $send(600);
+    expect($offered())->toBe([$item->order_id]);
+    $send(400);
+    expect($offered())->toBe([]);
+});
+
+it('shows the main product as a reference beside a sub product', function () {
+    $ctx = kgSetup();
+    $admin = kgDispatchAdmin();
+    $subItem = kgOrder($ctx, 1000, 'ORD/KG/REF1');
+    $mainItem = kgOrder($ctx, 1000, 'ORD/KG/REF2');
+    $report = kgReport($admin);
+    actingAs($admin)->postJson(route('weekly-report.trips.store', $report), kgTruck($ctx, [
+        kgSubLine($subItem, $ctx['sub'], 400, 40),
+        kgSubLine($mainItem, $ctx['main'], 300, 50, ['line_role' => 'main']),
+    ]))->assertOk();
+    $trip = \App\Models\DispatchTrip::query()->first();
+    $period = ['date' => '2026-12-21'];
+    // Only the sub product line carries the reference.
+    $once = fn (string $html) => expect(substr_count($html, 'main-product-reference">Main: Cotton Cake<'))->toBe(1);
+
+    $page = actingAs($admin)->get(route('weekly-report.index', $period))->assertOk()->getContent();
+    $once($page);
+    expect(html_entity_decode($page))->toContain('Sub \u00b7 Lamin (Main: Cotton Cake)');
+    $once(actingAs($admin)->get(route('weekly-report.print', $period))->assertOk()->getContent());
+
+    $file = actingAs($admin)->get(route('weekly-report.export', $period))->assertOk()->baseResponse->getFile()->getPathname();
+    $book = \PhpOffice\PhpSpreadsheet\IOFactory::load($file);
+    foreach ([0, 1] as $sheet) {
+        $cells = collect($book->getSheet($sheet)->toArray())->flatten()->map(fn ($cell) => (string) $cell);
+        expect($cells->contains('Sub · Lamin (Main: Cotton Cake)'))->toBeTrue()
+            ->and($cells->contains('Cotton Cake'))->toBeTrue();
+    }
+
+    actingAs($admin)->postJson(route('weekly-report.trips.confirm', [$report, $trip]), ['mark_paid' => 0, 'status' => 0])->assertOk();
+    $dispatch = DispatchManagement::query()->where('line_role', 'sub')->first();
+    $once(actingAs($admin)->get(route('dispatch.orderHistory', $subItem->order_id))->assertOk()->getContent());
+    foreach ([route('dispatch.trips.lines', $trip), route('dispatch.rowDetail', $dispatch)] as $url) {
+        $once(actingAs($admin)->getJson($url)->assertOk()->json('html'));
+    }
+    expect(actingAs($admin)->get(route('dispatch.orderHistory', $mainItem->order_id))->assertOk()->getContent())
+        ->not->toContain('main-product-reference">');
+});

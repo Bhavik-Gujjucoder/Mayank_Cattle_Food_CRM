@@ -250,31 +250,22 @@ class RawMaterialCacheService
         return self::itemOrderedRemaining($item, $excludeReceiveQty) > 0;
     }
 
-    /** Orders that still have open ordered qty for receive add/edit. */
-    public static function receivableOrders(?RawMaterialReceive $editingReceive = null)
+    /**
+     * Orders that still have open ordered qty for receive add/edit.
+     *
+     * @param  array<int, float>  $editingQty  Qty of the entry being edited, by order item id
+     */
+    public static function receivableOrders(array $editingQty = [])
     {
         return RawMaterialOrder::query()
             ->with(['supplier', 'supplierBroker', 'items.rawMaterial'])
             ->whereIn('status', [0, 1, 2])
             ->orderByDesc('id')
             ->get()
-            ->filter(function (RawMaterialOrder $order) use ($editingReceive) {
-                if ($editingReceive && (int) $editingReceive->raw_material_order_id === (int) $order->id) {
-                    return true;
-                }
-
-                return $order->items->contains(function (RawMaterialOrderItem $item) use ($editingReceive) {
-                    if ((int) $item->status === 3) {
-                        return false;
-                    }
-
-                    $excludeQty = ($editingReceive && (int) $editingReceive->raw_material_order_item_id === (int) $item->id)
-                        ? rmQty($editingReceive->qty)
-                        : 0;
-
-                    return self::itemHasOrderedRemaining($item, $excludeQty);
-                });
-            })
+            ->filter(fn (RawMaterialOrder $order) => $order->items->contains(
+                fn (RawMaterialOrderItem $item) => isset($editingQty[$item->id])
+                    || ((int) $item->status !== 3 && self::itemHasOrderedRemaining($item))
+            ))
             ->values();
     }
 

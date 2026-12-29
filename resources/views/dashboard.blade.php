@@ -887,7 +887,37 @@ withDataTable(function($) {
                     });
             }
 
+            var dashboardSubProducts = [];
+            var dashboardMainNames = {};
+
+            /* The main product of the order line is never offered as its own sub product. */
+            function subProductsForLine() {
+                var mainId = String($('#dashboardDispatchOrderItemId option:selected').data('product-id') || '');
+                return dashboardSubProducts.filter(function (product) { return String(product.id) !== mainId; });
+            }
+
+            function fillSubProducts() {
+                var $select = $('#dashboardDispatchSubProduct').empty()
+                    .append($('<option>', { value: '', text: '— Select sub product —' }));
+                subProductsForLine().forEach(function (product) {
+                    $('<option>', { value: product.id, text: product.name + (product.unit ? ' (' + product.unit + ')' : '') })
+                        .attr('data-price', product.price || 0)
+                        .appendTo($select);
+                });
+                $('#dashboardDispatchSubPrice').val('');
+                var mainName = dashboardMainNames[$('#dashboardDispatchOrderItemId option:selected').data('product-id')];
+                $('#dashboardMainReference').text(mainName ? 'Main: ' + mainName : '');
+            }
+
+            var extraSubs = window.extraSubProducts('#dashboardExtraSubs', {
+                products: subProductsForLine,
+                first: function () { return { productId: $('#dashboardDispatchSubProduct').val(), kg: $('#dashboardDispatchKg').val() }; },
+                remaining: function () { return $('#dashboardDispatchOrderItemId option:selected').data('pending'); },
+                onChange: function () { refreshDashboardFreightPreview(); }
+            });
+
             function resetProductSelect(message) {
+                extraSubs.toggle(false);
                 $('#dashboardDispatchOrderItemId')
                     .html('<option value="">' + (message || '-- Select Order First --') + '</option>')
                     .prop('disabled', true)
@@ -905,6 +935,7 @@ withDataTable(function($) {
                 var $sel = $('#dashboardDispatchOrderItemId');
                 var html = '<option value="">-- Select Product --</option>';
                 $.each(items, function(i, item) {
+                    dashboardMainNames[item.product_id] = item.product_name;
                     var disabled = item.disabled ? ' disabled' : '';
                     html += '<option value="' + item.id + '" data-product-id="' + item.product_id +
                         '" data-product-unit="' + (item.product_unit || '') +
@@ -949,11 +980,8 @@ withDataTable(function($) {
                             return;
                         }
                         populateProductSelect(data.items || []);
-                        var productHtml = '<option value="">— Select sub product —</option>';
-                        $.each(data.products || [], function (i, product) {
-                            productHtml += '<option value="' + product.id + '" data-price="' + (product.price || 0) + '">' + product.name + (product.unit ? ' (' + product.unit + ')' : '') + '</option>';
-                        });
-                        $('#dashboardDispatchSubProduct').html(productHtml);
+                        dashboardSubProducts = data.products || [];
+                        fillSubProducts();
                         var savedItem = '{{ old('order_item_id') }}';
                         if (savedItem) {
                             $('#dashboardDispatchOrderItemId').val(savedItem).trigger('change');
@@ -1015,13 +1043,16 @@ withDataTable(function($) {
                     $preview.text('');
                     return;
                 }
-                var gross = goodsQty * unitPrice;
-                var less = qty * rate;
+                var extra = sub ? extraSubs.totals() : { count: 0, bags: 0, gross: 0 };
+                var gross = goodsQty * unitPrice + extra.gross;
+                var less = (qty + extra.bags) * rate;
                 var finalAmt = Math.max(0, gross - less);
                 var fmt = function (n) {
                     return '₹ ' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
                 };
-                var text = goodsQty + (qtyKg > 0 ? ' KG' : '') + ' × ' + fmt(unitPrice) + ' = ' + fmt(gross);
+                var text = extra.count
+                    ? (extra.count + 1) + ' sub products = ' + fmt(gross)
+                    : goodsQty + (qtyKg > 0 ? ' KG' : '') + ' × ' + fmt(unitPrice) + ' = ' + fmt(gross);
                 if (rate > 0) text += ' − less freight ' + fmt(less);
                 text += ' = ' + fmt(finalAmt);
                 if (less - gross > 0.009) {
@@ -1035,6 +1066,7 @@ withDataTable(function($) {
                 var sub = $('#dashboardDispatchLineRole').val() === 'sub';
                 $('#dashboardRoleWrap, #dashboardBagKgWrap, #dashboardKgWrap').toggleClass('d-none', !usesKg);
                 $('#dashboardSubWrap, #dashboardSubPriceWrap').toggleClass('d-none', !usesKg || !sub);
+                extraSubs.toggle(usesKg && sub);
                 $('#dashboardDispatchNoBags').prop('readonly', usesKg);
                 if (usesKg && sub && $('#dashboardDispatchSubProduct').val()) {
                     $('#dashboardDispatchProductId').val($('#dashboardDispatchSubProduct').val());
@@ -1059,6 +1091,10 @@ withDataTable(function($) {
                 }
             }
 
+            $('#dashboardDispatchOrderItemId').on('change', function () {
+                fillSubProducts();
+                extraSubs.reset();
+            });
             $('#dashboardDispatchSubProduct').on('change', function () {
                 var selectedPrice = parseFloat($(this).find('option:selected').data('price')) || 0;
                 $('#dashboardDispatchSubPrice').val(selectedPrice > 0 ? selectedPrice : '');
@@ -1227,6 +1263,9 @@ withDataTable(function($) {
                     var $form = $(form);
                     $form.find('select:disabled, input:disabled, textarea:disabled').prop('disabled', false);
                     $form.find('.field-error').empty();
+                    if (extraSubs.error()) {
+                        return false;
+                    }
                     var $btn = $form.find('[type="submit"]').prop('disabled', true);
                     $.ajax({
                         url: $form.attr('action'),
@@ -1244,6 +1283,7 @@ withDataTable(function($) {
                             var errors = xhr.responseJSON && xhr.responseJSON.errors;
                             if (xhr.status === 422 && errors) {
                                 $.each(errors, function (key, msgs) {
+                                    key = key.split('.')[0];
                                     var $target = $('#' + key + '-error, #dashboard_' + key + '-error').first();
                                     if ($target.length) {
                                         $target.text(msgs[0]);

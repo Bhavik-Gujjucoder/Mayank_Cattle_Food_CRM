@@ -10,8 +10,6 @@
 @php
     $selectedBrokerId = old('receive_broker_id', $receive->order?->supplier_broker_id);
     $selectedSupplierId = old('receive_supplier_id', $receive->order?->supplier_id);
-    $selectedOrderId = old('raw_material_order_id', $receive->raw_material_order_id);
-    $selectedItemId = old('raw_material_order_item_id', $receive->raw_material_order_item_id);
 @endphp
 
 <div class="card raw-material-module">
@@ -25,24 +23,6 @@
                     'selectedBrokerId' => $selectedBrokerId,
                     'selectedSupplierId' => $selectedSupplierId,
                 ])
-                <div class="col-12 col-md-4 mb-3">
-                    <label class="col-form-label">Quantity (tons) <span class="text-danger">*</span></label>
-                    <input type="number" name="qty" id="qty" value="{{ old('qty', rmQtyInput($receive->qty)) }}"
-                           class="form-control" min="0.001" step="0.001" placeholder="0.000">
-                    <small class="text-muted pending-qty-hint">
-                        Pending: <span id="pendingQtyVal">—</span> tons
-                        <span class="text-muted">(after On Road + Received)</span>
-                    </small>
-                    <small class="text-warning d-none" id="extraQtyHint">Extra qty this entry: <span id="extraQtyVal">0</span> tons</small>
-                    <span class="text-danger small qty_error">@error('qty'){{ $message }}@enderror</span>
-                </div>
-                <div class="col-12 col-md-4 mb-3">
-                    <label class="col-form-label">Freight per ton (₹)</label>
-                    <input type="number" name="freight" id="freight" value="{{ old('freight', $receive->freight) }}"
-                           class="form-control" min="0" step="0.001" placeholder="0.00">
-                    <small class="text-muted">Applied to item freight as: freight × qty (tons)</small>
-                    <span class="text-danger small freight_error">@error('freight'){{ $message }}@enderror</span>
-                </div>
                 <div class="col-12 col-md-4 mb-3">
                     <label class="col-form-label">Transport</label>
                     <input type="text" name="transport" id="transport"
@@ -130,11 +110,9 @@
 @section('script')
 @include('raw_material.partials.form-validation-script')
 @include('raw_material_receive.partials.cascade-scripts', [
-    'excludeReceiveId' => $receive->id,
-    'initialOrderId' => $selectedOrderId,
-    'initialItemId' => $selectedItemId,
     'receivableOrders' => $receivable_orders,
     'allSuppliers' => $suppliers,
+    'formLines' => $form_lines,
 ])
 <script>
 $(document).ready(function () {

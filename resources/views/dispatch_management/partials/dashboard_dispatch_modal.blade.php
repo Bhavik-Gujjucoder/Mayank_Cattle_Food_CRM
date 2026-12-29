@@ -54,18 +54,23 @@
                             <select id="dashboardDispatchSubProduct" class="form-select">
                                 <option value="">— Select sub product —</option>
                             </select>
+                            <small class="text-muted d-block mt-1" id="dashboardMainReference"></small>
+                            <span class="field-error" id="product_id-error"></span>
                         </div>
                         <div class="col-md-6 mb-3 d-none" id="dashboardSubPriceWrap">
                             <label class="col-form-label">Price</label>
                             <input type="number" name="unit_price" id="dashboardDispatchSubPrice" class="form-control" min="0.01" step="0.01" placeholder="0">
+                            <span class="field-error" id="unit_price-error"></span>
                         </div>
                         <div class="col-md-6 mb-3 d-none" id="dashboardBagKgWrap">
                             <label class="col-form-label">Per bag KG</label>
                             <input type="number" name="bag_kg" id="dashboardDispatchBagKg" class="form-control" min="0.01" step="0.01" placeholder="Any number">
+                            <span class="field-error" id="bag_kg-error"></span>
                         </div>
                         <div class="col-md-6 mb-3 d-none" id="dashboardKgWrap">
                             <label class="col-form-label">Qty in KG</label>
                             <input type="number" name="dispatch_kg" id="dashboardDispatchKg" class="form-control" min="0.01" step="0.01" placeholder="0">
+                            <span class="field-error" id="dispatch_kg-error"></span>
                         </div>
 
                         <div class="col-md-6 mb-3">
@@ -76,6 +81,7 @@
                                 placeholder="0" min="1" value="{{ old('no_of_bags') }}">
                             <span class="field-error" id="no_of_bags-error"></span>
                         </div>
+                        @include('dispatch_management.partials.extra-sub-products', ['boxId' => 'dashboardExtraSubs'])
 
                         <div class="col-md-6 mb-3">
                             <label class="col-form-label">Less freight / qty</label>

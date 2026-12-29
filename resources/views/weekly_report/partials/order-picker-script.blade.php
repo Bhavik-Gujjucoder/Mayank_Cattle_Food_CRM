@@ -258,10 +258,12 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
         return $('<div>').text(value == null ? '' : String(value)).html();
     }
 
+    /* An order product has one main line, or one line for each sub product. */
     function selectedMap(lines) {
         var map = {};
         (lines || []).forEach(function (line) {
-            map[String(line.order_item_id)] = line;
+            var id = String(line.order_item_id);
+            (map[id] = map[id] || []).push(line);
         });
         return map;
     }
@@ -270,10 +272,20 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
         return row.product_unit ? (' ' + row.product_unit) : '';
     }
 
-    function productOptions(brandId, selectedId) {
+    /* Sub products of this order product that are already saved on the trip. */
+    function subsOnTrip(orderItemId) {
+        var ids = ((target && target.subProductsOnTrip) || {})[String(orderItemId)] || [];
+        return ids.map(function (id) { return String(id); });
+    }
+
+    function productOptions(row, selectedId) {
+        var used = subsOnTrip(row.order_item_id);
         var html = '<option value="">— Select sub product —</option>';
         (window.kgContractProducts || []).forEach(function (product) {
-            if (brandId && String(product.brand_id) !== String(brandId)) {
+            if (row.brand_id && String(product.brand_id) !== String(row.brand_id)) {
+                return;
+            }
+            if (String(product.id) === String(row.product_id) || used.indexOf(String(product.id)) !== -1) {
                 return;
             }
             html += '<option value="' + product.id + '" data-price="' + (product.price || 0) + '"' + (String(product.id) === String(selectedId || '') ? ' selected' : '') + '>'
@@ -282,68 +294,95 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
         return html;
     }
 
-    function kgFieldsHtml(row, current) {
-        var role = current && current.line_role ? current.line_role : 'main';
-        var bags = current ? current.quantity : '';
-        var bagKg = current && current.bag_kg ? current.bag_kg : '';
-        var qtyKg = current && current.dispatch_kg ? current.dispatch_kg : '';
-        var productId = current && current.product_id ? current.product_id : '';
-        var subPrice = current && current.unit_price ? current.unit_price : '';
-        return '<div class="soda-kg-fields mt-2">'
-            + '<div class="row g-2">'
-            + '<div class="col-md-4"><label class="small text-muted d-block mb-1">Main / Sub</label>'
-            + '<select class="form-select form-select-sm soda-line-role">'
-            + '<option value="main"' + (role !== 'sub' ? ' selected' : '') + '>Main product</option>'
-            + '<option value="sub"' + (role === 'sub' ? ' selected' : '') + '>Sub product</option>'
-            + '</select></div>'
-            + '<div class="col-md-8 soda-sub-product"' + (role === 'sub' ? '' : ' hidden') + '>'
+    function kgLineHtml(row, line) {
+        line = line || {};
+        return '<div class="soda-kg-line border rounded p-2 mb-2">'
+            + '<div class="row g-2 align-items-end">'
+            + '<div class="col-md-8 soda-sub-product">'
             + '<label class="small text-muted d-block mb-1">Sub product</label>'
-            + '<select class="form-select form-select-sm soda-sub-product-id">' + productOptions(row.brand_id, productId) + '</select></div>'
-            + '<div class="col-md-4 soda-sub-price"' + (role === 'sub' ? '' : ' hidden') + '>'
+            + '<select class="form-select form-select-sm soda-sub-product-id">' + productOptions(row, line.line_role === 'sub' ? line.product_id : '') + '</select></div>'
+            + '<div class="col-md-4 soda-sub-price">'
             + '<label class="small text-muted d-block mb-1">Price</label>'
-            + '<input type="number" class="form-control form-control-sm soda-sub-unit-price" min="0.01" step="0.01" value="' + escapeHtml(subPrice) + '" placeholder="0"></div>'
-            + '<div class="col-md-4">'
-            + '<label class="small text-muted d-block mb-1">Qty in KG</label>'
-            + '<input type="number" class="form-control form-control-sm soda-qty-kg" min="0.01" step="0.01" value="' + escapeHtml(qtyKg) + '" placeholder="0">'
-            + '<input type="hidden" class="soda-order-qty" value="' + escapeHtml(bags) + '"></div>'
+            + '<input type="number" class="form-control form-control-sm soda-sub-unit-price" min="0.01" step="0.01" value="' + escapeHtml(line.line_role === 'sub' ? (line.unit_price || '') : '') + '" placeholder="0"></div>'
+            + '<div class="col-md-4"><label class="small text-muted d-block mb-1">Qty in KG</label>'
+            + '<input type="number" class="form-control form-control-sm soda-qty-kg" min="0.01" step="0.01" value="' + escapeHtml(line.dispatch_kg || '') + '" placeholder="0">'
+            + '<input type="hidden" class="soda-order-qty" value="' + escapeHtml(line.quantity || '') + '"></div>'
             + '<div class="col-md-4"><label class="small text-muted d-block mb-1">Per bag KG</label>'
-            + '<input type="number" class="form-control form-control-sm soda-bag-kg" min="0.01" step="0.01" value="' + escapeHtml(bagKg) + '" placeholder="Any number"></div>'
-            + '<div class="col-md-4">'
-            + '<label class="small text-muted d-block mb-1">Calculated bags</label>'
+            + '<input type="number" class="form-control form-control-sm soda-bag-kg" min="0.01" step="0.01" value="' + escapeHtml(line.bag_kg || '') + '" placeholder="Any number"></div>'
+            + '<div class="col-md-4"><label class="small text-muted d-block mb-1">Calculated bags</label>'
             + '<input type="text" class="form-control form-control-sm soda-calc-bags" readonly value=""></div>'
+            + '<div class="col-12 text-end soda-remove-sub-wrap"><button type="button" class="btn btn-sm btn-link text-danger p-0 soda-remove-sub"><i class="ti ti-trash me-1"></i>Remove</button></div>'
             + '</div></div>';
+    }
+
+    function kgFieldsHtml(row, current) {
+        current = current && current.length ? current : [null];
+        var onlySub = subsOnTrip(row.order_item_id).length > 0;
+        var role = onlySub || (current[0] && current[0].line_role === 'sub') ? 'sub' : 'main';
+        return '<div class="soda-kg-fields mt-2">'
+            + '<div class="row g-2 mb-2"><div class="col-md-4"><label class="small text-muted d-block mb-1">Main / Sub</label>'
+            + '<select class="form-select form-select-sm soda-line-role">'
+            + (onlySub ? '' : '<option value="main"' + (role === 'main' ? ' selected' : '') + '>Main product</option>')
+            + '<option value="sub"' + (role === 'sub' ? ' selected' : '') + '>Sub product</option>'
+            + '</select></div></div>'
+            + '<div class="soda-kg-lines">' + current.map(function (line) { return kgLineHtml(row, line); }).join('') + '</div>'
+            + '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2">'
+            + '<button type="button" class="btn btn-sm btn-outline-primary soda-add-sub"><i class="ti ti-plus me-1"></i>Add more</button>'
+            + '<div class="small soda-kg-total"></div>'
+            + '</div></div>';
+    }
+
+    function catalogRow($card) {
+        var id = String($card.data('order-item-id'));
+        return catalog.find(function (row) { return String(row.order_item_id) === id; });
+    }
+
+    /* The main product uses the first line only. Sub products use every line. */
+    function activeLines($card) {
+        var $lines = $card.find('.soda-kg-line');
+        return $card.find('.soda-line-role').val() === 'sub' ? $lines : $lines.first();
+    }
+
+    function kgText(value) {
+        return String(Math.round(value * 100) / 100);
     }
 
     function refreshKgCard($card) {
         if (!$card.find('.soda-kg-fields').length) {
             return;
         }
-        var role = $card.find('.soda-line-role').val();
-        var bagKg = parseFloat($card.find('.soda-bag-kg').val()) || 0;
-        var qtyKg = parseFloat($card.find('.soda-qty-kg').val()) || 0;
-        $card.find('.soda-sub-product, .soda-sub-price').prop('hidden', role !== 'sub');
-        if (role === 'sub') {
-            var $price = $card.find('.soda-sub-unit-price');
-            if (!(parseFloat($price.val()) > 0)) {
-                var selectedPrice = parseFloat($card.find('.soda-sub-product-id option:selected').data('price')) || 0;
-                if (selectedPrice > 0) {
+        var row = catalogRow($card) || {};
+        var sub = $card.find('.soda-line-role').val() === 'sub';
+        var $lines = $card.find('.soda-kg-line');
+        var $active = activeLines($card);
+        var usedKg = 0;
+        $lines.prop('hidden', true);
+        $active.prop('hidden', false).each(function () {
+            var $line = $(this);
+            var bagKg = parseFloat($line.find('.soda-bag-kg').val()) || 0;
+            var qtyKg = parseFloat($line.find('.soda-qty-kg').val()) || 0;
+            usedKg += qtyKg;
+            $line.find('.soda-sub-product, .soda-sub-price').prop('hidden', !sub);
+            $line.find('.soda-remove-sub-wrap').prop('hidden', !sub || $lines.length < 2);
+            if (sub) {
+                var $price = $line.find('.soda-sub-unit-price');
+                var selectedPrice = parseFloat($line.find('.soda-sub-product-id option:selected').data('price')) || 0;
+                if (!(parseFloat($price.val()) > 0) && selectedPrice > 0) {
                     $price.val(selectedPrice);
                 }
             }
-        }
-        var calcBagsText = '';
-        if (bagKg > 0 && qtyKg > 0) {
-            var calcBags = qtyKg / bagKg;
-            if (Math.abs(calcBags - Math.round(calcBags)) < 0.001) {
-                calcBagsText = String(Math.round(calcBags));
-                $card.find('.soda-order-qty').val(calcBagsText);
-            } else {
-                $card.find('.soda-order-qty').val('');
-            }
-        } else {
-            $card.find('.soda-order-qty').val('');
-        }
-        $card.find('.soda-calc-bags').val(calcBagsText);
+            var bags = bagKg > 0 && qtyKg > 0 ? qtyKg / bagKg : 0;
+            var bagsText = bags > 0 && Math.abs(bags - Math.round(bags)) < 0.001 ? String(Math.round(bags)) : '';
+            $line.find('.soda-order-qty, .soda-calc-bags').val(bagsText);
+        });
+        $card.find('.soda-add-sub').prop('hidden', !sub);
+        var remaining = parseFloat(row.remaining_kg) || 0;
+        var over = usedKg - remaining > 0.009;
+        $card.find('.soda-kg-total')
+            .toggleClass('text-danger', over)
+            .toggleClass('text-muted', !over)
+            .text('Using ' + kgText(usedKg) + ' of ' + kgText(remaining) + ' KG · '
+                + (over ? kgText(usedKg - remaining) + ' KG too much' : kgText(remaining - usedKg) + ' KG left'));
     }
 
     function renderRows(lines) {
@@ -352,7 +391,7 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
         catalog.forEach(function (row) {
             var current = chosen[String(row.order_item_id)];
             var checked = current ? ' checked' : '';
-            var qty = current ? current.quantity : '';
+            var qty = current ? current[0].quantity : '';
             var picked = current ? ' is-picked' : '';
             var remaining = row.uses_kg
                 ? (escapeHtml(row.remaining_kg) + ' KG')
@@ -388,7 +427,11 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
         var count = 0;
         $('#sodaOrderPickerList .soda-order-card').each(function () {
             var picked = $(this).find('.soda-order-check').is(':checked');
-            var qty = parseInt($(this).find('.soda-order-qty').val(), 10) || 0;
+            var $source = String($(this).data('uses-kg')) === '1' ? activeLines($(this)) : $(this);
+            var qty = 0;
+            $source.find('.soda-order-qty').each(function () {
+                qty += parseInt($(this).val(), 10) || 0;
+            });
             $(this).toggleClass('is-picked', picked);
             if (picked && qty > 0) {
                 count += 1;
@@ -469,20 +512,37 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
     });
 
     $(document).on('change', '.soda-sub-product-id', function () {
-        var $card = $(this).closest('.soda-order-card');
         var selectedPrice = parseFloat($(this).find('option:selected').data('price')) || 0;
-        $card.find('.soda-sub-unit-price').val(selectedPrice > 0 ? selectedPrice : '');
+        $(this).closest('.soda-kg-line').find('.soda-sub-unit-price').val(selectedPrice > 0 ? selectedPrice : '');
+    });
+
+    $(document).on('click', '.soda-add-sub', function () {
+        var $card = $(this).closest('.soda-order-card');
+        $card.find('.soda-kg-lines').append(kgLineHtml(catalogRow($card) || {}, null));
+        $card.find('.soda-order-check').prop('checked', true);
+        refreshKgCard($card);
+        refreshTotal();
+        $card.find('.soda-kg-line').last().find('.soda-sub-product-id').trigger('focus');
+    });
+
+    $(document).on('click', '.soda-remove-sub', function () {
+        var $card = $(this).closest('.soda-order-card');
+        $(this).closest('.soda-kg-line').remove();
+        refreshKgCard($card);
+        refreshTotal();
     });
 
     $(document).on('input change', '.soda-order-qty, .soda-bag-kg, .soda-qty-kg, .soda-line-role, .soda-sub-product-id, .soda-sub-unit-price', function () {
         var $card = $(this).closest('.soda-order-card');
-        refreshKgCard($card);
         var max = parseInt($(this).attr('max'), 10) || 0;
-        var qty = parseInt($card.find('.soda-order-qty').val(), 10) || 0;
-        if (max && qty > max) {
-            $card.find('.soda-order-qty').val(max);
+        if (max && (parseInt($(this).val(), 10) || 0) > max) {
+            $(this).val(max);
         }
-        if (qty > 0 || (parseFloat($card.find('.soda-qty-kg').val()) || 0) > 0) {
+        refreshKgCard($card);
+        var filled = $card.find('.soda-order-qty, .soda-qty-kg').filter(function () {
+            return (parseFloat($(this).val()) || 0) > 0;
+        }).length > 0;
+        if (filled) {
             $card.find('.soda-order-check').prop('checked', true);
         }
         refreshTotal();
@@ -498,60 +558,21 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
             if (! $row.find('.soda-order-check').is(':checked')) {
                 return;
             }
-            var id = String($row.data('order-item-id'));
-            var source = catalog.find(function (row) { return String(row.order_item_id) === id; });
+            var source = catalogRow($row);
             if (!source) {
                 return;
             }
-            var usesKg = !!source.uses_kg;
-            var role = usesKg ? ($row.find('.soda-line-role').val() || 'main') : 'main';
-            var bagKg = parseFloat($row.find('.soda-bag-kg').val()) || 0;
-            var qtyKg = parseFloat($row.find('.soda-qty-kg').val()) || 0;
-            var qty = parseInt($row.find('.soda-order-qty').val(), 10) || 0;
-            var max = parseInt($row.find('.soda-order-qty').attr('max'), 10) || 0;
-            var productId = role === 'sub' ? ($row.find('.soda-sub-product-id').val() || '') : source.product_id;
-            var productName = source.product_name;
-            var unitPrice = source.unit_price;
-            if (usesKg) {
-                if (bagKg <= 0) {
-                    error = 'Enter kg per bag for each KG contract order.';
-                    return;
-                }
-                if (role === 'sub' && !productId) {
-                    error = 'Select a sub product.';
-                    return;
-                }
-                if (qtyKg <= 0) {
-                    error = 'Enter qty in KG for each KG contract order.';
-                    return;
-                }
-                var calcBags = qtyKg / bagKg;
-                if (Math.abs(calcBags - Math.round(calcBags)) > 0.001) {
-                    error = 'Qty KG must divide evenly by kg per bag.';
-                    return;
-                }
-                qty = Math.round(calcBags);
-                if (role === 'sub') {
-                    var selectedProduct = (window.kgContractProducts || []).find(function (product) { return String(product.id) === String(productId); });
-                    productName = selectedProduct ? selectedProduct.name : productName;
-                    unitPrice = parseFloat($row.find('.soda-sub-unit-price').val()) || 0;
-                    if (!(unitPrice > 0) && selectedProduct && parseFloat(selectedProduct.price) > 0) {
-                        unitPrice = parseFloat(selectedProduct.price);
-                    }
-                    if (!(unitPrice > 0)) {
-                        unitPrice = parseFloat(source.unit_price) || 0;
-                    }
-                    if (!(unitPrice > 0)) {
-                        error = 'Enter a price for the sub product.';
-                        return;
-                    }
-                }
-                var dispatchKg = qtyKg;
-                if (dispatchKg - (parseFloat(source.remaining_kg) || 0) > 0.009) {
-                    error = 'Dispatch KG cannot exceed the remaining contract KG (' + source.remaining_kg + ').';
-                    return;
-                }
-            } else {
+            var base = {
+                order_item_id: source.order_item_id,
+                order_id: source.order_id,
+                unique_order_id: source.unique_order_id,
+                product_unit: source.product_unit,
+                order_date: source.order_date,
+                pending_qty: source.pending_qty
+            };
+            if (!source.uses_kg) {
+                var qty = parseInt($row.find('.soda-order-qty').val(), 10) || 0;
+                var max = parseInt($row.find('.soda-order-qty').attr('max'), 10) || 0;
                 if (qty < 1) {
                     error = 'Enter a quantity for each selected order.';
                     return;
@@ -560,27 +581,82 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
                     error = 'Quantity cannot exceed the remaining quantity (' + max + ').';
                     return;
                 }
+                lines.push($.extend(base, {
+                    product_id: source.product_id,
+                    product_name: source.product_name,
+                    unit_price: source.unit_price,
+                    quantity: qty,
+                    uses_kg: false,
+                    listing_qty: qty,
+                    line_role: null,
+                    bag_kg: null,
+                    dispatch_kg: null,
+                    qty_label: null
+                }));
+                return;
             }
-            var dispatchKgValue = usesKg ? qtyKg : null;
-            lines.push({
-                order_item_id: source.order_item_id,
-                order_id: source.order_id,
-                unique_order_id: source.unique_order_id,
-                product_id: productId,
-                product_name: (role === 'sub' ? 'Sub · ' : (usesKg ? 'Main · ' : '')) + productName,
-                product_unit: source.product_unit,
-                unit_price: unitPrice,
-                order_date: source.order_date,
-                pending_qty: source.pending_qty,
-                quantity: qty,
-                uses_kg: usesKg,
-                listing_qty: usesKg ? dispatchKgValue : qty,
-                line_role: usesKg ? role : null,
-                bag_kg: usesKg ? bagKg : null,
-                dispatch_kg: dispatchKgValue,
-                qty_label: usesKg
-                    ? (qty + ' bags · ' + bagKg + ' KG/bag · ' + dispatchKgValue + ' KG')
-                    : null
+
+            var sub = $row.find('.soda-line-role').val() === 'sub';
+            var usedKg = 0;
+            var pickedSubs = {};
+            activeLines($row).each(function () {
+                var $line = $(this);
+                var bagKg = parseFloat($line.find('.soda-bag-kg').val()) || 0;
+                var qtyKg = parseFloat($line.find('.soda-qty-kg').val()) || 0;
+                var productId = sub ? ($line.find('.soda-sub-product-id').val() || '') : source.product_id;
+                var productName = source.product_name;
+                var unitPrice = source.unit_price;
+                if (sub && !productId) {
+                    error = 'Select a sub product.';
+                    return false;
+                }
+                if (sub && pickedSubs[productId]) {
+                    error = 'Each sub product can be added only once for an order.';
+                    return false;
+                }
+                pickedSubs[productId] = true;
+                if (bagKg <= 0) {
+                    error = 'Enter kg per bag for each KG contract order.';
+                    return false;
+                }
+                if (qtyKg <= 0) {
+                    error = 'Enter qty in KG for each KG contract order.';
+                    return false;
+                }
+                var calcBags = qtyKg / bagKg;
+                if (Math.abs(calcBags - Math.round(calcBags)) > 0.001) {
+                    error = 'Qty KG must divide evenly by kg per bag.';
+                    return false;
+                }
+                if (sub) {
+                    var product = (window.kgContractProducts || []).find(function (item) { return String(item.id) === String(productId); });
+                    productName = product ? product.name : productName;
+                    unitPrice = parseFloat($line.find('.soda-sub-unit-price').val())
+                        || (product && parseFloat(product.price))
+                        || parseFloat(source.unit_price)
+                        || 0;
+                    if (!(unitPrice > 0)) {
+                        error = 'Enter a price for the sub product.';
+                        return false;
+                    }
+                }
+                usedKg += qtyKg;
+                if (usedKg - (parseFloat(source.remaining_kg) || 0) > 0.009) {
+                    error = 'Dispatch KG cannot exceed the remaining contract KG (' + source.remaining_kg + ').';
+                    return false;
+                }
+                lines.push($.extend({}, base, {
+                    product_id: productId,
+                    product_name: (sub ? 'Sub · ' : 'Main · ') + productName + (sub ? ' (Main: ' + source.product_name + ')' : ''),
+                    unit_price: unitPrice,
+                    quantity: Math.round(calcBags),
+                    uses_kg: true,
+                    listing_qty: qtyKg,
+                    line_role: sub ? 'sub' : 'main',
+                    bag_kg: bagKg,
+                    dispatch_kg: qtyKg,
+                    qty_label: Math.round(calcBags) + ' bags · ' + bagKg + ' KG/bag · ' + qtyKg + ' KG'
+                }));
             });
         });
         if (error) {

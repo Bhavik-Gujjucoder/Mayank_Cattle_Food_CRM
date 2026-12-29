@@ -9,7 +9,7 @@
         return [
             'id' => $row->id,
             'order' => $row->order?->unique_order_id ?? '—',
-            'product' => $row->product?->name ?? '—',
+            'product' => $kgListing->productLabel($row),
             'qty' => $kgListing->usesListingKg($row)
                 ? $kgListing->qtyLabel((int) $row->quantity, $row->product?->unit, $row->bag_kg, $row->dispatch_kg, $row->line_role)
                 : (int) $row->quantity,
@@ -162,10 +162,19 @@
     <td class="wr-cell-action">
         <div class="wr-row-actions">
             @if ($canEditTrip && $trip)
+                @php
+                    // Orders sent as sub products stay available, so another sub product can be added.
+                    [$tripSubRows, $tripOtherRows] = $tripRows->partition(fn ($row) => $row->line_role === 'sub');
+                    $tripOtherIds = $tripOtherRows->pluck('order_item_id')->map(fn ($id) => (int) $id)->unique()->values();
+                    $tripSubProducts = $tripSubRows->whereNotIn('order_item_id', $tripOtherIds)
+                        ->groupBy('order_item_id')
+                        ->map(fn ($rows) => $rows->pluck('product_id')->map(fn ($id) => (int) $id)->values());
+                @endphp
                 <button type="button" class="btn btn-outline-primary add-trip-orders-btn"
                     data-dealer-id="{{ $trip->dealer_id }}"
                     data-dealer-name="{{ $lead?->order?->partyLabel() }}"
-                    data-exclude-ids='@json($tripRows->pluck('order_item_id')->map(fn ($id) => (int) $id)->values())'
+                    data-exclude-ids='@json($tripOtherIds)'
+                    data-sub-products='@json((object) $tripSubProducts->all())'
                     data-url="{{ route('weekly-report.trips.lines.store', [$report->id, $trip->id]) }}">
                     <i class="ti ti-plus"></i><span>Add orders</span>
                 </button>

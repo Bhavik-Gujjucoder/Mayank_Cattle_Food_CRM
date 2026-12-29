@@ -77,7 +77,9 @@ class DealerCreditService
             $byOrder[$orderId]['goods'] = ($byOrder[$orderId]['goods'] ?? 0) + ($dispatchKg > 0
                 ? round($dispatchKg * $price, 2)
                 : LessFreight::gross($qty, $price));
-            $byOrder[$orderId]['qty'][(int) ($line['order_item_id'] ?? 0)] = ($byOrder[$orderId]['qty'][(int) ($line['order_item_id'] ?? 0)] ?? 0) + $qty;
+            $itemId = (int) ($line['order_item_id'] ?? 0);
+            $byOrder[$orderId]['qty'][$itemId] = ($byOrder[$orderId]['qty'][$itemId] ?? 0) + $qty;
+            $byOrder[$orderId]['kg'][$itemId] = ($byOrder[$orderId]['kg'][$itemId] ?? 0) + $dispatchKg;
         }
         $rows = [];
         foreach ($byOrder as $orderId => $info) {
@@ -87,7 +89,7 @@ class DealerCreditService
                 continue;
             }
             $goods = round((float) $info['goods'], 2);
-            $last = $this->tripFinishesOrder((int) $orderId, $info['qty'], 0);
+            $last = $this->tripFinishesOrder((int) $orderId, $info['qty'], $info['kg'], 0);
             $required = $last ? min($pending, $goods) : 0.0;
             $rows[] = [
                 'order_id' => (int) $orderId,
@@ -150,6 +152,7 @@ class DealerCreditService
             $qty = $line instanceof DispatchManagement ? (int) $line->no_of_bags : (int) $line->quantity;
             $byOrder[$orderId]['goods'] = ($byOrder[$orderId]['goods'] ?? 0) + app(\App\Services\KgContract::class)->goodsAmount($line);
             $byOrder[$orderId]['qty'][$line->order_item_id] = ($byOrder[$orderId]['qty'][$line->order_item_id] ?? 0) + $qty;
+            $byOrder[$orderId]['kg'][$line->order_item_id] = ($byOrder[$orderId]['kg'][$line->order_item_id] ?? 0) + (float) $line->dispatch_kg;
         }
 
         DB::transaction(function () use ($trip, $requestedByOrder, $byOrder) {
@@ -163,7 +166,7 @@ class DealerCreditService
                 }
                 $goods = round((float) $info['goods'], 2);
                 $pending = $allocation->pending();
-                $last = $this->tripFinishesOrder((int) $orderId, $info['qty'], (int) $trip->id);
+                $last = $this->tripFinishesOrder((int) $orderId, $info['qty'], $info['kg'], (int) $trip->id);
                 $requested = round((float) ($requestedByOrder[$orderId] ?? $requestedByOrder[(string) $orderId] ?? 0), 2);
                 if (! $last && $requested > min($pending, $goods) + 0.001) {
                     throw ValidationException::withMessages([
@@ -289,9 +292,12 @@ class DealerCreditService
     }
 
     /**
+     * Contract KG lines are finished by KG, every other line by bags.
+     *
      * @param  array<int, int>  $qtyOnTrip
+     * @param  array<int, float>  $kgOnTrip
      */
-    private function tripFinishesOrder(int $orderId, array $qtyOnTrip, int $tripId): bool
+    private function tripFinishesOrder(int $orderId, array $qtyOnTrip, array $kgOnTrip, int $tripId): bool
     {
         $items = OrderItem::query()->where('order_id', $orderId)->get();
         if ($items->isEmpty()) {
@@ -303,18 +309,33 @@ class DealerCreditService
                 ->where(function ($query) use ($tripId) {
                     $query->whereNull('dispatch_trip_id')->orWhere('dispatch_trip_id', '!=', $tripId);
                 })
-                ->get(['id', 'no_of_bags']);
+                ->get(['id', 'no_of_bags', 'bag_kg', 'dispatch_kg']);
             $returns = app(DispatchReturn::class);
+            $plannedElsewhere = \App\Models\WeeklyReportItem::query()
+                ->where('order_item_id', $item->id)
+                ->where('dispatch_trip_id', '!=', $tripId)
+                ->where('status', '!=', \App\Models\WeeklyReportItem::STATUS_CONFIRMED);
+
+            if (app(KgContract::class)->usesKg($item)) {
+                $dispatchedKg = $otherDispatches->sum(
+                    fn ($dispatch) => max(0, (float) $dispatch->dispatch_kg - $returns->kgForDispatch($dispatch))
+                );
+                $leftKg = (float) $item->contract_qty_kg
+                    - $dispatchedKg
+                    - (float) $plannedElsewhere->sum('dispatch_kg')
+                    - (float) ($kgOnTrip[$item->id] ?? 0);
+                if ($leftKg > 0.009) {
+                    return false;
+                }
+
+                continue;
+            }
+
             $dispatched = (int) $otherDispatches->sum(function ($dispatch) use ($returns) {
                 return max(0, (int) $dispatch->no_of_bags - $returns->bagsForDispatch((int) $dispatch->id));
             });
-            $plannedElsewhere = (int) \App\Models\WeeklyReportItem::query()
-                ->where('order_item_id', $item->id)
-                ->where('dispatch_trip_id', '!=', $tripId)
-                ->where('status', '!=', \App\Models\WeeklyReportItem::STATUS_CONFIRMED)
-                ->sum('quantity');
             $here = (int) ($qtyOnTrip[$item->id] ?? 0);
-            $leftAfter = (int) $item->qty - $dispatched - $plannedElsewhere - $here;
+            $leftAfter = (int) $item->qty - $dispatched - (int) $plannedElsewhere->sum('quantity') - $here;
             if ($leftAfter > 0) {
                 return false;
             }
