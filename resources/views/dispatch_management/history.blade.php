@@ -339,6 +339,7 @@
                         <div class="pd-item-product">
                             <i class="ti ti-package me-1"></i>
                             {{ $item->product?->name ?? '—' }}
+                            @include('partials.price-basis', ['item' => $item])
                         </div>
                         <div class="pd-item-money">
                             ₹ {{ number_format((float) $item->unit_price, 2) }} / {{ $priceUnit }}
@@ -502,7 +503,7 @@
                                             @endif
                                         </td>
                                     @endunless
-                                    <td>{{ ($dispatch->line_role === 'sub' ? 'Sub · ' : '').($dispatch->product?->name ?? $item->product?->name ?? '—') }}@include('partials.main-product-reference', ['line' => $dispatch])</td>
+                                    <td>{{ ($dispatch->line_role === 'sub' ? 'Sub · ' : '').($dispatch->product?->name ?? $item->product?->name ?? '—') }}@include('partials.main-product-reference', ['line' => $dispatch])@include('partials.price-basis', ['item' => $item])</td>
                                     <td>
                                         {{ $rowQtyLabel }}
                                         @if ($rowReturnedBags > 0)
@@ -729,7 +730,7 @@
                                                 data-unit-price="{{ $item->unit_price }}"
                                                 data-uses-kg="{{ $usesKg ? 1 : 0 }}"
                                                 data-pending="{{ $pending }}" {{ $pending <= 0 ? 'disabled' : '' }}>
-                                                {{ $item->product?->name }}
+                                                {{ $item->product?->name }}{{ \App\Support\SodaOrderPriceBasis::suffix($item) }}
                                                 — {{ $usesKg ? 'Contract: '.$kg->formatKg($kg->contractKg($item)).', Remaining: '.$kg->formatKg($pending) : 'Ordered: '.$item->qty.', Pending: '.$pending }}
                                             </option>
                                         @endforeach

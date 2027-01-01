@@ -43,7 +43,7 @@
                                     {{ $line->order?->unique_order_id ?? '—' }}
                                 </a>
                             </td>
-                            <td>{{ ($line->line_role === 'sub' ? 'Sub · ' : '').($line->product?->name ?? $line->orderItem?->product?->name ?? '—') }}@include('partials.main-product-reference', ['line' => $line])</td>
+                            <td>{{ ($line->line_role === 'sub' ? 'Sub · ' : '').($line->product?->name ?? $line->orderItem?->product?->name ?? '—') }}@include('partials.main-product-reference', ['line' => $line])@include('partials.price-basis', ['line' => $line])</td>
                             <td class="text-center">
                                 {{ app(\App\Services\KgContract::class)->qtyLabel($qty, $line->product?->unit ?? $line->orderItem?->product?->unit, $line->bag_kg, $line->dispatch_kg, $line->line_role) }}
                                 @if ($returned > 0)

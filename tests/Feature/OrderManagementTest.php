@@ -1200,26 +1200,27 @@ describe('order export layout', function () {
             ]);
         }
         $filters = ['date_from' => '2026-01-01', 'order_type' => 'soda'];
-        $headings = ['Product', 'Broker', 'Dealer', 'City', 'Order Date', 'Payment Type', 'Ordered IN BAGS / KGS', 'Unit Price', 'Due Charges', 'Net Amount', 'Dispatched', 'Pending', 'Line Total', 'LAST DISPATCH BAGS', 'LAST DISPATCH DATE'];
+        $headings = ['Product', 'Broker', 'Dealer', 'City', 'Order Date', 'Payment Type', 'Ordered IN BAGS / KGS', 'Unit Price', 'Price Basis', 'Due Charges', 'Net Amount', 'Dispatched', 'Pending', 'Line Total', 'LAST DISPATCH BAGS', 'LAST DISPATCH DATE'];
 
         $sheet = sodaWorkbook(actingAs($actor)->get(route('order.export', $filters))->assertOk())->getSheet(0);
-        $feedRow = $sheet->rangeToArray('A5:O5', null, true, false)[0];
-        $cakeRow = $sheet->rangeToArray('A6:O6', null, true, false)[0];
+        $feedRow = $sheet->rangeToArray('A5:P5', null, true, false)[0];
+        $cakeRow = $sheet->rangeToArray('A6:P6', null, true, false)[0];
 
-        expect($sheet->rangeToArray('A4:P4')[0])->toBe([...$headings, null])
+        expect($sheet->rangeToArray('A4:Q4')[0])->toBe([...$headings, null])
             ->and(array_slice($feedRow, 0, 3))->toBe(['Layout Feed', 'Layout Broker', 'Layout Dealer'])
             ->and($feedRow[4])->toBe('10-01-2026')
             ->and($feedRow[5])->toBe('Credit')
             ->and($feedRow[6])->toEqual(520)
             ->and($feedRow[7])->toEqual(1810)
-            ->and($feedRow[10])->toEqual(240)
-            ->and($feedRow[11])->toEqual(280)
-            ->and($feedRow[12])->toEqual(941200)
-            ->and($feedRow[13])->toEqual(140)
-            ->and($feedRow[14])->toBe('20-01-2026')
+            ->and($feedRow[8])->toBe('—')
+            ->and($feedRow[11])->toEqual(240)
+            ->and($feedRow[12])->toEqual(280)
+            ->and($feedRow[13])->toEqual(941200)
+            ->and($feedRow[14])->toEqual(140)
+            ->and($feedRow[15])->toBe('20-01-2026')
             ->and($cakeRow[0])->toBe('Layout Cake')
-            ->and(array_slice($cakeRow, 13))->toBe(['—', '—'])
-            ->and($sheet->getAutoFilter()->getRange())->toBe('A4:O6')
+            ->and(array_slice($cakeRow, 14))->toBe(['—', '—'])
+            ->and($sheet->getAutoFilter()->getRange())->toBe('A4:P6')
             ->and($sheet->getStyle('C5')->getBorders()->getBottom()->getColor()->getRGB())->toBe('4F81BD')
             ->and($sheet->getCell('A8')->getValue())->toBe('Summary')
             ->and($sheet->getCell('B9')->getValue())->toBe(527);
@@ -1231,7 +1232,7 @@ describe('order export layout', function () {
         actingAs($actor)->get(route('order.export-pdf', $filters))->assertOk();
         expect($pdf['headings'])->toBe($headings)
             ->and($pdf['lines'])->toHaveCount(2)
-            ->and(array_slice($pdf['lines'][0], 13))->toBe([140, '20-01-2026']);
+            ->and(array_slice($pdf['lines'][0], 14))->toBe([140, '20-01-2026']);
     });
 });
 
@@ -1247,9 +1248,13 @@ describe('create', function () {
             ->assertViewHas('products')
             ->assertViewHas('order_id')
             ->assertSee('Product Item')
+            ->assertSee('Price Basis')
             ->assertSee('id="productItemQty"', false)
             ->assertSee('id="productItemKg"', false)
-            ->assertSee('order-mode-qty', false);
+            ->assertSee('order-mode-qty', false)
+            ->assertSee('initOrderSearchSelect($(\'select#dealer_id\'))', false)
+            ->assertSee('initOrderSearchSelect($(\'#productTableBody .product-select\'), productSearchMatcher)', false)
+            ->assertSee('minimumResultsForSearch: 0', false);
     });
 
     it('auto-generated order_id has correct financial-year prefix', function () {
@@ -1638,7 +1643,11 @@ describe('edit', function () {
             ->assertViewHas('brands')
             ->assertViewHas('dealers')
             ->assertSee('Product Item')
-            ->assertSee('order-mode-qty', false);
+            ->assertSee('Price Basis')
+            ->assertSee('order-mode-qty', false)
+            ->assertSee('initOrderSearchSelect($(\'select#dealer_id\'))', false)
+            ->assertSee('initOrderSearchSelect($(\'#productTableBody .product-select, #productTableBody .product-select-locked\'), productSearchMatcher)', false)
+            ->assertSee('minimumResultsForSearch: 0', false);
     });
 
     it('returns 403 when broker tries to edit another broker\'s order', function () {
@@ -2735,6 +2744,7 @@ describe('order import', function () {
             ->and((int) $order->dealer_id)->toBe((int) $dealer->id)
             ->and($order->items)->toHaveCount(2)
             ->and((int) $order->items->firstWhere('product_id', $feed->id)->qty)->toBe(40)
+            ->and($order->items->firstWhere('product_id', $feed->id)->price_basis)->toBeNull()
             ->and((float) $order->grand_total)->toBe(37000.0);
     });
 

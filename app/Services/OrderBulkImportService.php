@@ -8,6 +8,7 @@ use App\Models\OrderManagement;
 use App\Models\Product;
 use App\Models\User;
 use App\Support\SalesScope;
+use App\Support\SodaOrderPriceBasis;
 use App\Support\SpreadsheetImport;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
@@ -116,6 +117,14 @@ class OrderBulkImportService
                 $errors[] = "Row {$rowNo}: Unit price must be a number of 0 or more.";
             }
 
+            $priceBasis = null;
+            if ($contractKg !== null) {
+                $priceBasis = SodaOrderPriceBasis::normalize(SpreadsheetImport::text($data, 'price_basis'));
+                if ($priceBasis === null) {
+                    $errors[] = "Row {$rowNo}: Price Basis is required for a Contract KG row. Use For, To Pay, or Freight.";
+                }
+            }
+
             $header = implode('|', [
                 $date ?? '',
                 mb_strtolower($brokerName),
@@ -150,6 +159,7 @@ class OrderBulkImportService
                 'qty' => $qty,
                 'price' => $price,
                 'contract_kg' => $contractKg,
+                'price_basis' => $priceBasis,
             ];
         }
 
@@ -232,6 +242,7 @@ class OrderBulkImportService
                     'qty' => (int) $line['qty'],
                     'contract_qty_kg' => $line['contract_kg'],
                     'unit_price' => round((float) $line['price'], 2),
+                    'price_basis' => $line['contract_kg'] !== null ? $line['price_basis'] : null,
                     'total_price' => app(\App\Services\KgContract::class)->lineAmount((int) $line['qty'], (float) $line['price'], $line['contract_kg']),
                 ];
             }

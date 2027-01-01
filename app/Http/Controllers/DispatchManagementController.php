@@ -1181,7 +1181,7 @@ class DispatchManagementController extends Controller
             'order.dealer.user:id,name',
             'trip:id,bill_to_name,bill_to_city,bill_to_address',
             'product:id,name,unit',
-            'orderItem:id,unit_price',
+            'orderItem:id,unit_price,product_id,contract_qty_kg,price_basis',
             'transporter:id,name,phone_no',
         ]);
 
@@ -1231,6 +1231,7 @@ class DispatchManagementController extends Controller
             'product' => [
                 'name' => $dispatch->product?->name ?? '—',
                 'unit' => $dispatch->product?->unit ?? '',
+                'price_basis' => \App\Support\SodaOrderPriceBasis::display($dispatch->orderItem),
             ],
         ]);
     }
@@ -1620,6 +1621,7 @@ class DispatchManagementController extends Controller
                 'pending'      => $usesKg ? $remainingKg : $pending,
                 'remaining_kg' => $remainingKg,
                 'uses_kg'      => $usesKg,
+                'price_basis'  => \App\Support\SodaOrderPriceBasis::display($item),
                 'disabled'     => $usesKg ? $remainingKg <= 0 : $pending <= 0,
             ];
         })->values();
@@ -1637,7 +1639,7 @@ class DispatchManagementController extends Controller
                     $pending    = max(0, (int) $item->qty - $dispatched);
 
                     return [
-                        'product_name'   => $item->product?->name ?? '—',
+                        'product_name'   => ($item->product?->name ?? '—').\App\Support\SodaOrderPriceBasis::suffix($item),
                         'ordered_qty'    => (int) $item->qty,
                         'dispatched_qty' => $dispatched,
                         'pending_qty'    => $pending,
@@ -1711,7 +1713,9 @@ class DispatchManagementController extends Controller
             ->map(function ($group, $main) {
                 $subs = $group->where('line_role', 'sub')->map(fn ($line) => $line->product?->name)->filter()->unique();
 
-                return trim($main.($subs->isEmpty() ? '' : ' (Sub: '.$subs->implode(', ').')'));
+                $basis = \App\Support\SodaOrderPriceBasis::suffix($group->first()?->orderItem);
+
+                return trim($main.($subs->isEmpty() ? '' : ' (Sub: '.$subs->implode(', ').')').$basis);
             })
             ->filter();
 

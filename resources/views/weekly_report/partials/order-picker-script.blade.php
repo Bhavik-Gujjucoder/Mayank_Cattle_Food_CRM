@@ -402,7 +402,7 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
                 + '<div class="flex-grow-1">'
                 + '<div class="fw-medium">' + escapeHtml(row.unique_order_id) + '</div>'
                 + '<div class="small text-muted">' + escapeHtml(row.order_date || '') + '</div>'
-                + '<div class="mt-1">' + escapeHtml(row.product_name) + (row.uses_kg ? ' · Contract ' + escapeHtml(row.contract_qty_kg) + ' KG' : '') + '</div>'
+                + '<div class="mt-1">' + escapeHtml(row.product_name) + (row.uses_kg ? ' · Contract ' + escapeHtml(row.contract_qty_kg) + ' KG' : '') + (row.price_basis ? ' · Price Basis: ' + escapeHtml(row.price_basis) : '') + '</div>'
                 + '<div class="small text-muted">Price ' + money(row.unit_price) + ' · Remaining ' + remaining + '</div>'
                 + (row.uses_kg ? kgFieldsHtml(row, current) : '')
                 + '</div>';
@@ -450,7 +450,7 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
             html += '<div class="border rounded p-2 mb-2 d-flex justify-content-between align-items-center gap-2">'
                 + '<div>'
                 + '<div class="fw-medium">' + escapeHtml(line.unique_order_id) + '</div>'
-                + '<div class="small text-muted">' + escapeHtml(line.order_date || '') + ' · ' + escapeHtml(line.product_name) + ' · ' + money(line.unit_price) + '</div>'
+                + '<div class="small text-muted">' + escapeHtml(line.order_date || '') + ' · ' + escapeHtml(line.product_name) + (line.price_basis ? ' · Price Basis: ' + escapeHtml(line.price_basis) : '') + ' · ' + money(line.unit_price) + '</div>'
                 + '</div>'
                 + '<div class="text-end">'
                 + '<div class="fw-medium">' + escapeHtml(line.qty_label || (line.quantity + unit)) + '</div>'
@@ -585,6 +585,7 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
                     product_id: source.product_id,
                     product_name: source.product_name,
                     unit_price: source.unit_price,
+                    price_basis: source.price_basis || '',
                     quantity: qty,
                     uses_kg: false,
                     listing_qty: qty,
@@ -649,6 +650,7 @@ document.addEventListener('click', onDailyDispatchOrdersPress, true);
                     product_id: productId,
                     product_name: (sub ? 'Sub · ' : 'Main · ') + productName + (sub ? ' (Main: ' + source.product_name + ')' : ''),
                     unit_price: unitPrice,
+                    price_basis: source.price_basis || '',
                     quantity: Math.round(calcBags),
                     uses_kg: true,
                     listing_qty: qtyKg,

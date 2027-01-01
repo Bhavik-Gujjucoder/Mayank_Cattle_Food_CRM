@@ -14,6 +14,7 @@ use App\Support\FinancialYear;
 use App\Support\ProductUnit;
 use App\Support\SalesScope;
 use App\Support\SodaOrderExportRows;
+use App\Support\SodaOrderPriceBasis;
 use Illuminate\Database\Eloquent\Builder;
 use App\Models\WeeklyReportItem;
 use App\Exports\OrderImportSampleExport;
@@ -436,6 +437,7 @@ class OrderManagementController extends Controller
                 'qty'              => $qty,
                 'contract_qty_kg'  => $kg,
                 'unit_price'       => $price,
+                'price_basis'      => $kg === null ? null : ($validated['price_basis'][$i] ?? null),
                 'total_price'      => $total,
             ];
         }
@@ -720,6 +722,7 @@ class OrderManagementController extends Controller
                     'qty'             => $qty,
                     'contract_qty_kg' => $isRetail ? null : $this->nullableKg($validated['contract_qty_kg'][$i] ?? null),
                     'unit_price'      => $price,
+                    'price_basis'     => $isRetail ? null : ($validated['price_basis'][$i] ?? null),
                     'total_price'     => $total,
                 ]);
             } else {
@@ -729,6 +732,7 @@ class OrderManagementController extends Controller
                     'qty'             => $qty,
                     'contract_qty_kg' => $isRetail ? null : $this->nullableKg($validated['contract_qty_kg'][$i] ?? null),
                     'unit_price'      => $price,
+                    'price_basis'     => $isRetail ? null : ($validated['price_basis'][$i] ?? null),
                     'total_price'     => $total,
                 ]);
             }
@@ -779,7 +783,7 @@ class OrderManagementController extends Controller
                     ->sortByDesc('dispatch_date')
                     ->first()?->dispatch_date?->format('d M Y') ?? '—';
                 return [
-                    'product_name'   => $item->product?->name ?? '—',
+                    'product_name'   => ($item->product?->name ?? '—').\App\Support\SodaOrderPriceBasis::suffix($item),
                     'ordered_qty'    => (int) $item->qty,
                     'dispatched_qty' => $dispatched,
                     'remaining_qty'  => max(0, (int) $item->qty - $dispatched),
@@ -1010,6 +1014,8 @@ class OrderManagementController extends Controller
             'product_item_mode'   => 'nullable|in:qty,kg',
             'price'               => 'required|array|min:1',
             'price.*'             => 'required|numeric|min:0',
+            'price_basis'         => 'nullable|array',
+            'price_basis.*'       => 'nullable|string|max:20',
         ];
 
         if ($type === OrderManagement::TYPE_RETAIL) {
@@ -1080,8 +1086,19 @@ class OrderManagementController extends Controller
                 ]);
             }
 
+            $basis = null;
+            if ($kg !== null) {
+                $basis = SodaOrderPriceBasis::normalize($validated['price_basis'][$i] ?? null);
+                if ($basis === null) {
+                    throw ValidationException::withMessages([
+                        'price_basis.'.$i => 'Select Price Basis for this Contract KG product.',
+                    ]);
+                }
+            }
+
             $validated['qty'][$i] = $qty;
             $validated['contract_qty_kg'][$i] = $kg;
+            $validated['price_basis'][$i] = $basis;
         }
 
         $validated['product_item_mode'] = $mode;

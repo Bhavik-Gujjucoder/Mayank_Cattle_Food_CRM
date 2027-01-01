@@ -29,9 +29,9 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents, WithTitle
     /** @var list<list<string>> */
     protected array $rows = [];
 
-    protected string $lastCol = 'R';
+    protected string $lastCol = 'S';
 
-    protected int $colCount = 18;
+    protected int $colCount = 19;
 
     /** @var list<string> */
     protected array $headings = [
@@ -39,6 +39,7 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents, WithTitle
         'Order ID',
         'Type',
         'Product',
+        'Price Basis',
         'Dealer / Party',
         'Bill To',
         'City',
@@ -261,6 +262,7 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents, WithTitle
             $rows->count().' order'.($rows->count() === 1 ? '' : 's'),
             'Soda trip',
             '—',
+            \App\Support\SodaOrderPriceBasis::exportValueForLines($rows),
             $lead?->order?->partyLabel() ?? '—',
             $billTo !== '' ? $billTo : '—',
             $lead?->order?->dealer?->city?->city_name ?? '—',
@@ -289,6 +291,7 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents, WithTitle
             $item->order?->unique_order_id ?? '—',
             'On this trip',
             app(\App\Services\KgContract::class)->productLabel($item),
+            \App\Support\SodaOrderPriceBasis::exportValue($item->orderItem),
             '',
             '',
             '',
@@ -325,6 +328,7 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents, WithTitle
             $item->order?->unique_order_id ?? '—',
             $retail ? 'Retail order' : 'Soda order',
             app(\App\Services\KgContract::class)->productLabel($item),
+            \App\Support\SodaOrderPriceBasis::exportValue($item->orderItem),
             $item->order?->partyLabel() ?? '—',
             '—',
             $item->order?->dealer?->city?->city_name ?? ($retail ? '—' : '—'),
@@ -625,7 +629,7 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents, WithTitle
                     }
 
                     if ($type === 'row-trip') {
-                        $billCell = 'F'.$row;
+                        $billCell = 'G'.$row;
                         $billTo = trim((string) $sheet->getCell($billCell)->getValue());
                         if ($billTo !== '' && $billTo !== '—') {
                             $sheet->getStyle($billCell)->applyFromArray([
@@ -650,7 +654,7 @@ class WeeklyReportExport implements FromArray, WithStyles, WithEvents, WithTitle
 
                 TripReferenceColor::paintSheet($sheet);
 
-                $widths = [16, 20, 12, 26, 28, 32, 16, 14, 14, 16, 14, 12, 14, 20, 16, 16, 24, 12];
+                $widths = [16, 20, 12, 26, 14, 28, 32, 16, 14, 14, 16, 14, 12, 14, 20, 16, 16, 24, 12];
                 foreach ($widths as $index => $width) {
                     $sheet->getColumnDimension($this->columnLetter($index + 1))->setWidth($width);
                 }

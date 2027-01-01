@@ -19,7 +19,7 @@ use PhpOffice\PhpSpreadsheet\Style\Fill;
 class SodaOrderExport implements FromArray, WithColumnWidths, WithEvents, WithStrictNullComparison, WithTitle
 {
     /** Column widths, in the order of simpleHeadings(). */
-    private const WIDTHS = [33, 17, 44, 18, 13, 16, 25, 13, 14, 15, 14, 12, 14, 23, 23];
+    private const WIDTHS = [33, 17, 44, 18, 13, 16, 25, 13, 14, 14, 15, 14, 12, 14, 23, 23];
 
     /** @var list<list<int|string>> */
     private array $rows;

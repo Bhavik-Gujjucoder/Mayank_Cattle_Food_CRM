@@ -46,6 +46,7 @@
                     <tr>
                         <th>Product</th>
                         <th class="text-end">Unit price</th>
+                        <th>Price Basis</th>
                         <th class="text-center">Ordered</th>
                         <th class="text-center">Dispatched</th>
                         <th class="text-center">Pending</th>
@@ -78,6 +79,7 @@
                                 {{ $item->product?->name ?? '—' }}
                             </td>
                             <td class="text-end">₹ {{ number_format($item->unit_price, 2) }}</td>
+                            <td>{{ \App\Support\SodaOrderPriceBasis::exportValue($item) }}</td>
                             <td class="text-center">{{ $orderedLabel }}</td>
                             <td class="text-center">
                                 <span class="ol-badge-dispatched">{{ $dispatchedLabel }}</span>

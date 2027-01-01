@@ -40,6 +40,12 @@
         'label' => 'Unit Price',
         'value' => e($payload['line_item']['unit_price']),
     ])
+    @if (! empty($payload['line_item']['price_basis']))
+        @include('emails.dispatch.partials.detail-row', [
+            'label' => 'Price Basis',
+            'value' => e($payload['line_item']['price_basis']),
+        ])
+    @endif
     @include('emails.dispatch.partials.detail-row', [
         'label' => 'Line Total',
         'value' => e($payload['line_item']['line_total']),

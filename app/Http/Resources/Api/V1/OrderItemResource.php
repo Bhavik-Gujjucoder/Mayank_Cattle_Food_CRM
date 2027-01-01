@@ -51,6 +51,7 @@ class OrderItemResource extends JsonResource
             // ── Quantities ────────────────────────────────────────────────────
             'qty'            => (int) $this->qty,      // Total ordered
             'unit_price'     => (string) $this->unit_price,
+            'price_basis'    => \App\Support\SodaOrderPriceBasis::display($this->resource) ?: null,
             'total_price'    => (string) $this->total_price,
 
             // ── Dispatch summary ──────────────────────────────────────────────

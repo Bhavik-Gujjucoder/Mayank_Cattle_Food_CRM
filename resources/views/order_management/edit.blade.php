@@ -13,6 +13,15 @@
 <style>
     #productTable.order-mode-qty .kg-col { display: none !important; }
     #productTable.order-mode-kg .qty-col { display: none !important; }
+    select#dealer_id + .select2-container,
+    .product-select + .select2-container,
+    .product-select-locked + .select2-container {
+        width: 100% !important;
+    }
+    select#dealer_id.is-invalid + .select2-container .select2-selection,
+    .product-select.is-invalid + .select2-container .select2-selection {
+        border-color: #dc3545;
+    }
 </style>
     <form action="{{ route('order.update', $order->id) }}" id="orderForm" method="POST" enctype="multipart/form-data">
         @csrf
@@ -309,6 +318,9 @@
                                     <th style="width:130px;" class="kg-col">Contract KG</th>
                                 @endunless
                                 <th style="width:160px;">Unit Price <span class="text-danger">*</span></th>
+                                @unless ($order->isRetail())
+                                    <th style="width:140px;" class="kg-col">Price Basis <span class="text-danger">*</span></th>
+                                @endunless
                                 <th style="width:140px;" class="d-none">Total Price</th>
                                 <th style="width:130px;" class="text-center">Action</th>
                             </tr>
@@ -392,6 +404,12 @@
                                         </small>
                                     </td>
 
+                                    @unless ($order->isRetail())
+                                        <td class="kg-col">
+                                            @include('order_management.partials.price-basis-select', ['selected' => old('price_basis.'.$index, $item->price_basis)])
+                                        </td>
+                                    @endunless
+
                                     <td class="d-none">
                                         <input type="number" name="total[]" class="form-control total-field"
                                             value="{{ $item->total_price }}" placeholder="0.00" readonly>
@@ -408,7 +426,7 @@
                                     </td>
                                 </tr>
                                 <tr class="product-row-error" style="display:none;">
-                                    <td colspan="{{ $order->isRetail() ? 6 : 7 }}" class="pt-0 pb-2 border-top-0">
+                                    <td colspan="{{ $order->isRetail() ? 6 : 8 }}" class="pt-0 pb-2 border-top-0">
                                         <small class="text-danger">
                                             <i class="ti ti-alert-circle me-1"></i>All fields are required.
                                         </small>
@@ -464,6 +482,11 @@
                         Last unit price: <span class="last-price-val">—</span>
                     </small>
                 </td>
+                @unless ($order->isRetail())
+                    <td class="kg-col">
+                        @include('order_management.partials.price-basis-select')
+                    </td>
+                @endunless
                 <td class="d-none">
                     <input type="number" name="total[]" class="form-control total-field" placeholder="0.00" readonly>
                 </td>
@@ -478,7 +501,7 @@
                 </td>
             </tr>
             <tr class="product-row-error" style="display:none;">
-                <td colspan="{{ $order->isRetail() ? 6 : 7 }}" class="pt-0 pb-2 border-top-0">
+                <td colspan="{{ $order->isRetail() ? 6 : 8 }}" class="pt-0 pb-2 border-top-0">
                     <small class="text-danger">
                         <i class="ti ti-alert-circle me-1"></i>All fields are required.
                     </small>
@@ -615,12 +638,71 @@
                 width: '100%'
             });
 
+            function productSearchMatcher(params, data) {
+                if (data.element && data.element.disabled) {
+                    return null;
+                }
+                if ($.trim(params.term || '') === '') {
+                    return data;
+                }
+                if (typeof data.text === 'undefined') {
+                    return null;
+                }
+                if (data.text.toUpperCase().indexOf(params.term.toUpperCase()) > -1) {
+                    return data;
+                }
+                return null;
+            }
+
+            function initOrderSearchSelect($el, matcher) {
+                if (!$el || !$el.length || typeof $.fn.select2 !== 'function') {
+                    return;
+                }
+                $el.filter('select').each(function() {
+                    var $select = $(this);
+                    if ($select.hasClass('select2-hidden-accessible')) {
+                        return;
+                    }
+                    var options = {
+                        width: '100%',
+                        dropdownParent: $(document.body),
+                        minimumResultsForSearch: 0
+                    };
+                    if (matcher) {
+                        options.matcher = matcher;
+                    }
+                    $select.select2(options);
+                });
+            }
+
+            function refreshOrderSearchSelect($el) {
+                if ($el && $el.length && $el.hasClass('select2-hidden-accessible')) {
+                    $el.trigger('change.select2');
+                }
+            }
+
+            function destroyOrderSearchSelect($el) {
+                if (!$el || !$el.length) {
+                    return;
+                }
+                $el.filter('select').each(function() {
+                    var $select = $(this);
+                    if ($select.hasClass('select2-hidden-accessible')) {
+                        $select.select2('destroy');
+                    }
+                });
+            }
+
+            initOrderSearchSelect($('select#dealer_id'));
+            initOrderSearchSelect($('#productTableBody .product-select, #productTableBody .product-select-locked'), productSearchMatcher);
+
             /* ── Dealer dropdown: reload via AJAX when broker/brand change ─ */
             function loadDealers() {
                 var brokerId = $('#broker_id').val();
                 var brandId = $('#brand_id').val();
 
                 $('#dealer_id').val('').prop('disabled', true);
+                refreshOrderSearchSelect($('select#dealer_id'));
                 $('#delivery_address').val('');
 
                 if (!brokerId || !brandId) {
@@ -638,6 +720,7 @@
                     $select.find('option:not(:first)').remove();
 
                     if (dealers.length === 0) {
+                        refreshOrderSearchSelect($('select#dealer_id'));
                         $('.dealer-address-hint').text('No dealers found for the selected broker & brand.');
                         return;
                     }
@@ -652,6 +735,7 @@
                     });
 
                     $select.prop('disabled', false);
+                    refreshOrderSearchSelect($('select#dealer_id'));
                     $('.dealer-address-hint').text('Select a dealer to auto-fill delivery address.');
                 }).fail(function() {
                     $('.dealer-address-hint').text('Failed to load dealers. Please try again.');
@@ -711,7 +795,9 @@
                     $select.find('option').each(function() {
                         var optBrand = $(this).data('brand');
                         if (!$(this).val()) return;
-                        if (!brandId || String(optBrand) === String(brandId)) {
+                        var allowed = !brandId || String(optBrand) === String(brandId);
+                        $(this).prop('disabled', !allowed);
+                        if (allowed) {
                             $(this).show();
                         } else {
                             $(this).hide();
@@ -720,8 +806,10 @@
 
                     /* Only reset the selection when not in silent (initial-load) mode */
                     if (!silent && currentVal &&
-                        $select.find('option[value="' + currentVal + '"]:visible').length === 0) {
+                        $select.find('option[value="' + currentVal + '"]:not(:disabled)').length === 0) {
                         $select.val('').trigger('change');
+                    } else {
+                        refreshOrderSearchSelect($select);
                     }
                 });
             }
@@ -751,6 +839,7 @@
                 reindexRows();
 
                 var $newRow = $('#productTableBody .product-row:last');
+                initOrderSearchSelect($newRow.find('.product-select'), productSearchMatcher);
                 filterProductsByBrand($newRow.find('.product-select'), false);
                 applyProductItemMode(false);
                 $newRow[0].scrollIntoView({
@@ -843,6 +932,7 @@
                 }
 
                 /* No dispatch — safe to remove */
+                destroyOrderSearchSelect($row.find('.product-select'));
                 $row.next('.product-row-error').remove();
                 $row.remove();
                 reindexRows();
@@ -1064,8 +1154,10 @@
                     var qtyOk = mode === 'kg'
                         ? kgOk
                         : (mode === 'mixed' ? (kgOk || (qty !== '' && parseInt(qty, 10) >= 1)) : (qty !== '' && parseInt(qty, 10) >= 1));
+                    var needsBasis = !retailOrder && (mode === 'kg' || (mode === 'mixed' && kgOk));
+                    var basisOk = !needsBasis || $.trim($row.find('.price-basis-field').val()) !== '';
 
-                    if (!pid || !qtyOk || !price) {
+                    if (!pid || !qtyOk || !price || !basisOk) {
                         if (!pid) {
                             /* Only mark the visible (unlocked) select as invalid */
                             var $sel = $row.find('.product-select');
@@ -1073,6 +1165,7 @@
                         }
                         if (!qtyOk) (mode === 'kg' ? $row.find('.kg-field') : $row.find('.qty-field')).addClass('is-invalid');
                         if (!price) $row.find('.price-field').addClass('is-invalid');
+                        if (!basisOk) $row.find('.price-basis-field').addClass('is-invalid');
                         $row.next('.product-row-error').show();
                         isValid = false;
                     }

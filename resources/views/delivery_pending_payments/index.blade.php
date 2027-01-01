@@ -399,7 +399,7 @@ $(document).ready(function () {
                 var billTo = (res.order && res.order.bill_to) ? res.order.bill_to : '';
                 $('#dpp_bill_to').text(billTo || '—').toggleClass('bill-to-mark', billTo !== '');
                 $('#dpp_brand_name').val(res.order.brand_name || '—');
-                $('#dpp_product_name').val((res.product.name || '—') + (res.product.unit ? (' (' + res.product.unit + ')') : ''));
+                $('#dpp_product_name').val((res.product.name || '—') + (res.product.unit ? (' (' + res.product.unit + ')') : '') + (res.product.price_basis ? (' · Price Basis: ' + res.product.price_basis) : ''));
                 $('#dpp_no_of_bags').val(res.dispatch.no_of_bags || '—');
                 $('#dpp_dispatch_date').val(res.dispatch.dispatch_date || '—');
                 $('#dpp_truck_number').val(res.dispatch.truck_number || '—');

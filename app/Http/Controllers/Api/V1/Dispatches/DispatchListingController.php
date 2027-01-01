@@ -171,7 +171,7 @@ class DispatchListingController extends Controller
              * every individual dispatch record, which would cause N+1.
              */
             'orderItem' => function ($q) {
-                $q->select('id', 'product_id', 'qty', 'unit_price')
+                $q->select('id', 'product_id', 'qty', 'unit_price', 'contract_qty_kg', 'price_basis')
                   ->withSum('dispatches', 'no_of_bags');
             },
         ]);

@@ -167,6 +167,7 @@ class DispatchResource extends JsonResource
                 'unit_price' => $this->orderItem
                     ? (string) $this->orderItem->unit_price
                     : null,
+                'price_basis' => \App\Support\SodaOrderPriceBasis::display($this->orderItem) ?: null,
             ] : null,
 
             // ── Transporter ───────────────────────────────────────────────────

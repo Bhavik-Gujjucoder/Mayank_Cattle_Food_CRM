@@ -117,6 +117,7 @@ it('stores optional contract kg on a product and allows qty zero', function () {
         'qty' => [0, 0],
         'contract_qty_kg' => ['44000', '10'],
         'price' => ['1800', '900'],
+        'price_basis' => ['For', 'To Pay'],
     ])->assertRedirect(route('order.index'));
 
     $kgItem = OrderItem::query()->where('product_id', $ctx['main']->id)->first();
@@ -125,10 +126,59 @@ it('stores optional contract kg on a product and allows qty zero', function () {
     expect((float) $kgItem->contract_qty_kg)->toBe(44000.0)
         ->and($kgItem->qty)->toBe(0)
         ->and((float) $kgItem->total_price)->toBe(79200000.0)
+        ->and($kgItem->price_basis)->toBe('For')
         ->and($plainItem->qty)->toBe(0)
         ->and((float) $plainItem->contract_qty_kg)->toBe(10.0)
         ->and((float) $plainItem->total_price)->toBe(9000.0)
+        ->and($plainItem->price_basis)->toBe('To Pay')
         ->and((float) $kgItem->order->grand_total)->toBe(79209000.0);
+});
+
+it('rejects a contract kg order without price basis', function () {
+    $ctx = kgSetup();
+    $admin = kgAdmin();
+
+    actingAs($admin)->from(route('order.create'))->post(route('order.store'), [
+        'unique_order_id' => 'ORD/KG/NOBASIS',
+        'broker_id' => $ctx['broker']->id,
+        'brand_id' => $ctx['brand']->id,
+        'dealer_id' => $ctx['dealer']->id,
+        'order_date' => '2026-12-21',
+        'delivery_address' => 'Addr',
+        'payment_status' => 'unpaid',
+        'payment_type' => 'cash',
+        'product_item_mode' => 'kg',
+        'product_id' => [$ctx['main']->id],
+        'qty' => [0],
+        'contract_qty_kg' => ['44000'],
+        'price' => ['1800'],
+    ])->assertRedirect(route('order.create'))
+        ->assertSessionHasErrors('price_basis.0');
+
+    expect(OrderManagement::query()->count())->toBe(0);
+});
+
+it('stores a qty order with a blank price basis', function () {
+    $ctx = kgSetup();
+    $admin = kgAdmin();
+
+    actingAs($admin)->post(route('order.store'), [
+        'unique_order_id' => 'ORD/KG/QTYBASIS',
+        'broker_id' => $ctx['broker']->id,
+        'brand_id' => $ctx['brand']->id,
+        'dealer_id' => $ctx['dealer']->id,
+        'order_date' => '2026-12-21',
+        'delivery_address' => 'Addr',
+        'payment_status' => 'unpaid',
+        'payment_type' => 'cash',
+        'product_item_mode' => 'qty',
+        'product_id' => [$ctx['plain']->id],
+        'qty' => [20],
+        'price' => ['900'],
+        'price_basis' => ['Freight'],
+    ])->assertRedirect(route('order.index'));
+
+    expect(OrderItem::query()->first()->price_basis)->toBeNull();
 });
 
 it('rejects a new soda order that mixes qty and contract kg', function () {
@@ -318,6 +368,7 @@ it('exports a contract kg order with kg quantities', function () {
         ->implode("\n");
 
     expect($text)->toContain($ctx['main']->name)
+        ->and($text)->toContain('Price Basis')
         ->and($text)->toContain('125 21-12-2026')
         ->and($text)->toContain('44000 KG')
         ->and($text)->toContain('5000 KG')
@@ -338,8 +389,8 @@ it('imports a soda order with optional contract kg', function () {
     $sheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
     $sheet->getActiveSheet()->fromArray([
         $headings,
-        ['1', '2026-12-21', $ctx['broker']->name, $ctx['brand']->name, $ctx['dealer']->code_no, 'Addr', 'unpaid', 'credit', '', $ctx['main']->name, 0, 1950, 44000],
-        ['1', '2026-12-21', $ctx['broker']->name, $ctx['brand']->name, $ctx['dealer']->code_no, 'Addr', 'unpaid', 'credit', '', $ctx['plain']->name, 0, 900, 10],
+        ['1', '2026-12-21', $ctx['broker']->name, $ctx['brand']->name, $ctx['dealer']->code_no, 'Addr', 'unpaid', 'credit', '', $ctx['main']->name, 0, 1950, 'For', 44000],
+        ['1', '2026-12-21', $ctx['broker']->name, $ctx['brand']->name, $ctx['dealer']->code_no, 'Addr', 'unpaid', 'credit', '', $ctx['plain']->name, 0, 900, 'To Pay', 10],
     ], null, 'A1');
     $path = tempnam(sys_get_temp_dir(), 'kgimp').'.xlsx';
     (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($sheet))->save($path);
@@ -354,8 +405,32 @@ it('imports a soda order with optional contract kg', function () {
 
     expect((float) $kgItem->contract_qty_kg)->toBe(44000.0)
         ->and((int) $kgItem->qty)->toBe(0)
+        ->and($kgItem->price_basis)->toBe('For')
         ->and((float) $plainItem->contract_qty_kg)->toBe(10.0)
-        ->and((int) $plainItem->qty)->toBe(0);
+        ->and((int) $plainItem->qty)->toBe(0)
+        ->and($plainItem->price_basis)->toBe('To Pay');
+});
+
+it('rejects a contract kg import row without price basis', function () {
+    $ctx = kgSetup();
+    $admin = kgAdmin();
+    $headings = \App\Exports\OrderImportSampleExport::headings();
+    $sheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+    $sheet->getActiveSheet()->fromArray([
+        $headings,
+        ['1', '2026-12-21', $ctx['broker']->name, $ctx['brand']->name, $ctx['dealer']->code_no, 'Addr', 'unpaid', 'credit', '', $ctx['main']->name, 0, 1950, '', 44000],
+    ], null, 'A1');
+    $path = tempnam(sys_get_temp_dir(), 'kgimp').'.xlsx';
+    (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($sheet))->save($path);
+    $file = new \Illuminate\Http\UploadedFile($path, 'soda-orders.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
+
+    actingAs($admin)
+        ->from(route('order.index'))
+        ->post(route('order.import'), ['file' => $file, 'order_type' => 'soda'])
+        ->assertRedirect(route('order.index'))
+        ->assertSessionHas('error');
+
+    expect(OrderManagement::query()->count())->toBe(0);
 });
 
 it('rejects a soda import order that mixes qty and contract kg', function () {
@@ -365,8 +440,8 @@ it('rejects a soda import order that mixes qty and contract kg', function () {
     $sheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
     $sheet->getActiveSheet()->fromArray([
         $headings,
-        ['1', '2026-12-21', $ctx['broker']->name, $ctx['brand']->name, $ctx['dealer']->code_no, 'Addr', 'unpaid', 'credit', '', $ctx['main']->name, 0, 1950, 44000],
-        ['1', '2026-12-21', $ctx['broker']->name, $ctx['brand']->name, $ctx['dealer']->code_no, 'Addr', 'unpaid', 'credit', '', $ctx['plain']->name, 10, 900, ''],
+        ['1', '2026-12-21', $ctx['broker']->name, $ctx['brand']->name, $ctx['dealer']->code_no, 'Addr', 'unpaid', 'credit', '', $ctx['main']->name, 0, 1950, 'For', 44000],
+        ['1', '2026-12-21', $ctx['broker']->name, $ctx['brand']->name, $ctx['dealer']->code_no, 'Addr', 'unpaid', 'credit', '', $ctx['plain']->name, 10, 900, '', ''],
     ], null, 'A1');
     $path = tempnam(sys_get_temp_dir(), 'kgimp').'.xlsx';
     (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($sheet))->save($path);
@@ -387,7 +462,7 @@ it('rejects a soda import row with qty zero and no contract kg', function () {
     $sheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
     $sheet->getActiveSheet()->fromArray([
         $headings,
-        ['1', '2026-12-21', $ctx['broker']->name, $ctx['brand']->name, $ctx['dealer']->code_no, 'Addr', 'unpaid', 'credit', '', $ctx['plain']->name, 0, 900, ''],
+        ['1', '2026-12-21', $ctx['broker']->name, $ctx['brand']->name, $ctx['dealer']->code_no, 'Addr', 'unpaid', 'credit', '', $ctx['plain']->name, 0, 900, '', ''],
     ], null, 'A1');
     $path = tempnam(sys_get_temp_dir(), 'kgimp').'.xlsx';
     (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($sheet))->save($path);
@@ -1242,7 +1317,8 @@ it('confirms, returns, reopens and deletes a trip with several sub products', fu
     $file = actingAs($admin)->get(route('dispatch.export'))->assertOk()->baseResponse->getFile()->getPathname();
     $cells = collect(\PhpOffice\PhpSpreadsheet\IOFactory::load($file)->getSheet(0)->toArray())->flatten()->map(fn ($cell) => (string) $cell);
     expect($cells->contains('Sub · Lamin (Main: Cotton Cake)'))->toBeTrue()
-        ->and($cells->contains('Sub · Cattle Feed (Main: Cotton Cake)'))->toBeTrue();
+        ->and($cells->contains('Sub · Cattle Feed (Main: Cotton Cake)'))->toBeTrue()
+        ->and($cells->contains('Price Basis'))->toBeTrue();
     foreach ([route('dispatch.trips.lines', $trip), route('dispatch.rowDetail', $dispatches[0])] as $url) {
         expect(actingAs($admin)->getJson($url)->assertOk()->json('html'))->toContain('Lamin')->toContain('Cattle Feed');
     }
@@ -1368,7 +1444,8 @@ it('shows the main product as a reference beside a sub product', function () {
     foreach ([0, 1] as $sheet) {
         $cells = collect($book->getSheet($sheet)->toArray())->flatten()->map(fn ($cell) => (string) $cell);
         expect($cells->contains('Sub · Lamin (Main: Cotton Cake)'))->toBeTrue()
-            ->and($cells->contains('Cotton Cake'))->toBeTrue();
+            ->and($cells->contains('Cotton Cake'))->toBeTrue()
+            ->and($cells->contains('Price Basis'))->toBeTrue();
     }
 
     actingAs($admin)->postJson(route('weekly-report.trips.confirm', [$report, $trip]), ['mark_paid' => 0, 'status' => 0])->assertOk();

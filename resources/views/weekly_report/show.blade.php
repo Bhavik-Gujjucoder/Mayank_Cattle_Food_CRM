@@ -79,7 +79,7 @@
                                 @endif
                             </td>
                             <td><div class="wr-readonly-value">{{ $item->order?->unique_order_id ?? '—' }}</div></td>
-                            <td><div class="wr-readonly-value">{{ $item->product?->name ?? '—' }}</div></td>
+                            <td><div class="wr-readonly-value">{{ $item->product?->name ?? '—' }}</div>@include('partials.price-basis', ['line' => $item])</td>
                             <td><div class="wr-readonly-value">{{ $dealer?->user?->name ?? $dealer?->firm_shop_name ?? '—' }}</div></td>
                             <td><div class="wr-readonly-value">{{ $dealer?->city?->city_name ?? '—' }}</div></td>
                             <td>

@@ -102,7 +102,7 @@ class OrderController extends Controller
             'dealer.user:id,name',
 
             // Line items: select only what the resource needs (FK: order_id)
-            'items:id,order_id,product_id,qty,unit_price,total_price',
+            'items:id,order_id,product_id,qty,unit_price,total_price,contract_qty_kg,price_basis',
 
             // Product name + unit for each line item (FK: product_id → products.id)
             'items.product:id,name,unit',

@@ -11,10 +11,10 @@ class OrderImportSampleExport implements WithMultipleSheets
     {
         return [
             new ArraySheet('Orders', self::headings(), [
-                ['1', '2026-11-02', 'Broker name', 'Brand name', 'DEALER-CODE', '', 'unpaid', 'credit', '', 'Product name', '50', '820', ''],
-                ['1', '2026-11-02', 'Broker name', 'Brand name', 'DEALER-CODE', '', 'unpaid', 'credit', '', 'Second product', '20', '640', ''],
-                ['2', '2026-11-03', 'Broker name', 'Brand name', 'DEALER-CODE-2', 'Another address', 'partial', 'cash', '5000', 'Product name', '10', '820', ''],
-                ['3', '2026-11-04', 'Broker name', 'Brand name', 'DEALER-CODE', '', 'unpaid', 'credit', '', 'Product name', '0', '1950', '44000'],
+                ['1', '2026-11-02', 'Broker name', 'Brand name', 'DEALER-CODE', '', 'unpaid', 'credit', '', 'Product name', '50', '820', '', ''],
+                ['1', '2026-11-02', 'Broker name', 'Brand name', 'DEALER-CODE', '', 'unpaid', 'credit', '', 'Second product', '20', '640', '', ''],
+                ['2', '2026-11-03', 'Broker name', 'Brand name', 'DEALER-CODE-2', 'Another address', 'partial', 'cash', '5000', 'Product name', '10', '820', '', ''],
+                ['3', '2026-11-04', 'Broker name', 'Brand name', 'DEALER-CODE', '', 'unpaid', 'credit', '', 'Product name', '0', '1950', 'For', '44000'],
             ], self::columnComments()),
             new ArraySheet('Instructions', ['Read this before you import'], [
                 ['Hover a heading on the Orders sheet. The comment on that column says what to type there.'],
@@ -27,6 +27,7 @@ class OrderImportSampleExport implements WithMultipleSheets
                 ['Partial paid amount is required only when payment status is partial.'],
                 ['Qty is a whole number of at least 1. Unit price can be 0.'],
                 ['Each soda order uses one booking mode. Leave Contract KG blank on every row for a QTY order. Fill Contract KG on every row for a Contract KG order, and Qty can be 0.'],
+                ['Price Basis is required on every Contract KG row. Use For, To Pay, or Freight. Two products on the same order can use different values. Leave Price Basis blank on QTY rows.'],
                 ['Order date format: YYYY-MM-DD.'],
                 ['Delivery address is optional. Leave it blank to use the dealer shop address, the same address the soda/order form fills in.'],
                 ['Header columns (date, broker, brand, dealer, address, payment) must be the same on every row of one Total Product Order ID.'],
@@ -51,6 +52,7 @@ class OrderImportSampleExport implements WithMultipleSheets
             'Product',
             'Qty',
             'Unit price',
+            'Price Basis',
             'Contract KG',
         ];
     }
@@ -71,6 +73,7 @@ class OrderImportSampleExport implements WithMultipleSheets
             'Product' => 'Replace with the exact product name for this brand. The same product name can be used again on this Total Product Order ID or on another one.',
             'Qty' => 'Replace with the quantity. Use a whole number of at least 1. Use 0 only when every row of this order has Contract KG.',
             'Unit price' => 'Replace with the unit price for this product. 0 is allowed.',
+            'Price Basis' => 'Required only when Contract KG is filled. Use For, To Pay, or Freight. Leave blank on QTY rows.',
             'Contract KG' => 'Leave blank on every row for a QTY order. Fill the contract quantity in KG on every row of a Contract KG order.',
         ];
     }

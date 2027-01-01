@@ -29,9 +29,9 @@ class DispatchManagementExport implements FromArray, WithStyles, WithEvents
     /** @var list<list<string>> */
     protected array $rows = [];
 
-    protected string $lastCol = 'Q';
+    protected string $lastCol = 'R';
 
-    protected int $colCount = 17;
+    protected int $colCount = 18;
 
     /** @var list<string> */
     protected array $headings = [
@@ -39,6 +39,7 @@ class DispatchManagementExport implements FromArray, WithStyles, WithEvents
         'Type',
         'Order ID',
         'Product',
+        'Price Basis',
         'Qty',
         'Goods',
         'Less freight',
@@ -161,9 +162,9 @@ class DispatchManagementExport implements FromArray, WithStyles, WithEvents
                     }
 
                     if ($type === 'row-trip') {
-                        $bill = trim((string) $sheet->getCell('K'.$row)->getValue());
+                        $bill = trim((string) $sheet->getCell('L'.$row)->getValue());
                         if ($bill !== '' && $bill !== '—') {
-                            $sheet->getStyle('K'.$row)->applyFromArray([
+                            $sheet->getStyle('L'.$row)->applyFromArray([
                                 'font' => ['bold' => true, 'color' => ['rgb' => '8A5A00']],
                                 'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFF4E0']],
                             ]);
@@ -173,7 +174,7 @@ class DispatchManagementExport implements FromArray, WithStyles, WithEvents
 
                 TripReferenceColor::paintSheet($sheet);
 
-                $widths = [18, 14, 22, 24, 14, 16, 22, 18, 16, 26, 32, 16, 22, 16, 16, 16, 22];
+                $widths = [18, 14, 22, 24, 14, 14, 16, 22, 18, 16, 26, 32, 16, 22, 16, 16, 16, 22];
                 foreach ($widths as $index => $width) {
                     $sheet->getColumnDimensionByColumn($index + 1)->setWidth($width);
                 }
@@ -206,6 +207,7 @@ class DispatchManagementExport implements FromArray, WithStyles, WithEvents
             'Soda trip',
             $trip->dispatches->count().' order'.($trip->dispatches->count() === 1 ? '' : 's'),
             $products !== '' ? $products : '—',
+            \App\Support\SodaOrderPriceBasis::exportValueForLines($trip->dispatches),
             $qtyLabel,
             $this->money($summary['gross_amount']),
             $this->freightText($summary['less_freight'], $trip->less_freight_per_qty, $qty),
@@ -235,6 +237,7 @@ class DispatchManagementExport implements FromArray, WithStyles, WithEvents
             'On this trip',
             $line->order?->unique_order_id ?? '—',
             app(\App\Services\KgContract::class)->productLabel($line),
+            \App\Support\SodaOrderPriceBasis::exportValue($line->orderItem),
             app(\App\Services\KgContract::class)->qtyLabel($qty, $line->product?->unit ?? $line->orderItem?->product?->unit, $line->bag_kg, $line->dispatch_kg, $line->line_role),
             $this->money(app(\App\Services\KgContract::class)->goodsAmount($line)),
             '—',
@@ -267,6 +270,7 @@ class DispatchManagementExport implements FromArray, WithStyles, WithEvents
             $row->line_role === 'sub'
                 ? app(\App\Services\KgContract::class)->productLabel($row)
                 : ($row->orderItem?->product?->name ?? '—'),
+            \App\Support\SodaOrderPriceBasis::exportValue($row->orderItem),
             ProductUnit::formatWithUnit((int) $row->no_of_bags, $unit),
             $this->money($summary['gross_amount']),
             $summary['less_freight'] > 0 ? $this->money($summary['less_freight']) : '—',

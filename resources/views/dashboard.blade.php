@@ -941,7 +941,7 @@ withDataTable(function($) {
                         '" data-product-unit="' + (item.product_unit || '') +
                         '" data-unit-price="' + (item.unit_price || 0) +
                         '" data-pending="' + item.pending + '" data-uses-kg="' + (item.uses_kg ? '1' : '0') + '"' + disabled + '>' +
-                        item.product_name + (item.uses_kg
+                        item.product_name + (item.price_basis ? (' · ' + item.price_basis) : '') + (item.uses_kg
                             ? (' — Remaining: ' + item.pending + ' KG')
                             : (' — Ordered: ' + item.qty + ', Pending: ' + item.pending)) +
                         '</option>';

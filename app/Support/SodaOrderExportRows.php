@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\DispatchManagement;
 use App\Models\OrderManagement;
 use App\Services\PaymentReceivableService;
+use App\Support\SodaOrderPriceBasis;
 use Illuminate\Support\Collection;
 
 /** Shared rows for the Soda/Order Excel sheets and PDF. */
@@ -129,8 +130,8 @@ class SodaOrderExportRows
             $orderDate = $order->order_date?->format('d-m-Y') ?? '—';
             $dueCharges = self::money((float) ($due['total_balance_due'] ?? 0));
             $netAmount = self::money($order->netAmount());
-            $row = fn (string $product, int|float|string $ordered, string $unitPrice, int|float|string $dispatched, int|float|string $pending, string $lineTotal, Collection $dispatches) => array_merge(
-                [$product, $broker, $party, $city, $orderDate, $order->paymentTypeLabel(), $ordered, $unitPrice, $dueCharges, $netAmount, $dispatched, $pending, $lineTotal],
+            $row = fn (string $product, int|float|string $ordered, string $unitPrice, string $priceBasis, int|float|string $dispatched, int|float|string $pending, string $lineTotal, Collection $dispatches) => array_merge(
+                [$product, $broker, $party, $city, $orderDate, $order->paymentTypeLabel(), $ordered, $unitPrice, $priceBasis, $dueCharges, $netAmount, $dispatched, $pending, $lineTotal],
                 self::lastDispatchCells($dispatches)
             );
 
@@ -153,6 +154,7 @@ class SodaOrderExportRows
                     $item->product?->name ?? '—',
                     $ordered,
                     self::money((float) $item->unit_price),
+                    SodaOrderPriceBasis::exportValue($item),
                     $dispatched,
                     $pending,
                     self::money($kg->itemAmount($item)),
@@ -179,7 +181,7 @@ class SodaOrderExportRows
             foreach ($orphans->groupBy('product_id') as $productDispatches) {
                 $product = $productDispatches->first()->product;
                 $bags = (int) $productDispatches->sum('no_of_bags');
-                $lines[] = $row($product?->name ?? 'Other', 0, '—', $bags, 0, '—', $productDispatches);
+                $lines[] = $row($product?->name ?? 'Other', 0, '—', '—', $bags, 0, '—', $productDispatches);
                 self::addQuantity($retail, $product?->name ?? 'Other', (string) ($product?->unit ?? ''), $bags, (int) $productDispatches->first()->product_id, $retailByUnit, $sodaByProduct);
             }
         }
@@ -217,6 +219,7 @@ class SodaOrderExportRows
             'Payment Type',
             'Ordered IN BAGS / KGS',
             'Unit Price',
+            'Price Basis',
             'Due Charges',
             'Net Amount',
             'Dispatched',
@@ -328,7 +331,7 @@ class SodaOrderExportRows
     /** @return list<string> */
     public static function lineHeadings(): array
     {
-        return ['Product', 'Unit Price', 'Ordered', 'Dispatched', 'Pending', 'Line Total'];
+        return ['Product', 'Unit Price', 'Price Basis', 'Ordered', 'Dispatched', 'Pending', 'Line Total'];
     }
 
     /** @return list<string> */
@@ -406,6 +409,7 @@ class SodaOrderExportRows
                 'line' => [
                     $item->product?->name ?? '—',
                     number_format((float) $item->unit_price, 2, '.', ''),
+                    SodaOrderPriceBasis::exportValue($item),
                     $ordered,
                     $dispatched,
                     $pending,
@@ -422,7 +426,7 @@ class SodaOrderExportRows
         );
         if ($orphans->isNotEmpty()) {
             $products[] = [
-                'line' => ['Other', '—', 0, (int) $orphans->sum('no_of_bags'), 0, '—'],
+                'line' => ['Other', '—', '—', 0, (int) $orphans->sum('no_of_bags'), 0, '—'],
                 'dispatch_headings' => $dispatchHeadings,
                 'dispatches' => self::dispatchRows($orphans, $receivable, $withTrip),
             ];

@@ -183,7 +183,7 @@ class WeeklyReportService
         return [
             'items.trip.dispatches:id,dispatch_trip_id,order_item_id,no_of_bags,status',
             'items.product:id,name,unit,price,include_in_production_summary',
-            'items.orderItem:id,product_id,unit_price,contract_qty_kg',
+            'items.orderItem:id,product_id,unit_price,contract_qty_kg,price_basis',
             'items.orderItem.product:id,name,unit',
             'items.order:id,unique_order_id,dealer_id,order_type,party_name,payment_type',
             'items.order.dealer:id,user_id,firm_shop_name,city_id',
@@ -1223,6 +1223,7 @@ class WeeklyReportService
                     'product_name'   => $item->product?->name ?? '—',
                     'product_unit'   => $item->product?->unit,
                     'unit_price'     => (string) $item->unit_price,
+                    'price_basis'    => \App\Support\SodaOrderPriceBasis::display($item),
                     'order_date'     => $orderDate,
                     'pending_qty'    => $usesKg ? $availableKg : $available,
                     'uses_kg'        => $usesKg,

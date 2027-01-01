@@ -28,7 +28,7 @@
         <thead>
             <tr>
                 @foreach ($headings as $heading)
-                    <th @class(['num' => $loop->index >= 6])>{{ $heading }}</th>
+                    <th @class(['num' => $loop->index >= 6 && $loop->index !== 8])>{{ $heading }}</th>
                 @endforeach
             </tr>
         </thead>
@@ -36,7 +36,7 @@
             @forelse ($lines as $line)
                 <tr>
                     @foreach ($line as $cell)
-                        <td @class(['num' => $loop->index >= 6, 'date' => in_array($loop->index, [4, 14], true)])>{{ $cell }}</td>
+                        <td @class(['num' => $loop->index >= 6 && $loop->index !== 8, 'date' => in_array($loop->index, [4, 15], true)])>{{ $cell }}</td>
                     @endforeach
                 </tr>
             @empty
